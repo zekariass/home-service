@@ -1,0 +1,4517 @@
+# Contract of the training module: the training academy's module library (modules by category,
+# video, illustration, audio and text content in the market's languages, versioned and published),
+# downloads for offline use, quizzes graded by the server, practical sign-off by a trainer,
+# module completions, and certification awards that raise a provider's certification level for a
+# skill (Design §3.2, §7.2, §7.3 step 8, §7.4, §7.5, §8.1, §8.2, §8.5, §9.1, §9.2, §10.8, §12.4,
+# §13.1, §15.2, §15.5, §15.8, §16; Plan P1.T0-C). Owned by the training module. Not implemented
+# yet: every operation is `x-implementation: planned` until P1.T1 implements it and removes the
+# marker. P1.T2 (provider app) and P1.T3 (Admin) build against the mock server meanwhile.
+#
+# MODULE OWNERSHIP (proposed by P1.T0-C, for the owner to confirm in review)
+# - The training module owns the module library (modules, their drafts, published versions,
+#   content files, quizzes and their answer keys), quiz attempts and their grading, lesson views,
+#   practical sign-offs, module completions, the certification paths (what each certification
+#   level of a skill requires) and the certification awards (the history of levels earned).
+# - CERTIFICATION LEVELS ARE NOT DEFINED HERE. The provider module already has them as market
+#   configuration: each skill of the market has its levels, lowest first
+#   (provider.yaml `getProviderRequirements`, SkillDefinition.certificationLevels, its Q7), and
+#   the provider record holds each skill's current level (ProviderSkill.certificationLevel). That
+#   one value is what the assignment module reads for eligibility and ranking (assignment.yaml
+#   `minimumCertificationLevel`, Design §8.1, §8.2) and what the pay book's `certificationLevels`
+#   conditions match when an earning is calculated (ledger PayFacts.certificationLevel, Design
+#   §7.5, §10.8). This contract never names a level: a level is a `CertificationLevelCode` from
+#   the skill's configured levels, and its names come from that configuration. No enum of levels
+#   exists anywhere in it.
+# - When an award is made, revoked or expires, training sets the provider's level for the skill
+#   through a published provider service, in the same transaction (Follow-ups: provider publishes
+#   it, for example `ProviderCertifications.applyTrainingLevel(providerId, skillCode, levelCode or
+#   none, awardId)`). So "passing a level raises the provider's certification for that skill, and
+#   the pay rules use it on the next assignment" (Plan P1.T1) needs no new link between training
+#   and the ledger: training never reads or calculates pay, and never changes a pay rule. The
+#   provider module must not depend on training; training depends on provider.
+# - The TRAINING stage of the recruitment pipeline (provider.yaml PipelineStage TRAINING, Design
+#   §7.3 step 8) stays a stage outcome staff record in the provider module, with this module's
+#   record (`getProviderTrainingRecord`) as their evidence.
+#   OPEN-QUESTION (P1.T0-C, Q8): whether completing some modules records TRAINING as PASSED by
+#   itself, and which modules that would be, is not settled (Design §7.3 says only "training
+#   completion and assessment"). Placeholder: never automatic; staff record the stage.
+# - The enhanced tier's "safeguarding training module" (Design §3.2, §12.4; Plan P1.S1) is an
+#   ordinary module here. P1.S1 reads whether a provider has a COMPLETED completion of it through
+#   a published training service (Follow-ups: `TrainingCompletions`, and the market setting that
+#   names the module, which belongs to P1.S0-C).
+#
+# Two audiences, separated by path and by schema:
+# - /api/v1/provider/training/...: the signed-in PROVIDER, in the provider app (Design §7.1,
+#   §7.4), with the My* schemas, under provider.yaml's prefix and rules: nothing in a path or body
+#   names a provider; every operation acts on the provider record of the signed-in account (its
+#   open record: APPLICANT, ACTIVE or SUSPENDED). Applicants train before activation (Design §7.3:
+#   training is step 8, activation step 9), and a suspended provider may be retraining. Without an
+#   open record every operation answers 404, as provider.yaml's record operations do. A provider
+#   acts in the market of their token (an X-Market header naming another market is answered with
+#   403); customer and staff tokens are answered with 403. An `attemptId` that is not the
+#   provider's own is answered with 404, the same as one that does not exist.
+#   OPEN-QUESTION (P1.T0-C, Q11): which modules a provider may see and take is not settled.
+#   Placeholder: every PUBLISHED module of the market, whatever the provider's categories;
+#   `relevantSkillCodes` marks the modules on the certification path of a skill in a category the
+#   provider applied for or is activated for, and the app lists those first.
+# - /api/v1/admin/training/...: STAFF in Admin (P1.T3: module library, trainer sign-off,
+#   certification records), with the Admin* schemas, in the market named by `X-Market`
+#   (required: a missing header is answered with 400), with the permissions each operation names
+#   (403 without them, with the same generic body for every refusal). Under
+#   `/api/v1/admin/training/providers/{providerId}/...`, a child ID (attempt, sign-off) of another
+#   provider is answered with 404.
+#
+# Permissions. OPEN-QUESTION (P1.T0-C, Q1): which roles hold these is open (identity seeds no
+# roles; Design §9.2 is illustrative and gives "training" to provider success, and names no
+# trainer role), and so is WHO MAY SIGN OFF a practical assessment: Design §7.4 says "practical
+# sign-off by a trainer, recorded in Admin" and defines neither the trainer nor their
+# qualification. Placeholder: a permission of its own, `training.record-sign-offs`, for whatever
+# role the owner names; the staff user who records a sign-off is recorded as its trainer (no
+# recording on another trainer's behalf); no maker-checker, because §9.2 lists none for training;
+# every sign-off is in the AuditLog. Options for the owner: a trainer role per category, a
+# second trainer or a supervisor confirming each sign-off (maker-checker), or a sign-off counting
+# only when the trainer holds that skill's level themselves. Also open: whether changing a
+# certification path, which changes who earns a level and so their pay rate, needs maker-checker
+# approval like a pricing change (§9.2). Placeholder: no, its own permission, audited.
+# Proposed codes:
+#   training.view-modules               the module library: drafts, published versions, their
+#                                       answer keys and content previews
+#   training.manage-modules             create modules, change drafts, upload content (with
+#                                       view-modules)
+#   training.publish-modules            publish a draft as a new version, retire a module (with
+#                                       view-modules)
+#   training.view-records               providers' training records: lesson views, quiz attempts
+#                                       with their answers, sign-offs, completions, awards; the
+#                                       sign-off queue; the certification paths and settings
+#   training.record-sign-offs           record a practical sign-off as its trainer, and void one
+#                                       (with view-records)
+#   training.manage-certifications      void a quiz attempt, revoke a certification award (with
+#                                       view-records)
+#   training.manage-certification-paths change what each level of a skill requires (with
+#                                       view-records)
+# A manage permission never implies the matching view permission: an operation that returns a
+# record also needs the permission to read it.
+#
+# Personal data (Design §12.2, §16). Training results are personal data about a worker. Paths and
+# query strings carry only IDs, codes, statuses and versions. Free text (notes, reasons) is kept
+# on the record, never logged, never in the AuditLog or StatusHistory (they reference it), and
+# never holds health details, ID numbers or anyone's contact details; every description says so.
+# Device times sent by the app are claims, stored and shown to staff, never used for a window,
+# a deadline or a timer, which use the server's clock when the request arrives. Provider names
+# appear only in staff schemas, read from the provider module's published view. Training content
+# holds no personal data: content files are classified NORMAL in P0.16's storage, and lessons and
+# questions must not show identifiable people's faces or homes without their consent (content
+# review is staff's, before publication).
+#
+# CONTENT, LANGUAGES AND VERSIONS (Design §7.4: "video and illustration content in local
+# languages, designed to work on low data by allowing downloads in advance"; §7.1: icons, simple
+# language, optional voice prompts; §13.1: languages are market configuration).
+# - A module has lessons (text, video, illustration or audio) and, optionally, a quiz; a module
+#   needs a quiz, a practical sign-off, or both. It is offered in the `languages` its draft lists,
+#   each one of the market's languages (markets `getMarket`, `languages`; 422 otherwise): no
+#   language list is fixed in this contract. Every text of a published version has a translation
+#   in each of the module's languages; media are per language and optional (a lesson can have a
+#   video in one language and an illustration with an audio prompt in another).
+#   OPEN-QUESTION (P1.T0-C, Q12): which languages a module must be offered in before it can count
+#   for certification (Design §7.4 "local languages"; §13.2 and §17 name launch languages that
+#   may change), and whether AI-translated text may be published before a native speaker has
+#   reviewed it (AGENTS.md §7 marks it `needs-review`). Placeholder: at least one of the market's
+#   languages, chosen by staff; review is staff's before publication, recorded by nobody.
+# - Staff edit one DRAFT per module (`replaceTrainingModuleDraft`, with `lockVersion`) and publish
+#   it as a new VERSION (1, 2, ...). A published version never changes, and its content files are
+#   kept while any version uses them, so an attempt is always graded against exactly the
+#   questions it was issued for, and a download stays valid. Quiz question and option IDs are
+#   chosen by staff and stable within a version; the server grades by ID.
+# - Content files are uploaded as provider.yaml's files are: a presigned PUT bound to the declared
+#   size, type and SHA-256 (provider.yaml UploadInstruction), whose content P0.16 checks when the
+#   upload is completed. P0.16 has no training file purpose yet (Follow-ups); its size limits per
+#   purpose are illustrative configuration.
+#
+# DOWNLOADS AND OFFLINE USE (Plan P1.T2: "a provider downloads a module on Wi-Fi and completes its
+# quiz offline; the result syncs later"; Design §16 Network).
+# - `listMyTrainingModules` gives each module's version and its download size per language, so
+#   the app can offer the download on Wi-Fi and warn before using mobile data.
+#   `createMyTrainingModuleDownload` returns the version's package in one language: the lessons
+#   and quiz the app shows offline (without answer keys) and one short-lived signed URL per file,
+#   with its size and SHA-256, which the app checks after downloading. An expired URL is replaced
+#   by asking for the package again; the app can resume a file with an HTTP Range request while
+#   its URL is valid. Signed URLs are secrets: never logged, cached or shared, and responses that
+#   carry them are sent with `Cache-Control: no-store`. The content itself holds no personal data
+#   and may stay on the device for as long as the app likes; the app replaces it when
+#   `currentVersion` changes, and keeps an old version until its open attempt is submitted.
+# - The app shows lessons offline and records lesson views offline, sending them later
+#   (`recordMyLessonViews`, idempotent: a set of lessons, never a counter).
+#   OPEN-QUESTION (P1.T0-C, Q10): whether viewing every lesson is needed before the quiz or for a
+#   completion is not settled. Placeholder: lesson views are progress only; nothing requires them.
+#
+# QUIZZES: THE SERVER GRADES, NEVER THE CLIENT.
+# - Answer keys never leave the server for the provider app: no provider-facing schema has a
+#   `correct` field, and the app never computes or sends a score. The app sends the chosen option
+#   IDs; the server grades them against the attempt's version and stores the answers, the result
+#   and the version.
+# - An attempt is ISSUED by the server first (`issueMyQuizAttempt`, while online, for example
+#   with the download), bound to the module's current version, with an `expiresAt`. A provider has
+#   at most ONE open (ISSUED) attempt per module: a second is refused with 409
+#   `quiz-attempt-open`, naming the open one. Then the quiz can be taken offline, and the answers
+#   are sent once, whenever the app is online again, with `submitMyQuizAttempt`: a PUT on the
+#   attempt's own server-issued ID, which is its idempotency key. The same answers sent again get
+#   the same graded result (200, with the attempt as it is now), however often the app retries;
+#   different answers for an attempt already submitted get 409 `quiz-attempt-already-submitted`,
+#   so a result can never be replaced.
+#   The server keeps an HMAC fingerprint of the submitted answers to tell the two apart.
+# - What this makes tamper-evident (Design §7.4 asks for quizzes "recorded in Admin" and sets no
+#   integrity level; these are the controls a server-graded design gives without proctoring): the
+#   score cannot be forged, since the server grades; an attempt cannot be invented offline, since
+#   the server issues every attempt ID and an unknown one is 404; a failed attempt cannot be
+#   hidden and retaken offline, since a second attempt needs the first to be submitted or to
+#   expire, and an attempt that is never submitted stays visible to staff as EXPIRED; an attempt
+#   cannot be answered against another version's questions, since unknown question and option IDs
+#   are refused (422). What it cannot prevent is a provider being helped while answering, online
+#   or offline; the practical sign-off by a trainer, in person, is the control for that.
+# - Device times (`startedAt`, `completedAt`) and `takenOffline` are claims, shown to staff.
+#   Expiry, retake waits and every rule use the server's clock: an attempt submitted after its
+#   `expiresAt` is refused with 409 `quiz-attempt-closed`, even if the timer has not run yet.
+#   OPEN-QUESTION (P1.T0-C, Q4): WHETHER A QUIZ TAKEN OFFLINE COUNTS is not settled (Design §7.4
+#   asks for downloads and quizzes, not whether offline results count; Plan P1.T2 expects the
+#   result to sync). The server cannot reliably tell an offline attempt from an online one.
+#   Placeholder: every submitted attempt counts the same (market setting `offlineAttemptsCount`,
+#   ILLUSTRATIVE true; when false, only attempts received within `onlineSubmissionWindowMinutes`
+#   of being issued count, and the others are graded and shown with `countsTowardCompletion`
+#   false); an issued attempt expires after `quizAttemptExpiryHours` (ILLUSTRATIVE 336, 14 days);
+#   an EXPIRED attempt is not a FAILED one and is not counted as a retake, but staff see it.
+#   Options for the owner: offline results count only towards practice, and a certifying quiz is
+#   taken online or at the sign-off; or an expired attempt counts as failed.
+# - Grading. A question is answered correctly when the set of option IDs chosen equals the set of
+#   its correct options (a SINGLE_CHOICE question has exactly one correct option, and one may be
+#   chosen; a MULTIPLE_CHOICE question one or more). Every question of the version must be
+#   answered exactly once (422 otherwise). The attempt PASSES when
+#   `correctCount * 100 >= passMarkPercent * questionCount`, in integers, so no rounding is
+#   involved.
+#   OPEN-QUESTION (P1.T0-C, Q2): PASS MARKS are not settled (Design §7.4 sets none). Placeholder:
+#   the market setting `quizPassMarkPercent`, ILLUSTRATIVE 80, which a module's draft may override
+#   (`passMarkPercent`); the pass mark of a version is fixed when it is published and stored with
+#   every attempt.
+#   OPEN-QUESTION (P1.T0-C, Q3): RETAKE LIMITS are not settled. Placeholder: market settings
+#   `quizRetakeLimit` (ILLUSTRATIVE: absent, no limit) and `quizRetakeWaitHours` (ILLUSTRATIVE 0),
+#   counted over the provider's SUBMITTED, not VOIDED attempts of the module, all versions
+#   together; once an attempt has PASSED, no further attempt is issued (409
+#   `training-state-conflict`). A refused attempt answers 409 `quiz-retake-not-allowed`, with
+#   `availableAt` when waiting helps. Not settled either: what happens when the limit is reached
+#   (placeholder: nothing more for the provider; staff can only void attempts, which is not a
+#   reset tool), and whether a new version resets the count (placeholder: no).
+#   OPEN-QUESTION (P1.T0-C, Q9): what a provider is told about a graded attempt. Placeholder: the
+#   outcome and how many answers were correct, never which ones, so the question bank is not
+#   given away over retakes; staff see each answer's correctness.
+#
+# PRACTICAL SIGN-OFF (Design §7.3 step 3 and 8, §7.4: "practical sign-off by a trainer, recorded
+# in Admin"). A module's draft says whether it needs one (`practicalSignOffRequired`). A trainer
+# records each assessment with `recordPracticalSignOff`: the module, the outcome (COMPETENT or
+# NOT_YET_COMPETENT), the day of the assessment and a note. Each one is a new record; nothing is
+# overwritten, and a record made in error is VOIDED with a reason. The quiz and the sign-off can
+# happen in either order. `listTrainingSignOffQueue` lists who is waiting for one: providers with
+# a counted PASSED attempt (or a module without a quiz) and no COMPETENT sign-off.
+#
+# COMPLETIONS, CERTIFICATION PATHS AND AWARDS
+# - A module COMPLETION is recorded by the system (for one provider and module) as soon as both
+#   hold: a SUBMITTED, PASSED, counted, not VOIDED attempt (when the module has a quiz) and a
+#   RECORDED, COMPETENT sign-off (when the module needs one). The completion names the attempt and
+#   sign-off it rests on. Voiding either WITHDRAWS the completion, which is refused (409
+#   `training-state-conflict`) while an ACTIVE award rests on it: revoke the award first.
+# - A CERTIFICATION PATH says, for one skill of the market, which modules each of its levels
+#   requires (`replaceCertificationPath`). Levels are the skill's configured levels (provider
+#   module, above); a level with no path entry is never awarded by training. Paths are market
+#   configuration in Admin, versioned: every change makes a new `pathVersion`, recorded in the
+#   AuditLog, and each award records the version it was made under.
+#   OPEN-QUESTION (P1.T0-C, Q5): WHICH LEVELS EXIST AND WHAT THEY UNLOCK is not settled (Design
+#   §7.4 "for example Level 1, 2 and 3", which "can change eligibility for assignments and pay
+#   rates"; §7.5 "certification levels raise the pay rate and unlock enhanced-tier and placement
+#   work"). The levels are provider.yaml's Q7 (placeholder there: ILLUSTRATIVE `level-1` to
+#   `level-3` per skill). What a level unlocks is configured elsewhere and only read from the
+#   provider record: a service's minimum level in assignment (placeholder there: none), and the
+#   pay book's rates by level (Plan D8: illustrative until decided). What a level requires is
+#   this contract's paths, and nobody has defined them. Placeholders: ILLUSTRATIVE paths seeded by
+#   P1.T1 with `illustrative` true; levels are cumulative (a level is earned when the modules of
+#   that level and of every lower level that has a path entry are completed), with no time at a
+#   level, number of visits or rating required, since the design names none.
+# - An AWARD is made by the system when a provider's completions first meet a level's
+#   requirements, evaluated after every new completion and, asynchronously, for every provider
+#   with a completion of a module of the path, after a path changes. Then, in the same
+#   transaction, the provider's level for the skill is raised to the highest level of their ACTIVE
+#   awards for it, never lowered by an award; `appliedToProviderRecord` says whether it changed.
+#   Evaluations of one provider are serialised (a lock per provider in training), so two
+#   completions recorded at once make one award. Revoking an award (staff, with a reason) or its
+#   expiry sets the provider's level to the highest level of the skill's remaining ACTIVE awards,
+#   or to no level. A revoked level is not awarded again on the completions it rested on; a new
+#   completion (a retake) can earn it again. Awards, revocations and expiries are in the AuditLog.
+#   OPEN-QUESTION (P1.T0-C, Q7): how training awards and staff-set levels live together is not
+#   settled. provider.yaml `replaceProviderSkills` lets staff set a level directly ("for example
+#   after the skills assessment or a training sign-off"). Placeholders: both stay; an award never
+#   lowers a level staff set higher; a revocation or expiry sets the level from training's
+#   ACTIVE awards, even if staff had set it directly; an award for a skill the provider does not
+#   hold adds the skill at that level (it still makes them eligible for nothing until their
+#   category is activated, provider.yaml "Activation and eligibility"); awards need no staff
+#   approval. Options for the owner: staff confirm each award (maker-checker, as a pay change), or
+#   levels are set only by training once it is live.
+#   OPEN-QUESTION (P1.T0-C, Q6): CERTIFICATION EXPIRY and refresher training are not settled
+#   (Design §7.3 step 10 has re-verification and expiry for documents, not for training; §12.4
+#   "re-verification" for the enhanced tier). Placeholder: a path level may set
+#   `validForMonths` (ILLUSTRATIVE: absent, no expiry), copied to each award as `expiresOn`; a
+#   completion never expires, and a new module version does not ask for retraining. When set,
+#   the timer `training.certification-expiry:<awardId>` (Timers, scheduled with the award, due at
+#   the start of the day after `expiresOn` in the market's time zone) makes the award EXPIRED.
+#
+# Status domains. Design §8.5 lists no training status domain; these are proposed, the input to
+# P1.T1's transition tables (event and actor in brackets; "system" is the training module reacting
+# to a timer or another transition). Every change is recorded in StatusHistory with who and when.
+#   Training module (TrainingModuleStatus):
+#             (create) -> DRAFT [staff, `createTrainingModule`];
+#             DRAFT -publish-> PUBLISHED [staff; guard: the draft is complete (422 otherwise:
+#               translations, files AVAILABLE, a quiz or a practical sign-off, the quiz's
+#               correct options)]; PUBLISHED -publish-> PUBLISHED [staff, a new version; same
+#               guard];
+#             DRAFT -retire-> RETIRED, PUBLISHED -retire-> RETIRED [staff; reason; guard: no
+#               certification path level requires the module (409)]. RETIRED is final: its
+#               versions stay, its open attempts can still be submitted until they expire, its
+#               completions stand, and no new attempt or download is issued.
+#   Quiz attempt (QuizAttemptStatus):
+#             (create) -> ISSUED [provider, `issueMyQuizAttempt`; guards: the module is PUBLISHED
+#               and has a quiz, the version is its current one, no ISSUED attempt of the module,
+#               no PASSED one, the retake rules (Q3)];
+#             ISSUED -submit-> SUBMITTED [provider; guards: received before `expiresAt`, valid
+#               answers]; the outcome (PASSED or FAILED) is a fact of the submission;
+#             ISSUED -expire-> EXPIRED [system, timer `training.quiz-attempt-expiry:<attemptId>`
+#               at `expiresAt`, scheduled when it is issued];
+#             ISSUED -void-> VOIDED, SUBMITTED -void-> VOIDED [staff; reason; guard: no ACTIVE
+#               award rests on a completion that rests on it (409)].
+#   Practical sign-off (PracticalSignOffStatus):
+#             (create) -> RECORDED [staff, the trainer]; RECORDED -void-> VOIDED [staff; reason;
+#               the same guard].
+#   Module completion (TrainingCompletionStatus):
+#             (create) -> COMPLETED [system]; COMPLETED -withdraw-> WITHDRAWN [system, when its
+#               attempt or sign-off is voided]. A later completion of the module is a new record.
+#   Certification award (CertificationAwardStatus):
+#             (create) -> ACTIVE [system]; ACTIVE -revoke-> REVOKED [staff; reason];
+#             ACTIVE -expire-> EXPIRED [system, the expiry timer, only when the award has an
+#               `expiresOn`].
+#
+# Events (published after commit, MarketEvent, IDs and codes only, no personal data, no score):
+#   `TrainingModuleCompleted` (eventId, marketId, providerId, moduleId, completionId);
+#   `TrainingCompletionWithdrawn` (eventId, marketId, providerId, moduleId, completionId);
+#   `CertificationAwarded` (eventId, marketId, providerId, skillCode, levelCode, awardId);
+#   `CertificationAwardEnded` (eventId, marketId, providerId, skillCode, levelCode, awardId), on a
+#     revocation or an expiry. The provider module's own `ProviderEligibilityChanged` follows
+#     from the level change (provider.yaml), which assignment already listens to.
+#
+# Retries. Operations that create something without a natural key carry fulfilment's
+# `Idempotency-Key` header (fulfilment.yaml IdempotencyKey and its rules: an HMAC fingerprint, the
+# first final answer replayed for `idempotencyKeyRetentionHours`, 409
+# `idempotency-request-in-progress`, 422 `idempotency-key-reused`): `issueMyQuizAttempt` and
+# `recordPracticalSignOff`. `submitMyQuizAttempt` uses the attempt ID instead, as above.
+# `recordMyLessonViews` is idempotent by itself (it adds to a set). `createTrainingModule` is
+# idempotent by its `code` (409 `training-module-code-taken` with the existing ID).
+#   OPEN-QUESTION (P1.T0-C, Q13): fulfilment's Q16, no shared Idempotency-Key convention is merged.
+#   Placeholder: fulfilment's header, referenced, to move to shared.yaml with the others.
+#
+# Conflicts (409). A stale `lockVersion`, or another request changing the record at the same
+# time, is the shared problem type `urn:home-service:problem:concurrent-change`: reload and retry.
+# `urn:home-service:problem:training-state-conflict`: the record's state does not allow this (a
+# retired module, a version that is not current, an award resting on the record); retrying does
+# not help. The quiz problem types above (`quiz-attempt-open`, `quiz-retake-not-allowed`,
+# `quiz-attempt-closed`, `quiz-attempt-already-submitted`) are for the provider app, which shows
+# its own message for each. 422 lists what is wrong in `errors` (booking's InvalidInputProblem)
+# for every rule that depends on stored data; rules that depend only on the body are in the
+# schemas, and breaking them is a 400.
+#
+# Reused from other modules rather than redeclared: LockVersion, InvalidInputProblem, Reference,
+# ConcurrentChangeProblem and the Limit and Cursor parameters from booking; IdempotencyKey,
+# IdempotencyKeyReusedProblem and IdempotencyInProgressProblem from fulfilment; UploadInstruction,
+# DownloadUrl, LanguageCode, FullName, ProviderStatus, CertificationLevelCode and the NoStore
+# header from provider; LocalizedNames from markets; Code (category and skill codes) from
+# catalogue.
+#
+# Every name, ID, note and text in the examples is fake or illustrative, and every number in them
+# (pass marks, sizes, counts, durations) is an ILLUSTRATIVE placeholder, not a decision.
+openapi: 3.1.1
+info:
+  title: home-service training module
+  version: 0.1.0
+paths:
+  /api/v1/provider/training/modules:
+    get:
+      operationId: listMyTrainingModules
+      x-implementation: planned
+      tags: [training]
+      summary: "List the academy's modules with the signed-in provider's progress"
+      description: >-
+        Every PUBLISHED module of the market (Q11), the ones relevant to the provider's categories
+        first (`relevantSkillCodes` not empty), then by code. Each shows its current version, its
+        languages and download size per language (for a Wi-Fi prompt), and the provider's progress:
+        lessons viewed, the quiz's state, the latest sign-off and the completion. Providers only
+        (403 for customer and staff tokens); 404 without an open provider record.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - name: categoryCode
+          in: query
+          required: false
+          description: Only modules of this service category.
+          schema:
+            $ref: './catalogue.yaml#/components/schemas/Code'
+      responses:
+        '200':
+          description: The modules.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyTrainingModuleList'
+              examples:
+                inProgress:
+                  $ref: '#/components/examples/MyTrainingModuleList'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/provider/training/modules/{moduleId}:
+    parameters:
+      - $ref: '#/components/parameters/TrainingModuleId'
+    get:
+      operationId: getMyTrainingModule
+      x-implementation: planned
+      tags: [training]
+      summary: "Get a module's lessons and quiz questions in one language (provider)"
+      description: >-
+        The module's current version in one language: its lessons, with the metadata of their
+        media files, and its quiz questions and options WITHOUT their answer keys, which never
+        leave the server. No signed URLs: those come with `createMyTrainingModuleDownload`. With
+        the provider's progress. A module that is not PUBLISHED is answered with 404. Providers
+        only (403 for customer and staff tokens); 404 without an open provider record.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/TrainingLanguage'
+      responses:
+        '200':
+          description: The module.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyTrainingModule'
+              examples:
+                cleaningStandards:
+                  $ref: '#/components/examples/MyTrainingModule'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/TrainingInvalidInput'
+  /api/v1/provider/training/modules/{moduleId}/downloads:
+    parameters:
+      - $ref: '#/components/parameters/TrainingModuleId'
+    post:
+      operationId: createMyTrainingModuleDownload
+      x-implementation: planned
+      tags: [training]
+      summary: Get a module's offline package with signed file URLs (provider)
+      description: >-
+        The package of one version in one language for offline use (file header "DOWNLOADS AND
+        OFFLINE USE"): the module's lessons and quiz, without answer keys, and one short-lived
+        signed URL per media file with its size and SHA-256. `version` must be the module's
+        current version, or the version of the provider's ISSUED attempt of the module (so an app
+        that lost its copy can finish that attempt); 409 `training-state-conflict` otherwise, or
+        when the module is RETIRED and the provider has no open attempt. A language the version
+        does not offer is answered with 422 `language_not_offered`. Issuing the URLs is recorded
+        by P0.16's file access recorder. Ask again for fresh URLs when they expire. Providers only
+        (403 for customer and staff tokens); 404 without an open provider record, or for a module
+        that was never published.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MyTrainingDownloadInput'
+            examples:
+              example:
+                $ref: '#/components/examples/MyTrainingDownloadInput'
+      responses:
+        '200':
+          description: The package.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyTrainingModulePackage'
+              examples:
+                package:
+                  $ref: '#/components/examples/MyTrainingModulePackage'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/TrainingConflict'
+        '422':
+          $ref: '#/components/responses/TrainingInvalidInput'
+  /api/v1/provider/training/modules/{moduleId}/lesson-views:
+    parameters:
+      - $ref: '#/components/parameters/TrainingModuleId'
+    post:
+      operationId: recordMyLessonViews
+      x-implementation: planned
+      tags: [training]
+      summary: Record lessons the provider has viewed, also offline (provider)
+      description: >-
+        Adds the lessons to the set the provider has viewed, for progress only (Q10). Idempotent
+        by itself: a lesson already recorded keeps its first record, so the app can send the same
+        list again after being offline, without an Idempotency-Key. `version` is the version the
+        lessons were viewed in, any published version of the module (422 `unknown_version`); a
+        lesson ID that version does not have is answered with 422 `unknown_lesson` at its
+        pointer. `viewedAt` is the device's claim. Allowed for a RETIRED module too, so views made
+        offline before it was retired are not lost. Providers only (403 for customer and staff
+        tokens); 404 without an open provider record, or for a module that was never published.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MyLessonViewsInput'
+            examples:
+              example:
+                $ref: '#/components/examples/MyLessonViewsInput'
+      responses:
+        '200':
+          description: The provider's progress in the module.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyTrainingProgress'
+              examples:
+                lessonsViewed:
+                  $ref: '#/components/examples/MyTrainingProgressQuizOpen'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/TrainingInvalidInput'
+  /api/v1/provider/training/modules/{moduleId}/quiz-attempts:
+    parameters:
+      - $ref: '#/components/parameters/TrainingModuleId'
+    post:
+      operationId: issueMyQuizAttempt
+      x-implementation: planned
+      tags: [training]
+      summary: "Get a new quiz attempt, to take now or offline (provider)"
+      description: >-
+        Issues an attempt of the module's quiz to the provider, ISSUED and bound to `version`,
+        which must be the module's current version (409 `training-state-conflict` otherwise, and
+        for a module without a quiz, a RETIRED module, or a provider who has already passed it).
+        The app calls it while online, for example together with the download, and can then take
+        the quiz offline and submit it later with `submitMyQuizAttempt`, until `expiresAt` (Q4).
+        At most one ISSUED attempt per module: another is answered with 409 `quiz-attempt-open`,
+        whose `openAttemptId` names it. The retake rules (Q3) answer 409
+        `quiz-retake-not-allowed`, with `availableAt` when waiting helps. A retry with the same
+        Idempotency-Key returns the same attempt. Providers only (403 for customer and staff
+        tokens); 404 without an open provider record, or for a module that was never published.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MyQuizAttemptInput'
+            examples:
+              example:
+                $ref: '#/components/examples/MyQuizAttemptInput'
+      responses:
+        '201':
+          description: The attempt, ISSUED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyQuizAttempt'
+              examples:
+                issued:
+                  $ref: '#/components/examples/MyQuizAttemptIssued'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/QuizConflict'
+        '422':
+          $ref: '#/components/responses/TrainingInvalidInput'
+  /api/v1/provider/training/quiz-attempts/{attemptId}:
+    parameters:
+      - $ref: '#/components/parameters/QuizAttemptId'
+    get:
+      operationId: getMyQuizAttempt
+      x-implementation: planned
+      tags: [training]
+      summary: "Get one of the signed-in provider's quiz attempts"
+      description: >-
+        The attempt and, once SUBMITTED, its result: the outcome and how many answers were
+        correct, never which ones (Q9). Providers only (403 for customer and staff tokens); 404
+        for an attempt that is not the provider's.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The attempt.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyQuizAttempt'
+              examples:
+                passed:
+                  $ref: '#/components/examples/MyQuizAttemptPassed'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/provider/training/quiz-attempts/{attemptId}/submission:
+    parameters:
+      - $ref: '#/components/parameters/QuizAttemptId'
+    put:
+      operationId: submitMyQuizAttempt
+      x-implementation: planned
+      tags: [training]
+      summary: "Submit a quiz attempt's answers for the server to grade, also after being offline (provider)"
+      description: >-
+        Sends the answers of an ISSUED attempt, once, whenever the app is online again. The SERVER
+        grades them against the attempt's version (file header "QUIZZES"); the client never
+        computes or sends a score. Idempotent by the attempt's ID: the same answers again get 200
+        with the attempt as it is now (SUBMITTED with its first result, or VOIDED if staff voided
+        it since), never a second grading; different answers for a submitted attempt get 409
+        `quiz-attempt-already-submitted`. An attempt never submitted that has passed its
+        `expiresAt`, or was VOIDED, is answered with 409 `quiz-attempt-closed`, and staff see it
+        (Q4). Every question
+        of the version is answered exactly once, with option IDs of that question: 422
+        (`answer_missing`, `unknown_question`, `unknown_option`, `duplicate_answer`,
+        `too_many_options`, `language_not_offered`) otherwise. `startedAt`, `completedAt` and
+        `takenOffline` are the device's claims. A PASSED result may complete the module, and a
+        completion may make a certification award, in the same transaction (file header
+        "COMPLETIONS, CERTIFICATION PATHS AND AWARDS"). Providers only (403 for customer and staff
+        tokens); 404 for an attempt that is not the provider's.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MyQuizSubmissionInput'
+            examples:
+              takenOffline:
+                $ref: '#/components/examples/MyQuizSubmissionInput'
+      responses:
+        '200':
+          description: The graded attempt, SUBMITTED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyQuizAttempt'
+              examples:
+                passed:
+                  $ref: '#/components/examples/MyQuizAttemptPassed'
+                failed:
+                  $ref: '#/components/examples/MyQuizAttemptFailed'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/QuizConflict'
+        '422':
+          $ref: '#/components/responses/TrainingInvalidInput'
+  /api/v1/provider/training/certifications:
+    get:
+      operationId: listMyCertifications
+      x-implementation: planned
+      tags: [training]
+      summary: "The signed-in provider's certification levels and what the next level needs"
+      description: >-
+        For each skill the provider holds or that has a certification path in a category they
+        applied for or are activated for: the current level (from the provider record), the
+        awards, and the next level's required modules with whether each is completed (Design
+        §7.5 "a career ladder"). Level names come from the market's configuration. What a level
+        unlocks (pay, work) is not shown here (Q5). Providers only (403 for customer and staff
+        tokens); 404 without an open provider record.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The certifications.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyCertificationList'
+              examples:
+                levelOne:
+                  $ref: '#/components/examples/MyCertificationList'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/training/modules:
+    get:
+      operationId: listAdminTrainingModules
+      x-implementation: planned
+      tags: [training]
+      summary: The module library (staff)
+      description: >-
+        The market's training modules, DRAFT, PUBLISHED and RETIRED, by code. Staff, in the market
+        named by `X-Market` (400 without the header): `training.view-modules`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - name: status
+          in: query
+          required: false
+          style: form
+          explode: true
+          description: Only modules in one of these statuses. Absent means every status.
+          schema:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              $ref: '#/components/schemas/TrainingModuleStatus'
+        - name: categoryCode
+          in: query
+          required: false
+          description: Only modules of this service category.
+          schema:
+            $ref: './catalogue.yaml#/components/schemas/Code'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of modules.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTrainingModulePage'
+              examples:
+                library:
+                  $ref: '#/components/examples/AdminTrainingModulePage'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+    post:
+      operationId: createTrainingModule
+      x-implementation: planned
+      tags: [training]
+      summary: Create a training module, as an empty draft (staff)
+      description: >-
+        Creates a DRAFT module with its code, names, categories and whether it needs a practical
+        sign-off; the content follows with `replaceTrainingModuleDraft`. The code is unique in the
+        market and never changes: a module with the same code is answered with 409
+        `training-module-code-taken`, whose `moduleId` names it, so a retry never makes a second
+        module. Categories must be the market's (422 `unknown_category`). Staff, in the market
+        named by `X-Market` (400 without the header): `training.manage-modules` and
+        `training.view-modules`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TrainingModuleCreateInput'
+            examples:
+              example:
+                $ref: '#/components/examples/TrainingModuleCreateInput'
+      responses:
+        '201':
+          description: The module, DRAFT.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTrainingModule'
+              examples:
+                draft:
+                  $ref: '#/components/examples/AdminTrainingModuleNew'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/TrainingConflict'
+        '422':
+          $ref: '#/components/responses/TrainingInvalidInput'
+  /api/v1/admin/training/modules/{moduleId}:
+    parameters:
+      - $ref: '#/components/parameters/TrainingModuleId'
+    get:
+      operationId: getAdminTrainingModule
+      x-implementation: planned
+      tags: [training]
+      summary: A training module with its draft, versions and files (staff)
+      description: >-
+        The module, its draft (with answer keys), its published versions, its content files, and
+        the certification path levels that require it. Staff, in the market named by `X-Market`
+        (400 without the header): `training.view-modules`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The module.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTrainingModule'
+              examples:
+                published:
+                  $ref: '#/components/examples/AdminTrainingModulePublished'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/training/modules/{moduleId}/draft:
+    parameters:
+      - $ref: '#/components/parameters/TrainingModuleId'
+    put:
+      operationId: replaceTrainingModuleDraft
+      x-implementation: planned
+      tags: [training]
+      summary: "Replace a module's draft: names, languages, lessons and quiz (staff)"
+      description: >-
+        Replaces the draft (TrainingModuleDraftInput); published versions do not change. Accepted
+        incomplete, so staff can save as they go; `publishTrainingModule` checks completeness.
+        Checked here (422 at the pointer): languages and categories are the market's
+        (`unknown_language`, `unknown_category`), every `fileId` is one of the module's content
+        files that is not REJECTED (`unknown_file`), and lesson, question and option IDs are
+        unique where they must be (`duplicate_id`). Not allowed for a RETIRED module (409
+        `training-state-conflict`); `lockVersion` must be the module's current one (409
+        `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header):
+        `training.manage-modules` and `training.view-modules`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TrainingModuleDraftInput'
+            examples:
+              example:
+                $ref: '#/components/examples/TrainingModuleDraftInput'
+      responses:
+        '200':
+          description: The module with the new draft.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTrainingModule'
+              examples:
+                published:
+                  $ref: '#/components/examples/AdminTrainingModulePublished'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/TrainingConflict'
+        '422':
+          $ref: '#/components/responses/TrainingInvalidInput'
+  /api/v1/admin/training/modules/{moduleId}/content-files:
+    parameters:
+      - $ref: '#/components/parameters/TrainingModuleId'
+    post:
+      operationId: requestTrainingContentUpload
+      x-implementation: planned
+      tags: [training]
+      summary: Request an upload URL for a content file of a module (staff)
+      description: >-
+        Starts the upload of a video, illustration or audio file (P0.16, file purpose for training
+        content: Follow-ups): returns the file, PENDING, and a presigned PUT bound to the declared
+        size, type and SHA-256. Beyond the purpose's configured limits (illustrative) it is
+        answered with 422 `file_too_large` or `content_type_not_allowed`. Not allowed for a RETIRED
+        module (409). The upload URL is a secret. Staff, in the market named by `X-Market` (400
+        without the header): `training.manage-modules` and `training.view-modules`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TrainingContentUploadRequest'
+            examples:
+              video:
+                $ref: '#/components/examples/TrainingContentUploadRequest'
+      responses:
+        '201':
+          description: The file, PENDING, and where to upload it.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingContentUpload'
+              examples:
+                pending:
+                  $ref: '#/components/examples/TrainingContentUpload'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/TrainingConflict'
+        '422':
+          $ref: '#/components/responses/TrainingInvalidInput'
+  /api/v1/admin/training/modules/{moduleId}/content-files/{fileId}/completion:
+    parameters:
+      - $ref: '#/components/parameters/TrainingModuleId'
+      - $ref: '#/components/parameters/TrainingFileId'
+    post:
+      operationId: completeTrainingContentUpload
+      x-implementation: planned
+      tags: [training]
+      summary: Complete the upload of a content file (staff)
+      description: >-
+        Checks the uploaded content (P0.16: size, SHA-256, type detected from the bytes): the file
+        becomes AVAILABLE, or REJECTED and deleted (422 `content_check_failed`; upload a new
+        file). Completing an AVAILABLE file again returns it unchanged. A `fileId` that is not
+        this module's is answered with 404. Staff, in the market named by `X-Market` (400 without
+        the header): `training.manage-modules` and `training.view-modules`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The file, AVAILABLE.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingContentFile'
+              examples:
+                available:
+                  $ref: '#/components/examples/TrainingContentFileAvailable'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/TrainingInvalidInput'
+  /api/v1/admin/training/modules/{moduleId}/content-files/{fileId}/download-url:
+    parameters:
+      - $ref: '#/components/parameters/TrainingModuleId'
+      - $ref: '#/components/parameters/TrainingFileId'
+    post:
+      operationId: createTrainingContentDownloadUrl
+      x-implementation: planned
+      tags: [training]
+      summary: Get a short-lived URL to preview a content file (staff)
+      description: >-
+        A signed URL to an AVAILABLE content file of the module, for previewing it in Admin
+        before publication (409 `training-state-conflict` while PENDING). Recorded by P0.16's file
+        access recorder. Staff, in the market named by `X-Market` (400 without the header):
+        `training.view-modules`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The URL.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: './provider.yaml#/components/schemas/DownloadUrl'
+              examples:
+                url:
+                  $ref: '#/components/examples/TrainingContentDownloadUrl'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/TrainingConflict'
+  /api/v1/admin/training/modules/{moduleId}/publication:
+    parameters:
+      - $ref: '#/components/parameters/TrainingModuleId'
+    post:
+      operationId: publishTrainingModule
+      x-implementation: planned
+      tags: [training]
+      summary: Publish a module's draft as its next version (staff)
+      description: >-
+        Publishes the draft as version `currentVersion + 1` (1 for the first), which never
+        changes afterwards; the module becomes PUBLISHED and the draft stays, as a copy of the new
+        version, for the next edit. The draft must be complete (422 at the pointer otherwise): at
+        least one language (`languages_required`); every text translated in each of its languages
+        (`translation_missing`); at least one lesson (`lessons_required`); a quiz or
+        `practicalSignOffRequired` (`assessment_required`); each question with options and
+        exactly one correct option for SINGLE_CHOICE, at least one for MULTIPLE_CHOICE
+        (`correct_option_required`, `too_many_correct_options`); every file AVAILABLE
+        (`file_not_available`). Attempts already issued keep their version (file header).
+        Recorded in the AuditLog. Not allowed for a RETIRED module (409); `lockVersion` must be
+        current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without
+        the header): `training.publish-modules` and `training.view-modules`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TrainingModulePublicationInput'
+            examples:
+              example:
+                $ref: '#/components/examples/TrainingModulePublicationInput'
+      responses:
+        '200':
+          description: The module, PUBLISHED with its new version.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTrainingModule'
+              examples:
+                published:
+                  $ref: '#/components/examples/AdminTrainingModulePublished'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/TrainingConflict'
+        '422':
+          $ref: '#/components/responses/TrainingInvalidInput'
+  /api/v1/admin/training/modules/{moduleId}/retirement:
+    parameters:
+      - $ref: '#/components/parameters/TrainingModuleId'
+    post:
+      operationId: retireTrainingModule
+      x-implementation: planned
+      tags: [training]
+      summary: Retire a module (staff)
+      description: >-
+        The module becomes RETIRED, which is final: no new attempt or download is issued, open
+        attempts can still be submitted until they expire, and completions and awards stand.
+        Refused with 409 `training-state-conflict` while a certification path level requires the
+        module (`requiredBy`): change the path first. Recorded in the AuditLog with the reason.
+        `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by
+        `X-Market` (400 without the header): `training.publish-modules` and
+        `training.view-modules`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TrainingModuleRetirementInput'
+            examples:
+              example:
+                $ref: '#/components/examples/TrainingModuleRetirementInput'
+      responses:
+        '200':
+          description: The module, RETIRED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTrainingModule'
+              examples:
+                retired:
+                  $ref: '#/components/examples/AdminTrainingModuleRetired'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/TrainingConflict'
+  /api/v1/admin/training/modules/{moduleId}/versions/{version}:
+    parameters:
+      - $ref: '#/components/parameters/TrainingModuleId'
+      - $ref: '#/components/parameters/TrainingModuleVersion'
+    get:
+      operationId: getAdminTrainingModuleVersion
+      x-implementation: planned
+      tags: [training]
+      summary: A published version of a module, with its answer keys (staff)
+      description: >-
+        The version exactly as published, with its answer keys and pass mark, for reviewing
+        attempts graded against it. A version that was never published is answered with 404.
+        Staff, in the market named by `X-Market` (400 without the header):
+        `training.view-modules`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The version.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTrainingModuleVersion'
+              examples:
+                versionOne:
+                  $ref: '#/components/examples/AdminTrainingModuleVersion'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/training/certification-paths:
+    get:
+      operationId: listCertificationPaths
+      x-implementation: planned
+      tags: [training]
+      summary: What each certification level of each skill requires (staff)
+      description: >-
+        One path per skill of the market (the provider module's skill definitions), with each of
+        the skill's configured levels, lowest first, and the modules a level requires (Q5). A
+        level without required modules is never awarded by training. Staff, in the market named by
+        `X-Market` (400 without the header): `training.view-records`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The paths.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificationPathList'
+              examples:
+                illustrative:
+                  $ref: '#/components/examples/CertificationPathList'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/training/certification-paths/{skillCode}:
+    parameters:
+      - $ref: '#/components/parameters/SkillCode'
+    put:
+      operationId: replaceCertificationPath
+      x-implementation: planned
+      tags: [training]
+      summary: "Change what a skill's certification levels require (staff)"
+      description: >-
+        Replaces the skill's path, as a new `pathVersion` (file header "COMPLETIONS,
+        CERTIFICATION PATHS AND AWARDS"). Levels must be the skill's configured levels (422
+        `unknown_certification_level`), each at most once; required modules must be PUBLISHED
+        modules of the market (422 `module_not_published`). Existing awards stay; providers whose
+        completions now meet a level are awarded it asynchronously. Recorded in the AuditLog (Q1:
+        no maker-checker, placeholder). A skill that is not the market's is answered with 404;
+        `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by
+        `X-Market` (400 without the header): `training.manage-certification-paths` and
+        `training.view-records`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CertificationPathInput'
+            examples:
+              example:
+                $ref: '#/components/examples/CertificationPathInput'
+      responses:
+        '200':
+          description: The path, with its new version.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificationPath'
+              examples:
+                cleaner:
+                  $ref: '#/components/examples/CertificationPathCleaner'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/TrainingConflict'
+        '422':
+          $ref: '#/components/responses/TrainingInvalidInput'
+  /api/v1/admin/training/settings:
+    get:
+      operationId: getTrainingSettings
+      x-implementation: planned
+      tags: [training]
+      summary: "The market's quiz and attempt settings (staff)"
+      description: >-
+        Pass mark, retake rules, attempt expiry and whether offline attempts count (Q2, Q3, Q4):
+        seeded configuration, every value ILLUSTRATIVE until the owner decides, read-only here.
+        Staff, in the market named by `X-Market` (400 without the header):
+        `training.view-records`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The settings.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingSettings'
+              examples:
+                illustrative:
+                  $ref: '#/components/examples/TrainingSettings'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/training/sign-off-queue:
+    get:
+      operationId: listTrainingSignOffQueue
+      x-implementation: planned
+      tags: [training]
+      summary: Providers waiting for a practical sign-off (staff)
+      description: >-
+        For each module that needs a practical sign-off, the providers with an open record who
+        have a counted PASSED attempt (or the module has no quiz and they have viewed a lesson)
+        and no COMPETENT sign-off, oldest first. Staff, in the market named by `X-Market` (400
+        without the header): `training.view-records`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - name: moduleId
+          in: query
+          required: false
+          description: Only this module.
+          schema:
+            type: string
+            format: uuid
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of the queue.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingSignOffQueuePage'
+              examples:
+                waiting:
+                  $ref: '#/components/examples/TrainingSignOffQueuePage'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/training/providers/{providerId}:
+    parameters:
+      - $ref: './provider.yaml#/components/parameters/ProviderId'
+    get:
+      operationId: getProviderTrainingRecord
+      x-implementation: planned
+      tags: [training]
+      summary: "A provider's training and certification record (staff)"
+      description: >-
+        For each module the provider has started: lessons viewed, quiz attempts in summary, the
+        latest sign-off and the completion; then the provider's sign-offs, their certification
+        awards, and their current level per skill as the provider record holds it. The evidence
+        staff use to record the TRAINING stage (Q8). A provider of another market, or none, is
+        answered with 404. Staff, in the market named by `X-Market` (400 without the header):
+        `training.view-records`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The record.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProviderTrainingRecord'
+              examples:
+                levelOne:
+                  $ref: '#/components/examples/ProviderTrainingRecord'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/training/providers/{providerId}/quiz-attempts:
+    parameters:
+      - $ref: './provider.yaml#/components/parameters/ProviderId'
+    get:
+      operationId: listProviderQuizAttempts
+      x-implementation: planned
+      tags: [training]
+      summary: "A provider's quiz attempts with their answers (staff)"
+      description: >-
+        Every attempt of the provider, newest first, with each answer and whether it was correct,
+        the device's claims, and when the server received it, so staff can see attempts issued and
+        never submitted (EXPIRED). Staff, in the market named by `X-Market` (400 without the
+        header): `training.view-records`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - name: moduleId
+          in: query
+          required: false
+          description: Only attempts of this module.
+          schema:
+            type: string
+            format: uuid
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of attempts.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminQuizAttemptPage'
+              examples:
+                attempts:
+                  $ref: '#/components/examples/AdminQuizAttemptPage'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/training/providers/{providerId}/quiz-attempts/{attemptId}/voiding:
+    parameters:
+      - $ref: './provider.yaml#/components/parameters/ProviderId'
+      - $ref: '#/components/parameters/QuizAttemptId'
+    post:
+      operationId: voidProviderQuizAttempt
+      x-implementation: planned
+      tags: [training]
+      summary: Void a quiz attempt (staff)
+      description: >-
+        An ISSUED or SUBMITTED attempt becomes VOIDED, for example one taken by someone else: it
+        no longer counts, as a pass, a failure or a retake, and a completion resting on it is
+        WITHDRAWN. Refused with 409 `training-state-conflict` while an ACTIVE award rests on that
+        completion (revoke it first), and for an EXPIRED or VOIDED attempt. Recorded in the
+        AuditLog with the reason. Staff, in the market named by `X-Market` (400 without the
+        header): `training.manage-certifications` and `training.view-records`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TrainingReasonInput'
+            examples:
+              example:
+                $ref: '#/components/examples/QuizAttemptVoidInput'
+      responses:
+        '200':
+          description: The attempt, VOIDED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminQuizAttempt'
+              examples:
+                voided:
+                  $ref: '#/components/examples/AdminQuizAttemptVoided'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/TrainingConflict'
+  /api/v1/admin/training/providers/{providerId}/practical-sign-offs:
+    parameters:
+      - $ref: './provider.yaml#/components/parameters/ProviderId'
+    post:
+      operationId: recordPracticalSignOff
+      x-implementation: planned
+      tags: [training]
+      summary: Record a practical sign-off, as the trainer (staff)
+      description: >-
+        Records a practical assessment of the provider for a module (Design §7.4), with the
+        signed-in staff user as its trainer (Q1). The module must be PUBLISHED and need a
+        practical sign-off (409 `training-state-conflict` otherwise), and the provider must have
+        an open record (409). `assessedOn` is not in the future, in the market's time zone (422
+        `in_future`). A COMPETENT sign-off may complete the module, and a completion may make a
+        certification award, in the same transaction. Recorded in the AuditLog. A retry with the
+        same Idempotency-Key returns the same sign-off. Staff, in the market named by `X-Market`
+        (400 without the header): `training.record-sign-offs` and `training.view-records`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PracticalSignOffInput'
+            examples:
+              competent:
+                $ref: '#/components/examples/PracticalSignOffInput'
+      responses:
+        '201':
+          description: The sign-off, RECORDED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PracticalSignOff'
+              examples:
+                competent:
+                  $ref: '#/components/examples/PracticalSignOffCompetent'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/TrainingConflict'
+        '422':
+          $ref: '#/components/responses/TrainingInvalidInput'
+  /api/v1/admin/training/providers/{providerId}/practical-sign-offs/{signOffId}/voiding:
+    parameters:
+      - $ref: './provider.yaml#/components/parameters/ProviderId'
+      - $ref: '#/components/parameters/SignOffId'
+    post:
+      operationId: voidPracticalSignOff
+      x-implementation: planned
+      tags: [training]
+      summary: Void a practical sign-off recorded in error (staff)
+      description: >-
+        A RECORDED sign-off becomes VOIDED, and a completion resting on it is WITHDRAWN. Refused
+        with 409 `training-state-conflict` while an ACTIVE award rests on that completion (revoke
+        it first), and for a VOIDED sign-off. Recorded in the AuditLog with the reason. Staff, in
+        the market named by `X-Market` (400 without the header): `training.record-sign-offs` and
+        `training.view-records`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TrainingReasonInput'
+            examples:
+              example:
+                $ref: '#/components/examples/SignOffVoidInput'
+      responses:
+        '200':
+          description: The sign-off, VOIDED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PracticalSignOff'
+              examples:
+                voided:
+                  $ref: '#/components/examples/PracticalSignOffVoided'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/TrainingConflict'
+  /api/v1/admin/training/certification-awards:
+    get:
+      operationId: listCertificationAwards
+      x-implementation: planned
+      tags: [training]
+      summary: Certification awards (staff)
+      description: >-
+        The market's certification awards, newest first. Staff, in the market named by `X-Market`
+        (400 without the header): `training.view-records`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - name: providerId
+          in: query
+          required: false
+          description: Only this provider's awards.
+          schema:
+            type: string
+            format: uuid
+        - name: skillCode
+          in: query
+          required: false
+          description: Only awards for this skill.
+          schema:
+            $ref: './catalogue.yaml#/components/schemas/Code'
+        - name: levelCode
+          in: query
+          required: false
+          description: Only awards of this level.
+          schema:
+            $ref: './provider.yaml#/components/schemas/CertificationLevelCode'
+        - name: status
+          in: query
+          required: false
+          style: form
+          explode: true
+          description: Only awards in one of these statuses. Absent means every status.
+          schema:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              $ref: '#/components/schemas/CertificationAwardStatus'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of awards.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificationAwardPage'
+              examples:
+                awards:
+                  $ref: '#/components/examples/CertificationAwardPage'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/training/certification-awards/{awardId}/revocation:
+    parameters:
+      - $ref: '#/components/parameters/CertificationAwardId'
+    post:
+      operationId: revokeCertificationAward
+      x-implementation: planned
+      tags: [training]
+      summary: Revoke a certification award (staff)
+      description: >-
+        An ACTIVE award becomes REVOKED, and the provider's level for the skill is set to the
+        highest level of their remaining ACTIVE awards for it, or to no level (Q7), in the same
+        transaction; the pay book and assignment use the new level from the next assignment.
+        The level is not awarded again on the same completions. Refused with 409
+        `training-state-conflict` for an award that is not ACTIVE. Recorded in the AuditLog with
+        the reason. Staff, in the market named by `X-Market` (400 without the header):
+        `training.manage-certifications` and `training.view-records`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TrainingReasonInput'
+            examples:
+              example:
+                $ref: '#/components/examples/AwardRevocationInput'
+      responses:
+        '200':
+          description: The award, REVOKED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificationAward'
+              examples:
+                revoked:
+                  $ref: '#/components/examples/CertificationAwardRevoked'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/TrainingConflict'
+components:
+  parameters:
+    TrainingModuleId:
+      name: moduleId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TrainingFileId:
+      name: fileId
+      in: path
+      required: true
+      description: The content file's ID, from the upload (`TrainingContentUpload.file.id`).
+      schema:
+        type: string
+        format: uuid
+    TrainingModuleVersion:
+      name: version
+      in: path
+      required: true
+      description: A published version number of the module, from 1.
+      schema:
+        type: integer
+        minimum: 1
+    QuizAttemptId:
+      name: attemptId
+      in: path
+      required: true
+      description: The attempt's ID, issued by the server (`issueMyQuizAttempt`), never by the app.
+      schema:
+        type: string
+        format: uuid
+    SignOffId:
+      name: signOffId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CertificationAwardId:
+      name: awardId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SkillCode:
+      name: skillCode
+      in: path
+      required: true
+      description: A skill of the market (provider.yaml `getProviderRequirements`, `skills`).
+      schema:
+        $ref: './catalogue.yaml#/components/schemas/Code'
+    TrainingLanguage:
+      name: language
+      in: query
+      required: false
+      description: >-
+        The language to show the module in, one of the module's `languages` (422
+        `language_not_offered` otherwise). Absent: the first of the provider's languages that the
+        module offers, otherwise the module's first language.
+      schema:
+        $ref: './provider.yaml#/components/schemas/LanguageCode'
+  schemas:
+    TrainingModuleStatus:
+      type: string
+      description: >-
+        DRAFT: never published. PUBLISHED: has at least one published version, offered to
+        providers. RETIRED: no longer offered; final (file header "Status domains").
+      enum: [DRAFT, PUBLISHED, RETIRED]
+    TrainingModuleCode:
+      type: string
+      description: >-
+        The module's stable code in the market, chosen by staff when it is created; it never
+        changes. Lower case letters and digits in words joined by hyphens.
+      pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'
+      maxLength: 60
+      example: cleaning-standards
+    TrainingItemId:
+      type: string
+      description: >-
+        The ID of a lesson, a question or an option, chosen by staff, unique within its module
+        (lessons, questions) or question (options), and kept from one version to the next for the
+        same item. The server grades answers by these IDs.
+      pattern: '^[a-z][a-z0-9-]{0,39}$'
+      example: q-1
+    TrainingText:
+      type: object
+      required: [language, text]
+      additionalProperties: false
+      properties:
+        language:
+          $ref: './provider.yaml#/components/schemas/LanguageCode'
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4000
+    TrainingTexts:
+      type: array
+      description: >-
+        A text in each language it has been written in, one entry per language. A published
+        version has one in each of the module's `languages`. Training content, never personal data.
+      items:
+        $ref: '#/components/schemas/TrainingText'
+    TrainingMediaKind:
+      type: string
+      description: >-
+        VIDEO, IMAGE (an illustration) or AUDIO (a voice prompt, Design §7.1), from the file's
+        content type.
+      enum: [VIDEO, IMAGE, AUDIO]
+    TrainingContentType:
+      type: string
+      description: >-
+        The media type of a content file. It is checked against the type detected from the bytes
+        (P0.16): a mismatch is rejected.
+      enum: [video/mp4, image/jpeg, image/png, image/webp, audio/mp4, audio/mpeg]
+    TrainingMediaRef:
+      type: object
+      description: A content file of the module shown in one language.
+      required: [language, fileId]
+      additionalProperties: false
+      properties:
+        language:
+          $ref: './provider.yaml#/components/schemas/LanguageCode'
+        fileId:
+          type: string
+          format: uuid
+    TrainingLesson:
+      type: object
+      description: A lesson as staff edit it, with its texts and media in every language.
+      required: [id, titles, bodies, media]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/TrainingItemId'
+        titles:
+          $ref: '#/components/schemas/TrainingTexts'
+        bodies:
+          $ref: '#/components/schemas/TrainingTexts'
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/TrainingMediaRef'
+    QuizQuestionType:
+      type: string
+      description: >-
+        SINGLE_CHOICE: exactly one option is correct, and one may be chosen (a true-or-false
+        question is a SINGLE_CHOICE with two options). MULTIPLE_CHOICE: one or more options are
+        correct, and the answer is correct only when exactly those are chosen.
+      enum: [SINGLE_CHOICE, MULTIPLE_CHOICE]
+    QuizOption:
+      type: object
+      description: An option as staff edit it, with its ANSWER KEY (`correct`). Staff only.
+      required: [id, texts, correct]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/TrainingItemId'
+        texts:
+          $ref: '#/components/schemas/TrainingTexts'
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/TrainingMediaRef'
+        correct:
+          type: boolean
+          description: Whether this option is correct. Never sent to the provider app.
+    QuizQuestion:
+      type: object
+      required: [id, type, prompts, options]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/TrainingItemId'
+        type:
+          $ref: '#/components/schemas/QuizQuestionType'
+        prompts:
+          $ref: '#/components/schemas/TrainingTexts'
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/TrainingMediaRef'
+        options:
+          type: array
+          minItems: 2
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/QuizOption'
+    TrainingQuiz:
+      type: object
+      description: >-
+        The quiz as staff edit it, a fixed list of questions graded by the server (file header
+        "QUIZZES").
+      required: [questions]
+      additionalProperties: false
+      properties:
+        questions:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/QuizQuestion'
+    TrainingModuleContent:
+      type: object
+      description: >-
+        A module's content as staff edit it (the draft) or as it was published (a version):
+        names, categories, languages, lessons, the quiz and its answer keys. Staff only.
+      required: [names, categoryCodes, languages, practicalSignOffRequired, lessons]
+      additionalProperties: false
+      properties:
+        names:
+          $ref: './markets.yaml#/components/schemas/LocalizedNames'
+        summaries:
+          $ref: '#/components/schemas/TrainingTexts'
+        categoryCodes:
+          type: array
+          description: >-
+            The service categories the module is for (Design §7.4 "training modules by
+            category"). Empty: a module for every category, for example customer etiquette or
+            safety.
+          uniqueItems: true
+          items:
+            $ref: './catalogue.yaml#/components/schemas/Code'
+        languages:
+          type: array
+          description: The market's languages the module is offered in (Q12).
+          uniqueItems: true
+          items:
+            $ref: './provider.yaml#/components/schemas/LanguageCode'
+        practicalSignOffRequired:
+          type: boolean
+          description: Whether completing the module needs a COMPETENT practical sign-off by a trainer.
+        passMarkPercent:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: >-
+            Overrides the market's `quizPassMarkPercent` for this module (Q2). Absent: the
+            market's, fixed into the version when it is published.
+        lessons:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/TrainingLesson'
+        quiz:
+          $ref: '#/components/schemas/TrainingQuiz'
+    TrainingModuleCreateInput:
+      type: object
+      required: [code, names, categoryCodes, practicalSignOffRequired]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/TrainingModuleCode'
+        names:
+          $ref: './markets.yaml#/components/schemas/LocalizedNames'
+        categoryCodes:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: './catalogue.yaml#/components/schemas/Code'
+        practicalSignOffRequired:
+          type: boolean
+    TrainingModuleDraftInput:
+      type: object
+      required: [lockVersion, content]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        content:
+          $ref: '#/components/schemas/TrainingModuleContent'
+    TrainingModulePublicationInput:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        note:
+          $ref: '#/components/schemas/TrainingStaffNote'
+    TrainingModuleRetirementInput:
+      type: object
+      required: [lockVersion, reason]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reason:
+          $ref: '#/components/schemas/TrainingStaffNote'
+    TrainingReasonInput:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason:
+          $ref: '#/components/schemas/TrainingStaffNote'
+    TrainingStaffNote:
+      type: string
+      minLength: 1
+      maxLength: 500
+      description: >-
+        Free text for staff, kept on the record; never logged, and never in the append-only
+        AuditLog or StatusHistory, which only reference it. No health details, ID numbers or
+        anyone's contact details.
+    TrainingActor:
+      type: object
+      description: Who did something. `staffId` only for STAFF.
+      required: [type]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [PROVIDER, STAFF, SYSTEM]
+        staffId:
+          type: string
+          format: uuid
+    TrainingModuleVersionSummary:
+      type: object
+      required: [version, publishedAt, publishedBy]
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        publishedAt:
+          type: string
+          format: date-time
+        publishedBy:
+          $ref: '#/components/schemas/TrainingActor'
+        note:
+          $ref: '#/components/schemas/TrainingStaffNote'
+    TrainingContentFileStatus:
+      type: string
+      description: >-
+        PENDING: the upload URL was issued, the content not checked yet. AVAILABLE: the content
+        passed the checks. REJECTED: it failed them and was deleted (upload a new file).
+      enum: [PENDING, AVAILABLE, REJECTED]
+    TrainingContentFile:
+      type: object
+      description: A content file of a module, without its storage key or a file name.
+      required: [id, status, kind, contentType, sizeBytes, sha256]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/TrainingContentFileStatus'
+        kind:
+          $ref: '#/components/schemas/TrainingMediaKind'
+        contentType:
+          $ref: '#/components/schemas/TrainingContentType'
+        sizeBytes:
+          type: integer
+          minimum: 1
+        sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        uploadedAt:
+          type: string
+          format: date-time
+    TrainingContentUploadRequest:
+      type: object
+      description: >-
+        What staff state about a content file before uploading it (P0.16). No file name. Size and
+        type limits are the storage configuration's for the training purpose (illustrative); a
+        file beyond them is answered with 422 (`file_too_large`, `content_type_not_allowed`).
+        Videos for low-data phones (Design §16) should be small; P1.T1 sets the purpose's limit.
+      required: [contentType, sizeBytes, sha256]
+      additionalProperties: false
+      properties:
+        contentType:
+          $ref: '#/components/schemas/TrainingContentType'
+        sizeBytes:
+          type: integer
+          minimum: 1
+          maximum: 104857600
+          description: At most 100 MiB here, so clients fail fast; the purpose's configured limit can be lower.
+        sha256:
+          type: string
+          description: The SHA-256 of the file, hexadecimal; the upload URL is bound to it.
+          pattern: '^[0-9a-f]{64}$'
+    TrainingContentUpload:
+      type: object
+      required: [file, upload]
+      additionalProperties: false
+      properties:
+        file:
+          $ref: '#/components/schemas/TrainingContentFile'
+        upload:
+          $ref: './provider.yaml#/components/schemas/UploadInstruction'
+    TrainingModuleRef:
+      type: object
+      required: [moduleId, code, names, status]
+      additionalProperties: false
+      properties:
+        moduleId:
+          type: string
+          format: uuid
+        code:
+          $ref: '#/components/schemas/TrainingModuleCode'
+        names:
+          $ref: './markets.yaml#/components/schemas/LocalizedNames'
+        status:
+          $ref: '#/components/schemas/TrainingModuleStatus'
+    CertificationLevelRef:
+      type: object
+      description: A certification level of a skill, one the skill requires a module for.
+      required: [skillCode, levelCode]
+      additionalProperties: false
+      properties:
+        skillCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        levelCode:
+          $ref: './provider.yaml#/components/schemas/CertificationLevelCode'
+    AdminTrainingModuleSummary:
+      type: object
+      description: >-
+        A module in the library. `names`, `categoryCodes` and `languages` are the current
+        version's, or the draft's before the first publication.
+      required: [id, code, status, names, categoryCodes, languages, practicalSignOffRequired, hasQuiz, draftChangedSincePublication, updatedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          $ref: '#/components/schemas/TrainingModuleCode'
+        status:
+          $ref: '#/components/schemas/TrainingModuleStatus'
+        names:
+          $ref: './markets.yaml#/components/schemas/LocalizedNames'
+        categoryCodes:
+          type: array
+          items:
+            $ref: './catalogue.yaml#/components/schemas/Code'
+        languages:
+          type: array
+          items:
+            $ref: './provider.yaml#/components/schemas/LanguageCode'
+        practicalSignOffRequired:
+          type: boolean
+        hasQuiz:
+          type: boolean
+        currentVersion:
+          type: integer
+          minimum: 1
+          description: The latest published version. Absent for a module never published.
+        publishedAt:
+          type: string
+          format: date-time
+          description: When `currentVersion` was published.
+        draftChangedSincePublication:
+          type: boolean
+          description: Whether the draft differs from `currentVersion` (always true before the first publication).
+        updatedAt:
+          type: string
+          format: date-time
+    AdminTrainingModulePage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminTrainingModuleSummary'
+        nextCursor:
+          type: string
+          maxLength: 200
+          description: Absent on the last page.
+    AdminTrainingModule:
+      type: object
+      description: A module with its draft, its versions and its files, for the library editor.
+      required: [id, code, status, lockVersion, draft, draftChangedSincePublication, versions, files, requiredBy, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          $ref: '#/components/schemas/TrainingModuleCode'
+        status:
+          $ref: '#/components/schemas/TrainingModuleStatus'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        draft:
+          $ref: '#/components/schemas/TrainingModuleContent'
+        draftChangedSincePublication:
+          type: boolean
+        currentVersion:
+          type: integer
+          minimum: 1
+        versions:
+          type: array
+          description: Published versions, newest first.
+          items:
+            $ref: '#/components/schemas/TrainingModuleVersionSummary'
+        files:
+          type: array
+          description: The module's content files, newest first; REJECTED ones are left out.
+          items:
+            $ref: '#/components/schemas/TrainingContentFile'
+        requiredBy:
+          type: array
+          description: The certification path levels that require the module; retiring it is refused while any does.
+          items:
+            $ref: '#/components/schemas/CertificationLevelRef'
+        retiredAt:
+          type: string
+          format: date-time
+        retiredBy:
+          $ref: '#/components/schemas/TrainingActor'
+        retirementReason:
+          $ref: '#/components/schemas/TrainingStaffNote'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    AdminTrainingModuleVersion:
+      type: object
+      description: A published version exactly as published, with its answer keys. Staff only.
+      required: [moduleId, code, version, publishedAt, publishedBy, content]
+      additionalProperties: false
+      properties:
+        moduleId:
+          type: string
+          format: uuid
+        code:
+          $ref: '#/components/schemas/TrainingModuleCode'
+        version:
+          type: integer
+          minimum: 1
+        publishedAt:
+          type: string
+          format: date-time
+        publishedBy:
+          $ref: '#/components/schemas/TrainingActor'
+        passMarkPercent:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: The pass mark fixed into the version when it was published; absent for a version without a quiz.
+        content:
+          $ref: '#/components/schemas/TrainingModuleContent'
+    TrainingProgressStatus:
+      type: string
+      description: >-
+        A provider's progress in a module. NOT_STARTED: no lesson viewed, no attempt.
+        IN_PROGRESS: started, the quiz not passed yet. AWAITING_SIGN_OFF: the quiz passed (or the
+        module has none), a practical sign-off is needed and none is COMPETENT yet. COMPLETED: the
+        provider has a COMPLETED completion of the module.
+      enum: [NOT_STARTED, IN_PROGRESS, AWAITING_SIGN_OFF, COMPLETED]
+    QuizAttemptStatus:
+      type: string
+      description: >-
+        ISSUED: open, to be answered and submitted before `expiresAt`. SUBMITTED: graded by the
+        server. EXPIRED: never submitted in time; not a failure, but staff see it (Q4). VOIDED:
+        cancelled by staff; it does not count.
+      enum: [ISSUED, SUBMITTED, EXPIRED, VOIDED]
+    QuizOutcome:
+      type: string
+      description: The server's grade of a submitted attempt (file header "Grading").
+      enum: [PASSED, FAILED]
+    SignOffOutcome:
+      type: string
+      description: The trainer's assessment.
+      enum: [COMPETENT, NOT_YET_COMPETENT]
+    MyOpenQuizAttempt:
+      type: object
+      required: [attemptId, version, expiresAt]
+      additionalProperties: false
+      properties:
+        attemptId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        expiresAt:
+          type: string
+          format: date-time
+    MyQuizProgress:
+      type: object
+      description: The provider's quiz in a module, for the app's progress screen.
+      required: [passed, attemptsSubmitted]
+      additionalProperties: false
+      properties:
+        passed:
+          type: boolean
+          description: Whether a counted, not voided attempt has PASSED.
+        attemptsSubmitted:
+          type: integer
+          minimum: 0
+          description: SUBMITTED, not VOIDED attempts, every version (Q3).
+        latestOutcome:
+          $ref: '#/components/schemas/QuizOutcome'
+        openAttempt:
+          $ref: '#/components/schemas/MyOpenQuizAttempt'
+        attemptsRemaining:
+          type: integer
+          minimum: 0
+          description: Attempts the retake limit still allows (Q3). Absent while there is no limit.
+        nextAttemptAvailableAt:
+          type: string
+          format: date-time
+          description: When a new attempt can be issued, while the retake wait applies (Q3).
+    MySignOffSummary:
+      type: object
+      required: [outcome, assessedOn]
+      additionalProperties: false
+      properties:
+        outcome:
+          $ref: '#/components/schemas/SignOffOutcome'
+        assessedOn:
+          type: string
+          format: date
+    MyTrainingProgress:
+      type: object
+      required: [moduleId, status, viewedLessonIds]
+      additionalProperties: false
+      properties:
+        moduleId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/TrainingProgressStatus'
+        viewedLessonIds:
+          type: array
+          description: The lessons the provider has viewed, in any version (Q10).
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/TrainingItemId'
+        quiz:
+          $ref: '#/components/schemas/MyQuizProgress'
+        latestSignOff:
+          $ref: '#/components/schemas/MySignOffSummary'
+        completedAt:
+          type: string
+          format: date-time
+          description: When the module was completed. Absent unless COMPLETED.
+    MyTrainingDownloadSize:
+      type: object
+      required: [language, sizeBytes]
+      additionalProperties: false
+      properties:
+        language:
+          $ref: './provider.yaml#/components/schemas/LanguageCode'
+        sizeBytes:
+          type: integer
+          minimum: 0
+          description: The total size of the version's media files in this language.
+    MyTrainingModuleSummary:
+      type: object
+      description: A module in the provider app's academy list.
+      required: [moduleId, code, names, categoryCodes, currentVersion, languages, practicalSignOffRequired, hasQuiz, lessonCount, downloadSizes, relevantSkillCodes, progress]
+      additionalProperties: false
+      properties:
+        moduleId:
+          type: string
+          format: uuid
+        code:
+          $ref: '#/components/schemas/TrainingModuleCode'
+        names:
+          $ref: './markets.yaml#/components/schemas/LocalizedNames'
+        categoryCodes:
+          type: array
+          items:
+            $ref: './catalogue.yaml#/components/schemas/Code'
+        currentVersion:
+          type: integer
+          minimum: 1
+          description: The version to download; a downloaded copy of an older one is out of date.
+        languages:
+          type: array
+          items:
+            $ref: './provider.yaml#/components/schemas/LanguageCode'
+        practicalSignOffRequired:
+          type: boolean
+        hasQuiz:
+          type: boolean
+        lessonCount:
+          type: integer
+          minimum: 0
+        downloadSizes:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyTrainingDownloadSize'
+        relevantSkillCodes:
+          type: array
+          description: >-
+            Skills of the provider's applied or activated categories whose certification path
+            requires the module (Q11). Empty: not on the provider's path.
+          items:
+            $ref: './catalogue.yaml#/components/schemas/Code'
+        progress:
+          $ref: '#/components/schemas/MyTrainingProgress'
+    MyTrainingModuleList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyTrainingModuleSummary'
+    MyTrainingMediaFile:
+      type: object
+      description: A media file's metadata, without a URL. The app checks a downloaded file's SHA-256.
+      required: [fileId, kind, contentType, sizeBytes, sha256]
+      additionalProperties: false
+      properties:
+        fileId:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/TrainingMediaKind'
+        contentType:
+          $ref: '#/components/schemas/TrainingContentType'
+        sizeBytes:
+          type: integer
+          minimum: 1
+        sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+    MyTrainingLesson:
+      type: object
+      description: A lesson in one language.
+      required: [id, title, media]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/TrainingItemId'
+        title:
+          type: string
+        body:
+          type: string
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyTrainingMediaFile'
+    MyQuizOption:
+      type: object
+      description: An option in one language. Never says whether it is correct.
+      required: [id, text, media]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/TrainingItemId'
+        text:
+          type: string
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyTrainingMediaFile'
+    MyQuizQuestion:
+      type: object
+      description: A question in one language, WITHOUT its answer key.
+      required: [id, type, prompt, media, options]
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/TrainingItemId'
+        type:
+          $ref: '#/components/schemas/QuizQuestionType'
+        prompt:
+          type: string
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyTrainingMediaFile'
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyQuizOption'
+    MyTrainingQuiz:
+      type: object
+      description: >-
+        A version's quiz as the provider app shows it, also offline. No answer keys: the server
+        grades (file header "QUIZZES").
+      required: [questionCount, passMarkPercent, questions]
+      additionalProperties: false
+      properties:
+        questionCount:
+          type: integer
+          minimum: 1
+        passMarkPercent:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: The version's pass mark (Q2), so the app can say what is needed.
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyQuizQuestion'
+    MyTrainingModuleContent:
+      type: object
+      description: One version of a module in one language, as the provider app shows it.
+      required: [moduleId, code, version, language, title, practicalSignOffRequired, lessons]
+      additionalProperties: false
+      properties:
+        moduleId:
+          type: string
+          format: uuid
+        code:
+          $ref: '#/components/schemas/TrainingModuleCode'
+        version:
+          type: integer
+          minimum: 1
+        language:
+          $ref: './provider.yaml#/components/schemas/LanguageCode'
+        title:
+          type: string
+        summary:
+          type: string
+        practicalSignOffRequired:
+          type: boolean
+        lessons:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyTrainingLesson'
+        quiz:
+          $ref: '#/components/schemas/MyTrainingQuiz'
+    MyTrainingModule:
+      type: object
+      required: [content, languages, progress]
+      additionalProperties: false
+      properties:
+        content:
+          $ref: '#/components/schemas/MyTrainingModuleContent'
+        languages:
+          type: array
+          description: The languages the module is offered in, for a language switch.
+          items:
+            $ref: './provider.yaml#/components/schemas/LanguageCode'
+        progress:
+          $ref: '#/components/schemas/MyTrainingProgress'
+    MyTrainingDownloadInput:
+      type: object
+      required: [version, language]
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        language:
+          $ref: './provider.yaml#/components/schemas/LanguageCode'
+    MyTrainingPackageFile:
+      type: object
+      description: >-
+        A media file to download, with a short-lived signed URL. The URL is a secret: never log,
+        cache or share it. Check the downloaded bytes against `sha256`.
+      required: [fileId, kind, contentType, sizeBytes, sha256, url, urlExpiresAt]
+      additionalProperties: false
+      properties:
+        fileId:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/TrainingMediaKind'
+        contentType:
+          $ref: '#/components/schemas/TrainingContentType'
+        sizeBytes:
+          type: integer
+          minimum: 1
+        sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        url:
+          type: string
+          format: uri
+        urlExpiresAt:
+          type: string
+          format: date-time
+    MyTrainingModulePackage:
+      type: object
+      description: A module's offline package (file header "DOWNLOADS AND OFFLINE USE").
+      required: [content, files, totalBytes, generatedAt]
+      additionalProperties: false
+      properties:
+        content:
+          $ref: '#/components/schemas/MyTrainingModuleContent'
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyTrainingPackageFile'
+        totalBytes:
+          type: integer
+          minimum: 0
+        generatedAt:
+          type: string
+          format: date-time
+    MyLessonView:
+      type: object
+      required: [lessonId]
+      additionalProperties: false
+      properties:
+        lessonId:
+          $ref: '#/components/schemas/TrainingItemId'
+        viewedAt:
+          type: string
+          format: date-time
+          description: The device's time of the view, a claim (file header "Personal data").
+    MyLessonViewsInput:
+      type: object
+      required: [version, lessons]
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        lessons:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/MyLessonView'
+    MyQuizAttemptInput:
+      type: object
+      required: [version]
+      additionalProperties: false
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          description: The module's current version, the one the app has downloaded.
+    MyQuizResult:
+      type: object
+      description: >-
+        The server's grade (Q9: never which answers were wrong). `countsTowardCompletion` is
+        false only for an attempt the market's offline rule does not count (Q4).
+      required: [receivedAt, language, outcome, correctCount, questionCount, passMarkPercent, countsTowardCompletion]
+      additionalProperties: false
+      properties:
+        receivedAt:
+          type: string
+          format: date-time
+          description: When the server received the answers, by its clock.
+        language:
+          $ref: './provider.yaml#/components/schemas/LanguageCode'
+        outcome:
+          $ref: '#/components/schemas/QuizOutcome'
+        correctCount:
+          type: integer
+          minimum: 0
+        questionCount:
+          type: integer
+          minimum: 1
+        passMarkPercent:
+          type: integer
+          minimum: 1
+          maximum: 100
+        countsTowardCompletion:
+          type: boolean
+    MyQuizAttempt:
+      type: object
+      description: One of the provider's quiz attempts. `result` once SUBMITTED.
+      required: [attemptId, moduleId, version, status, issuedAt, expiresAt]
+      additionalProperties: false
+      properties:
+        attemptId:
+          type: string
+          format: uuid
+        moduleId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        status:
+          $ref: '#/components/schemas/QuizAttemptStatus'
+        issuedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+          description: The server must receive the answers before this time (Q4).
+        result:
+          $ref: '#/components/schemas/MyQuizResult'
+    QuizAnswerInput:
+      type: object
+      required: [questionId, optionIds]
+      additionalProperties: false
+      properties:
+        questionId:
+          $ref: '#/components/schemas/TrainingItemId'
+        optionIds:
+          type: array
+          minItems: 1
+          maxItems: 8
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/TrainingItemId'
+    MyQuizSubmissionInput:
+      type: object
+      description: >-
+        The chosen options, one answer per question of the attempt's version. No score: the
+        server grades. `startedAt`, `completedAt` and `takenOffline` are the device's claims,
+        stored and shown to staff, never used for a rule.
+      required: [language, answers]
+      additionalProperties: false
+      properties:
+        language:
+          $ref: './provider.yaml#/components/schemas/LanguageCode'
+        answers:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/QuizAnswerInput'
+        startedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+        takenOffline:
+          type: boolean
+    CertificationAwardStatus:
+      type: string
+      description: >-
+        ACTIVE: counts for the provider's level. REVOKED: revoked by staff. EXPIRED: its
+        `expiresOn` passed (Q6). Only ACTIVE awards set the level.
+      enum: [ACTIVE, REVOKED, EXPIRED]
+    MyCertificationAward:
+      type: object
+      required: [awardId, level, status, awardedAt]
+      additionalProperties: false
+      properties:
+        awardId:
+          type: string
+          format: uuid
+        level:
+          $ref: './provider.yaml#/components/schemas/CertificationLevel'
+        status:
+          $ref: '#/components/schemas/CertificationAwardStatus'
+        awardedAt:
+          type: string
+          format: date-time
+        expiresOn:
+          type: string
+          format: date
+          description: 'The last day the award is valid, in the market''s time zone. Absent: no expiry (Q6).'
+    MyRequiredModule:
+      type: object
+      required: [moduleId, code, names, completed]
+      additionalProperties: false
+      properties:
+        moduleId:
+          type: string
+          format: uuid
+        code:
+          $ref: '#/components/schemas/TrainingModuleCode'
+        names:
+          $ref: './markets.yaml#/components/schemas/LocalizedNames'
+        completed:
+          type: boolean
+    MyNextLevel:
+      type: object
+      description: The next level of the skill that has a path entry, and the modules it still needs.
+      required: [level, requiredModules]
+      additionalProperties: false
+      properties:
+        level:
+          $ref: './provider.yaml#/components/schemas/CertificationLevel'
+        requiredModules:
+          type: array
+          description: The modules of this level and of every lower level (cumulative, Q5).
+          items:
+            $ref: '#/components/schemas/MyRequiredModule'
+    MyCertification:
+      type: object
+      required: [skillCode, categoryCode, skillNames, awards]
+      additionalProperties: false
+      properties:
+        skillCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        categoryCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        skillNames:
+          $ref: './markets.yaml#/components/schemas/LocalizedNames'
+        currentLevel:
+          $ref: './provider.yaml#/components/schemas/CertificationLevel'
+          description: 'The level the provider record holds for the skill. Absent: none.'
+        awards:
+          type: array
+          description: Training's awards for the skill, newest first.
+          items:
+            $ref: '#/components/schemas/MyCertificationAward'
+        nextLevel:
+          $ref: '#/components/schemas/MyNextLevel'
+    MyCertificationList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyCertification'
+    CertificationPathLevel:
+      type: object
+      required: [level, requiredModules]
+      additionalProperties: false
+      properties:
+        level:
+          $ref: './provider.yaml#/components/schemas/CertificationLevel'
+        requiredModules:
+          type: array
+          description: >-
+            The modules this level adds to those of the lower levels (cumulative, Q5). Empty:
+            training never awards this level.
+          items:
+            $ref: '#/components/schemas/TrainingModuleRef'
+        validForMonths:
+          type: integer
+          minimum: 1
+          description: 'How long an award of this level is valid (Q6). Absent (the placeholder): no expiry.'
+    CertificationPath:
+      type: object
+      description: >-
+        What each level of one skill requires. `levels` lists every configured level of the
+        skill, lowest first, whether or not it requires modules. `pathVersion` 0: never set.
+      required: [skillCode, categoryCode, skillNames, pathVersion, lockVersion, levels, illustrative]
+      additionalProperties: false
+      properties:
+        skillCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        categoryCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        skillNames:
+          $ref: './markets.yaml#/components/schemas/LocalizedNames'
+        pathVersion:
+          type: integer
+          minimum: 0
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        levels:
+          type: array
+          items:
+            $ref: '#/components/schemas/CertificationPathLevel'
+        illustrative:
+          type: boolean
+          description: True while the path is a placeholder, not confirmed for the market (Q5).
+        updatedAt:
+          type: string
+          format: date-time
+        updatedBy:
+          $ref: '#/components/schemas/TrainingActor'
+    CertificationPathList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CertificationPath'
+    CertificationPathLevelInput:
+      type: object
+      required: [levelCode, requiredModuleIds]
+      additionalProperties: false
+      properties:
+        levelCode:
+          $ref: './provider.yaml#/components/schemas/CertificationLevelCode'
+        requiredModuleIds:
+          type: array
+          uniqueItems: true
+          maxItems: 20
+          items:
+            type: string
+            format: uuid
+        validForMonths:
+          type: integer
+          minimum: 1
+          maximum: 120
+    CertificationPathInput:
+      type: object
+      description: >-
+        The skill's complete path, replacing the current one. A configured level left out
+        requires no modules, so training never awards it.
+      required: [lockVersion, levels]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        levels:
+          type: array
+          items:
+            $ref: '#/components/schemas/CertificationPathLevelInput'
+        note:
+          $ref: '#/components/schemas/TrainingStaffNote'
+    TrainingSettings:
+      type: object
+      description: >-
+        The market's quiz settings, seeded by migration (AGENTS.md, seed data). Every value is an
+        ILLUSTRATIVE placeholder until the owner decides (Q2, Q3, Q4).
+      required: [quizPassMarkPercent, quizRetakeWaitHours, quizAttemptExpiryHours, offlineAttemptsCount, onlineSubmissionWindowMinutes, illustrative]
+      additionalProperties: false
+      properties:
+        quizPassMarkPercent:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: The pass mark of a module that sets none (Q2).
+        quizRetakeLimit:
+          type: integer
+          minimum: 0
+          description: 'Retakes allowed after the first submitted attempt of a module (Q3). Absent: no limit.'
+        quizRetakeWaitHours:
+          type: integer
+          minimum: 0
+          description: Hours after a FAILED attempt before the next can be issued (Q3).
+        quizAttemptExpiryHours:
+          type: integer
+          minimum: 1
+          description: How long an issued attempt stays open for its answers (Q4).
+        offlineAttemptsCount:
+          type: boolean
+          description: Whether attempts submitted any time before they expire count (Q4).
+        onlineSubmissionWindowMinutes:
+          type: integer
+          minimum: 1
+          description: >-
+            When `offlineAttemptsCount` is false, an attempt counts only when its answers arrive
+            within this many minutes of being issued (Q4).
+        illustrative:
+          type: boolean
+    PracticalSignOffInput:
+      type: object
+      required: [moduleId, outcome, assessedOn]
+      additionalProperties: false
+      properties:
+        moduleId:
+          type: string
+          format: uuid
+        outcome:
+          $ref: '#/components/schemas/SignOffOutcome'
+        assessedOn:
+          type: string
+          format: date
+          description: The day of the assessment, in the market's time zone.
+        note:
+          $ref: '#/components/schemas/TrainingStaffNote'
+    PracticalSignOffStatus:
+      type: string
+      description: RECORDED, or VOIDED by staff when it was recorded in error.
+      enum: [RECORDED, VOIDED]
+    PracticalSignOff:
+      type: object
+      description: A practical assessment recorded by a trainer (Design §7.4).
+      required: [id, providerId, moduleId, moduleCode, moduleVersion, outcome, assessedOn, trainer, recordedAt, status]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        moduleId:
+          type: string
+          format: uuid
+        moduleCode:
+          $ref: '#/components/schemas/TrainingModuleCode'
+        moduleVersion:
+          type: integer
+          minimum: 1
+          description: The module's current version when the sign-off was recorded.
+        outcome:
+          $ref: '#/components/schemas/SignOffOutcome'
+        assessedOn:
+          type: string
+          format: date
+        trainer:
+          $ref: '#/components/schemas/TrainingActor'
+        recordedAt:
+          type: string
+          format: date-time
+        note:
+          $ref: '#/components/schemas/TrainingStaffNote'
+        status:
+          $ref: '#/components/schemas/PracticalSignOffStatus'
+        voidedBy:
+          $ref: '#/components/schemas/TrainingActor'
+        voidedAt:
+          type: string
+          format: date-time
+        voidReason:
+          $ref: '#/components/schemas/TrainingStaffNote'
+    TrainingSignOffQueueItem:
+      type: object
+      description: A provider waiting for a practical sign-off of a module. Staff only.
+      required: [providerId, providerReference, providerFullName, providerStatus, module, waitingSince]
+      additionalProperties: false
+      properties:
+        providerId:
+          type: string
+          format: uuid
+        providerReference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        providerFullName:
+          $ref: './provider.yaml#/components/schemas/FullName'
+        providerStatus:
+          $ref: './provider.yaml#/components/schemas/ProviderStatus'
+        module:
+          $ref: '#/components/schemas/TrainingModuleRef'
+        waitingSince:
+          type: string
+          format: date-time
+          description: When the provider's quiz passed, or their first lesson view for a module without a quiz.
+    TrainingSignOffQueuePage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TrainingSignOffQueueItem'
+        nextCursor:
+          type: string
+          maxLength: 200
+    AdminQuizAnswer:
+      type: object
+      required: [questionId, optionIds, correct]
+      additionalProperties: false
+      properties:
+        questionId:
+          $ref: '#/components/schemas/TrainingItemId'
+        optionIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/TrainingItemId'
+        correct:
+          type: boolean
+    AdminQuizSubmission:
+      type: object
+      required: [receivedAt, language, outcome, correctCount, questionCount, passMarkPercent, countsTowardCompletion, answers]
+      additionalProperties: false
+      properties:
+        receivedAt:
+          type: string
+          format: date-time
+        language:
+          $ref: './provider.yaml#/components/schemas/LanguageCode'
+        outcome:
+          $ref: '#/components/schemas/QuizOutcome'
+        correctCount:
+          type: integer
+          minimum: 0
+        questionCount:
+          type: integer
+          minimum: 1
+        passMarkPercent:
+          type: integer
+          minimum: 1
+          maximum: 100
+        countsTowardCompletion:
+          type: boolean
+        answers:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminQuizAnswer'
+        deviceStartedAt:
+          type: string
+          format: date-time
+          description: The device's claim (`startedAt`).
+        deviceCompletedAt:
+          type: string
+          format: date-time
+          description: The device's claim (`completedAt`).
+        takenOffline:
+          type: boolean
+          description: The device's claim.
+    AdminQuizAttempt:
+      type: object
+      description: A quiz attempt as staff see it, with its answers once SUBMITTED.
+      required: [id, providerId, moduleId, moduleCode, version, status, issuedAt, expiresAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        moduleId:
+          type: string
+          format: uuid
+        moduleCode:
+          $ref: '#/components/schemas/TrainingModuleCode'
+        version:
+          type: integer
+          minimum: 1
+        status:
+          $ref: '#/components/schemas/QuizAttemptStatus'
+        issuedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        submission:
+          $ref: '#/components/schemas/AdminQuizSubmission'
+        voidedBy:
+          $ref: '#/components/schemas/TrainingActor'
+        voidedAt:
+          type: string
+          format: date-time
+        voidReason:
+          $ref: '#/components/schemas/TrainingStaffNote'
+    AdminQuizAttemptPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminQuizAttempt'
+        nextCursor:
+          type: string
+          maxLength: 200
+    TrainingCompletionStatus:
+      type: string
+      description: COMPLETED, or WITHDRAWN when the attempt or sign-off it rests on was voided.
+      enum: [COMPLETED, WITHDRAWN]
+    TrainingCompletion:
+      type: object
+      description: A provider's completion of a module, and what it rests on.
+      required: [id, moduleId, status, completedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        moduleId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/TrainingCompletionStatus'
+        completedAt:
+          type: string
+          format: date-time
+        attemptId:
+          type: string
+          format: uuid
+          description: The PASSED attempt. Absent for a module without a quiz.
+        signOffId:
+          type: string
+          format: uuid
+          description: The COMPETENT sign-off. Absent for a module that needs none.
+        withdrawnAt:
+          type: string
+          format: date-time
+    AdminSignOffSummary:
+      type: object
+      required: [signOffId, outcome, assessedOn]
+      additionalProperties: false
+      properties:
+        signOffId:
+          type: string
+          format: uuid
+        outcome:
+          $ref: '#/components/schemas/SignOffOutcome'
+        assessedOn:
+          type: string
+          format: date
+    AdminModuleProgress:
+      type: object
+      description: A provider's progress in one module, as staff see it.
+      required: [module, status, viewedLessonCount, attemptsSubmitted, attemptsExpired]
+      additionalProperties: false
+      properties:
+        module:
+          $ref: '#/components/schemas/TrainingModuleRef'
+        status:
+          $ref: '#/components/schemas/TrainingProgressStatus'
+        viewedLessonCount:
+          type: integer
+          minimum: 0
+        attemptsSubmitted:
+          type: integer
+          minimum: 0
+        attemptsExpired:
+          type: integer
+          minimum: 0
+          description: Attempts issued and never submitted in time (Q4).
+        openAttemptId:
+          type: string
+          format: uuid
+        latestOutcome:
+          $ref: '#/components/schemas/QuizOutcome'
+        latestSignOff:
+          $ref: '#/components/schemas/AdminSignOffSummary'
+        completion:
+          $ref: '#/components/schemas/TrainingCompletion'
+    CertificationAward:
+      type: object
+      description: >-
+        A certification level earned through training, and what it rests on. Made by the
+        system; revoked by staff or expired (file header).
+      required: [id, providerId, skillCode, levelCode, status, awardedAt, pathVersion, completionIds, appliedToProviderRecord]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        skillCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        levelCode:
+          $ref: './provider.yaml#/components/schemas/CertificationLevelCode'
+        status:
+          $ref: '#/components/schemas/CertificationAwardStatus'
+        awardedAt:
+          type: string
+          format: date-time
+        pathVersion:
+          type: integer
+          minimum: 1
+          description: The certification path version the award was made under.
+        completionIds:
+          type: array
+          description: The completions the award rests on.
+          items:
+            type: string
+            format: uuid
+        appliedToProviderRecord:
+          type: boolean
+          description: >-
+            Whether the award raised the provider record's level for the skill; false when the
+            record already held this level or a higher one (Q7).
+        expiresOn:
+          type: string
+          format: date
+          description: 'The last day the award is valid. Absent: no expiry (Q6).'
+        endedAt:
+          type: string
+          format: date-time
+        endedBy:
+          $ref: '#/components/schemas/TrainingActor'
+        endReason:
+          $ref: '#/components/schemas/TrainingStaffNote'
+    CertificationAwardPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CertificationAward'
+        nextCursor:
+          type: string
+          maxLength: 200
+    TrainingProviderRef:
+      type: object
+      description: The provider, from the provider module's published view. Staff only.
+      required: [id, reference, fullName, status]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        fullName:
+          $ref: './provider.yaml#/components/schemas/FullName'
+        status:
+          $ref: './provider.yaml#/components/schemas/ProviderStatus'
+    ProviderSkillLevel:
+      type: object
+      description: 'A skill the provider record holds and its current level. Absent level: none.'
+      required: [skillCode]
+      additionalProperties: false
+      properties:
+        skillCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        certificationLevel:
+          $ref: './provider.yaml#/components/schemas/CertificationLevelCode'
+    ProviderTrainingRecord:
+      type: object
+      description: A provider's training and certification record, for Admin (P1.T3).
+      required: [provider, modules, signOffs, awards, skills]
+      additionalProperties: false
+      properties:
+        provider:
+          $ref: '#/components/schemas/TrainingProviderRef'
+        modules:
+          type: array
+          description: Every module the provider has started, by code.
+          items:
+            $ref: '#/components/schemas/AdminModuleProgress'
+        signOffs:
+          type: array
+          description: Every practical sign-off of the provider, newest first, VOIDED ones included.
+          items:
+            $ref: '#/components/schemas/PracticalSignOff'
+        awards:
+          type: array
+          description: Every certification award of the provider, newest first.
+          items:
+            $ref: '#/components/schemas/CertificationAward'
+        skills:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProviderSkillLevel'
+    QuizAttemptOpenProblem:
+      description: The problem for a second attempt while one is open (shared Problem plus `openAttemptId`).
+      allOf:
+        - $ref: './shared.yaml#/components/schemas/Problem'
+        - type: object
+          required: [type, openAttemptId]
+          properties:
+            type:
+              const: urn:home-service:problem:quiz-attempt-open
+            openAttemptId:
+              type: string
+              format: uuid
+    QuizRetakeNotAllowedProblem:
+      description: The problem for an attempt the retake rules refuse (Q3); `availableAt` when waiting helps.
+      allOf:
+        - $ref: './shared.yaml#/components/schemas/Problem'
+        - type: object
+          required: [type]
+          properties:
+            type:
+              const: urn:home-service:problem:quiz-retake-not-allowed
+            availableAt:
+              type: string
+              format: date-time
+    TrainingModuleCodeTakenProblem:
+      description: The problem for a module code already used in the market, naming that module.
+      allOf:
+        - $ref: './shared.yaml#/components/schemas/Problem'
+        - type: object
+          required: [type, moduleId]
+          properties:
+            type:
+              const: urn:home-service:problem:training-module-code-taken
+            moduleId:
+              type: string
+              format: uuid
+  responses:
+    TrainingConflict:
+      description: >-
+        409, with one of these problem types. `urn:home-service:problem:concurrent-change` (the
+        shared ConcurrentChange response): the `lockVersion` sent is stale, or another request
+        changed the record at the same time; reload and retry.
+        `urn:home-service:problem:training-state-conflict`: the record's state does not allow
+        this, for example a RETIRED module, a version that is not current, a module required by
+        a certification path, or an ACTIVE award resting on the record; retrying does not help.
+        `urn:home-service:problem:training-module-code-taken`: a module of the market has this
+        code; `moduleId` names it. `urn:home-service:problem:idempotency-request-in-progress`:
+        the same Idempotency-Key is still being handled; retry shortly.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            anyOf:
+              - $ref: '#/components/schemas/TrainingModuleCodeTakenProblem'
+              - $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: '#/components/examples/TrainingStateConflictProblem'
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+            codeTaken:
+              $ref: '#/components/examples/TrainingModuleCodeTakenProblem'
+            inProgress:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+    QuizConflict:
+      description: >-
+        409 for the provider app, which shows its own message per type.
+        `urn:home-service:problem:quiz-attempt-open`: another attempt of the module is ISSUED;
+        `openAttemptId` names it: submit it, or wait until it expires.
+        `urn:home-service:problem:quiz-retake-not-allowed`: the retake rules refuse a new
+        attempt (Q3); `availableAt` says when one can be issued, when waiting helps.
+        `urn:home-service:problem:quiz-attempt-closed`: the attempt EXPIRED (its answers arrived
+        after `expiresAt`) or was VOIDED; its answers are not graded.
+        `urn:home-service:problem:quiz-attempt-already-submitted`: the attempt was submitted with
+        other answers; its result stands (`getMyQuizAttempt`).
+        `urn:home-service:problem:training-state-conflict`: the module has no quiz, is RETIRED,
+        the version is not current, or the provider has already passed.
+        `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is
+        still being handled; retry shortly.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            anyOf:
+              - $ref: '#/components/schemas/QuizAttemptOpenProblem'
+              - $ref: '#/components/schemas/QuizRetakeNotAllowedProblem'
+              - $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            attemptOpen:
+              $ref: '#/components/examples/QuizAttemptOpenProblem'
+            retakeNotAllowed:
+              $ref: '#/components/examples/QuizRetakeNotAllowedProblem'
+            attemptClosed:
+              $ref: '#/components/examples/QuizAttemptClosedProblem'
+            alreadySubmitted:
+              $ref: '#/components/examples/QuizAttemptAlreadySubmittedProblem'
+            stateConflict:
+              $ref: '#/components/examples/TrainingStateConflictProblem'
+            inProgress:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+    TrainingInvalidInput:
+      description: >-
+        422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong
+        (booking's InvalidInputProblem, with `errors` and a stable code per item): for example
+        `unknown_language`, `language_not_offered`, `unknown_category`, `unknown_file`,
+        `translation_missing`, `answer_missing`, `unknown_option`, `unknown_certification_level`,
+        `module_not_published` or `in_future`. Or `urn:home-service:problem:idempotency-key-reused`
+        (fulfilment's plain Problem, without `errors`).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+              - $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
+          examples:
+            answerMissing:
+              summary: A question of the version was not answered
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The answers are not acceptable.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /answers
+                    code: answer_missing
+            translationMissing:
+              summary: The draft cannot be published yet
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The draft is not complete.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /content/lessons/1/titles
+                    code: translation_missing
+            idempotencyKeyReused:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
+  examples:
+    TrainingStateConflictProblem:
+      summary: The record's state does not allow this; retrying does not help
+      value:
+        type: urn:home-service:problem:training-state-conflict
+        title: Not allowed in the current state
+        status: 409
+        detail: A certification path requires this module.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    TrainingModuleCodeTakenProblem:
+      summary: A module of the market already has this code
+      value:
+        type: urn:home-service:problem:training-module-code-taken
+        title: Module code taken
+        status: 409
+        detail: A training module with this code exists.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+        moduleId: 0195d000-0000-7a00-8b00-000000000001
+    QuizAttemptOpenProblem:
+      summary: Another attempt of this module is open
+      value:
+        type: urn:home-service:problem:quiz-attempt-open
+        title: Quiz attempt open
+        status: 409
+        detail: Submit the open attempt of this quiz, or wait until it expires.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+        openAttemptId: 0195d000-0000-7a00-8b00-000000000201
+    QuizRetakeNotAllowedProblem:
+      summary: The retake rules refuse a new attempt for now (illustrative)
+      value:
+        type: urn:home-service:problem:quiz-retake-not-allowed
+        title: Retake not allowed yet
+        status: 409
+        detail: A new attempt of this quiz can be issued later.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+        availableAt: '2027-01-12T09:00:00Z'
+    QuizAttemptClosedProblem:
+      summary: The attempt expired or was voided
+      value:
+        type: urn:home-service:problem:quiz-attempt-closed
+        title: Quiz attempt closed
+        status: 409
+        detail: This attempt can no longer be submitted.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    QuizAttemptAlreadySubmittedProblem:
+      summary: The attempt was submitted with other answers
+      value:
+        type: urn:home-service:problem:quiz-attempt-already-submitted
+        title: Quiz attempt already submitted
+        status: 409
+        detail: This attempt was submitted with other answers; its result stands.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    MyTrainingModuleList:
+      summary: Two modules, one with an open quiz attempt (illustrative content)
+      value:
+        items:
+          - moduleId: 0195d000-0000-7a00-8b00-000000000001
+            code: cleaning-standards
+            names:
+              - language: en
+                text: Cleaning standards
+            categoryCodes: [cleaning]
+            currentVersion: 2
+            languages: [en]
+            practicalSignOffRequired: true
+            hasQuiz: true
+            lessonCount: 2
+            downloadSizes:
+              - language: en
+                sizeBytes: 19611648
+            relevantSkillCodes: [cleaner]
+            progress:
+              moduleId: 0195d000-0000-7a00-8b00-000000000001
+              status: IN_PROGRESS
+              viewedLessonIds: [lesson-1, lesson-2]
+              quiz:
+                passed: false
+                attemptsSubmitted: 0
+                openAttempt:
+                  attemptId: 0195d000-0000-7a00-8b00-000000000201
+                  version: 2
+                  expiresAt: '2027-01-19T08:00:00Z'
+          - moduleId: 0195d000-0000-7a00-8b00-000000000002
+            code: customer-etiquette
+            names:
+              - language: en
+                text: Customer etiquette
+            categoryCodes: []
+            currentVersion: 1
+            languages: [en]
+            practicalSignOffRequired: false
+            hasQuiz: true
+            lessonCount: 3
+            downloadSizes:
+              - language: en
+                sizeBytes: 7340032
+            relevantSkillCodes: [cleaner]
+            progress:
+              moduleId: 0195d000-0000-7a00-8b00-000000000002
+              status: NOT_STARTED
+              viewedLessonIds: []
+              quiz:
+                passed: false
+                attemptsSubmitted: 0
+    MyTrainingModule:
+      summary: The current version in one language, without answer keys (illustrative content)
+      value:
+        content:
+          moduleId: 0195d000-0000-7a00-8b00-000000000001
+          code: cleaning-standards
+          version: 2
+          language: en
+          title: Cleaning standards
+          summary: How to clean a room the same way every visit.
+          practicalSignOffRequired: true
+          lessons:
+            - id: lesson-1
+              title: Preparing the room
+              body: Open a window, then clear the surfaces before you start.
+              media:
+                - fileId: 0195d000-0000-7a00-8b00-000000000101
+                  kind: VIDEO
+                  contentType: video/mp4
+                  sizeBytes: 18874368
+                  sha256: 1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988
+            - id: lesson-2
+              title: From top to bottom
+              body: Clean high surfaces first and the floor last.
+              media:
+                - fileId: 0195d000-0000-7a00-8b00-000000000103
+                  kind: IMAGE
+                  contentType: image/webp
+                  sizeBytes: 245760
+                  sha256: 2a3b4c5d6e7f80912a3b4c5d6e7f80912a3b4c5d6e7f80912a3b4c5d6e7f8091
+                - fileId: 0195d000-0000-7a00-8b00-000000000104
+                  kind: AUDIO
+                  contentType: audio/mp4
+                  sizeBytes: 491520
+                  sha256: 3c4d5e6f708192a33c4d5e6f708192a33c4d5e6f708192a33c4d5e6f708192a3
+          quiz:
+            questionCount: 2
+            passMarkPercent: 80
+            questions:
+              - id: q-1
+                type: SINGLE_CHOICE
+                prompt: Where do you start cleaning a room?
+                media: []
+                options:
+                  - id: a
+                    text: At the highest surfaces
+                    media: []
+                  - id: b
+                    text: At the floor
+                    media: []
+              - id: q-2
+                type: MULTIPLE_CHOICE
+                prompt: What do you do before cleaning a kitchen surface?
+                media: []
+                options:
+                  - id: a
+                    text: Clear everything off it
+                    media: []
+                  - id: b
+                    text: Read the cleaning product's label
+                    media: []
+                  - id: c
+                    text: Mix two cleaning products
+                    media: []
+        languages: [en]
+        progress:
+          moduleId: 0195d000-0000-7a00-8b00-000000000001
+          status: IN_PROGRESS
+          viewedLessonIds: [lesson-1]
+          quiz:
+            passed: false
+            attemptsSubmitted: 0
+    MyTrainingDownloadInput:
+      summary: Download the current version in one language
+      value:
+        version: 2
+        language: en
+    MyTrainingModulePackage:
+      summary: The offline package, with signed URLs (fake URLs; abridged to one lesson and one question)
+      value:
+        content:
+          moduleId: 0195d000-0000-7a00-8b00-000000000001
+          code: cleaning-standards
+          version: 2
+          language: en
+          title: Cleaning standards
+          practicalSignOffRequired: true
+          lessons:
+            - id: lesson-1
+              title: Preparing the room
+              body: Open a window, then clear the surfaces before you start.
+              media:
+                - fileId: 0195d000-0000-7a00-8b00-000000000101
+                  kind: VIDEO
+                  contentType: video/mp4
+                  sizeBytes: 18874368
+                  sha256: 1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988
+          quiz:
+            questionCount: 1
+            passMarkPercent: 80
+            questions:
+              - id: q-1
+                type: SINGLE_CHOICE
+                prompt: Where do you start cleaning a room?
+                media: []
+                options:
+                  - id: a
+                    text: At the highest surfaces
+                    media: []
+                  - id: b
+                    text: At the floor
+                    media: []
+        files:
+          - fileId: 0195d000-0000-7a00-8b00-000000000101
+            kind: VIDEO
+            contentType: video/mp4
+            sizeBytes: 18874368
+            sha256: 1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988
+            url: https://files.example.test/training/0195d000-0000-7a00-8b00-000000000101?signature=fake
+            urlExpiresAt: '2027-01-05T09:30:00Z'
+        totalBytes: 18874368
+        generatedAt: '2027-01-05T08:30:00Z'
+    MyLessonViewsInput:
+      summary: Lessons viewed offline, sent later
+      value:
+        version: 2
+        lessons:
+          - lessonId: lesson-1
+            viewedAt: '2027-01-05T10:02:00Z'
+          - lessonId: lesson-2
+            viewedAt: '2027-01-05T10:15:00Z'
+    MyTrainingProgressQuizOpen:
+      summary: Lessons viewed and a quiz attempt open
+      value:
+        moduleId: 0195d000-0000-7a00-8b00-000000000001
+        status: IN_PROGRESS
+        viewedLessonIds: [lesson-1, lesson-2]
+        quiz:
+          passed: false
+          attemptsSubmitted: 0
+          openAttempt:
+            attemptId: 0195d000-0000-7a00-8b00-000000000201
+            version: 2
+            expiresAt: '2027-01-19T08:00:00Z'
+    MyQuizAttemptInput:
+      summary: An attempt of the current version
+      value:
+        version: 2
+    MyQuizAttemptIssued:
+      summary: An attempt, ISSUED, to take now or offline (illustrative expiry)
+      value:
+        attemptId: 0195d000-0000-7a00-8b00-000000000201
+        moduleId: 0195d000-0000-7a00-8b00-000000000001
+        version: 2
+        status: ISSUED
+        issuedAt: '2027-01-05T08:00:00Z'
+        expiresAt: '2027-01-19T08:00:00Z'
+    MyQuizSubmissionInput:
+      summary: Answers of a quiz taken offline, sent later; no score
+      value:
+        language: en
+        answers:
+          - questionId: q-1
+            optionIds: [a]
+          - questionId: q-2
+            optionIds: [a, b]
+        startedAt: '2027-01-05T10:20:00Z'
+        completedAt: '2027-01-05T10:31:00Z'
+        takenOffline: true
+    MyQuizAttemptPassed:
+      summary: Graded by the server, PASSED (illustrative pass mark)
+      value:
+        attemptId: 0195d000-0000-7a00-8b00-000000000201
+        moduleId: 0195d000-0000-7a00-8b00-000000000001
+        version: 2
+        status: SUBMITTED
+        issuedAt: '2027-01-05T08:00:00Z'
+        expiresAt: '2027-01-19T08:00:00Z'
+        result:
+          receivedAt: '2027-01-06T07:45:12Z'
+          language: en
+          outcome: PASSED
+          correctCount: 2
+          questionCount: 2
+          passMarkPercent: 80
+          countsTowardCompletion: true
+    MyQuizAttemptFailed:
+      summary: Graded by the server, FAILED; which answers were wrong is not said (Q9)
+      value:
+        attemptId: 0195d000-0000-7a00-8b00-000000000202
+        moduleId: 0195d000-0000-7a00-8b00-000000000001
+        version: 2
+        status: SUBMITTED
+        issuedAt: '2027-01-05T08:00:00Z'
+        expiresAt: '2027-01-19T08:00:00Z'
+        result:
+          receivedAt: '2027-01-06T07:45:12Z'
+          language: en
+          outcome: FAILED
+          correctCount: 1
+          questionCount: 2
+          passMarkPercent: 80
+          countsTowardCompletion: true
+    MyCertificationList:
+      summary: Level 1 earned, level 2 in progress (illustrative levels and path)
+      value:
+        items:
+          - skillCode: cleaner
+            categoryCode: cleaning
+            skillNames:
+              - language: am
+                text: የቤት ጽዳት ባለሙያ
+              - language: en
+                text: Cleaner
+            currentLevel:
+              code: level-1
+              names:
+                - language: am
+                  text: ደረጃ 1
+                - language: en
+                  text: Level 1
+            awards:
+              - awardId: 0195d000-0000-7a00-8b00-000000000701
+                level:
+                  code: level-1
+                  names:
+                    - language: am
+                      text: ደረጃ 1
+                    - language: en
+                      text: Level 1
+                status: ACTIVE
+                awardedAt: '2027-01-08T11:20:00Z'
+            nextLevel:
+              level:
+                code: level-2
+                names:
+                  - language: am
+                    text: ደረጃ 2
+                  - language: en
+                    text: Level 2
+              requiredModules:
+                - moduleId: 0195d000-0000-7a00-8b00-000000000001
+                  code: cleaning-standards
+                  names:
+                    - language: en
+                      text: Cleaning standards
+                  completed: true
+                - moduleId: 0195d000-0000-7a00-8b00-000000000003
+                  code: deep-cleaning
+                  names:
+                    - language: en
+                      text: Deep cleaning
+                  completed: false
+    AdminTrainingModulePage:
+      summary: The library (illustrative modules)
+      value:
+        items:
+          - id: 0195d000-0000-7a00-8b00-000000000001
+            code: cleaning-standards
+            status: PUBLISHED
+            names:
+              - language: en
+                text: Cleaning standards
+            categoryCodes: [cleaning]
+            languages: [en]
+            practicalSignOffRequired: true
+            hasQuiz: true
+            currentVersion: 2
+            publishedAt: '2027-01-04T14:00:00Z'
+            draftChangedSincePublication: false
+            updatedAt: '2027-01-04T14:00:00Z'
+          - id: 0195d000-0000-7a00-8b00-000000000003
+            code: deep-cleaning
+            status: DRAFT
+            names:
+              - language: en
+                text: Deep cleaning
+            categoryCodes: [cleaning]
+            languages: [en]
+            practicalSignOffRequired: true
+            hasQuiz: false
+            draftChangedSincePublication: true
+            updatedAt: '2027-01-05T09:10:00Z'
+        nextCursor: eyJjb2RlIjoiZGVlcC1jbGVhbmluZyJ9
+    TrainingModuleCreateInput:
+      summary: A new module (illustrative)
+      value:
+        code: deep-cleaning
+        names:
+          - language: en
+            text: Deep cleaning
+        categoryCodes: [cleaning]
+        practicalSignOffRequired: true
+    AdminTrainingModuleNew:
+      summary: A new module, DRAFT with an empty draft
+      value:
+        id: 0195d000-0000-7a00-8b00-000000000003
+        code: deep-cleaning
+        status: DRAFT
+        lockVersion: 0
+        draft:
+          names:
+            - language: en
+              text: Deep cleaning
+          categoryCodes: [cleaning]
+          languages: []
+          practicalSignOffRequired: true
+          lessons: []
+        draftChangedSincePublication: true
+        versions: []
+        files: []
+        requiredBy: []
+        createdAt: '2027-01-05T09:00:00Z'
+        updatedAt: '2027-01-05T09:00:00Z'
+    TrainingModuleDraftInput:
+      summary: A draft with one lesson and a quiz with its answer key (illustrative content)
+      value:
+        lockVersion: 6
+        content:
+          names:
+            - language: en
+              text: Cleaning standards
+          summaries:
+            - language: en
+              text: How to clean a room the same way every visit.
+          categoryCodes: [cleaning]
+          languages: [en]
+          practicalSignOffRequired: true
+          lessons:
+            - id: lesson-1
+              titles:
+                - language: en
+                  text: Preparing the room
+              bodies:
+                - language: en
+                  text: Open a window, then clear the surfaces before you start.
+              media:
+                - language: en
+                  fileId: 0195d000-0000-7a00-8b00-000000000101
+          quiz:
+            questions:
+              - id: q-1
+                type: SINGLE_CHOICE
+                prompts:
+                  - language: en
+                    text: Where do you start cleaning a room?
+                options:
+                  - id: a
+                    texts:
+                      - language: en
+                        text: At the highest surfaces
+                    correct: true
+                  - id: b
+                    texts:
+                      - language: en
+                        text: At the floor
+                    correct: false
+    AdminTrainingModulePublished:
+      summary: A published module with its draft, versions and files (abridged to one lesson and one question)
+      value:
+        id: 0195d000-0000-7a00-8b00-000000000001
+        code: cleaning-standards
+        status: PUBLISHED
+        lockVersion: 7
+        draft:
+          names:
+            - language: en
+              text: Cleaning standards
+          summaries:
+            - language: en
+              text: How to clean a room the same way every visit.
+          categoryCodes: [cleaning]
+          languages: [en]
+          practicalSignOffRequired: true
+          lessons:
+            - id: lesson-1
+              titles:
+                - language: en
+                  text: Preparing the room
+              bodies:
+                - language: en
+                  text: Open a window, then clear the surfaces before you start.
+              media:
+                - language: en
+                  fileId: 0195d000-0000-7a00-8b00-000000000101
+          quiz:
+            questions:
+              - id: q-1
+                type: SINGLE_CHOICE
+                prompts:
+                  - language: en
+                    text: Where do you start cleaning a room?
+                options:
+                  - id: a
+                    texts:
+                      - language: en
+                        text: At the highest surfaces
+                    correct: true
+                  - id: b
+                    texts:
+                      - language: en
+                        text: At the floor
+                    correct: false
+        draftChangedSincePublication: false
+        currentVersion: 2
+        versions:
+          - version: 2
+            publishedAt: '2027-01-04T14:00:00Z'
+            publishedBy:
+              type: STAFF
+              staffId: 0195d000-0000-7a00-8b00-000000000402
+            note: Shorter first video.
+          - version: 1
+            publishedAt: '2026-12-28T10:00:00Z'
+            publishedBy:
+              type: STAFF
+              staffId: 0195d000-0000-7a00-8b00-000000000402
+        files:
+          - id: 0195d000-0000-7a00-8b00-000000000101
+            status: AVAILABLE
+            kind: VIDEO
+            contentType: video/mp4
+            sizeBytes: 18874368
+            sha256: 1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988
+            uploadedAt: '2027-01-04T13:20:00Z'
+        requiredBy:
+          - skillCode: cleaner
+            levelCode: level-1
+        createdAt: '2026-12-27T09:00:00Z'
+        updatedAt: '2027-01-04T14:00:00Z'
+    AdminTrainingModuleRetired:
+      summary: A retired module
+      value:
+        id: 0195d000-0000-7a00-8b00-000000000004
+        code: old-cleaning-basics
+        status: RETIRED
+        lockVersion: 4
+        draft:
+          names:
+            - language: en
+              text: Cleaning basics (old)
+          categoryCodes: [cleaning]
+          languages: [en]
+          practicalSignOffRequired: false
+          lessons: []
+        draftChangedSincePublication: true
+        currentVersion: 1
+        versions:
+          - version: 1
+            publishedAt: '2026-12-20T10:00:00Z'
+            publishedBy:
+              type: STAFF
+              staffId: 0195d000-0000-7a00-8b00-000000000402
+        files: []
+        requiredBy: []
+        retiredAt: '2027-01-05T09:30:00Z'
+        retiredBy:
+          type: STAFF
+          staffId: 0195d000-0000-7a00-8b00-000000000402
+        retirementReason: Replaced by the cleaning standards module.
+        createdAt: '2026-12-19T09:00:00Z'
+        updatedAt: '2027-01-05T09:30:00Z'
+    AdminTrainingModuleVersion:
+      summary: Version 2 as published, with its answer key (abridged to one lesson and one question)
+      value:
+        moduleId: 0195d000-0000-7a00-8b00-000000000001
+        code: cleaning-standards
+        version: 2
+        publishedAt: '2027-01-04T14:00:00Z'
+        publishedBy:
+          type: STAFF
+          staffId: 0195d000-0000-7a00-8b00-000000000402
+        passMarkPercent: 80
+        content:
+          names:
+            - language: en
+              text: Cleaning standards
+          categoryCodes: [cleaning]
+          languages: [en]
+          practicalSignOffRequired: true
+          lessons:
+            - id: lesson-1
+              titles:
+                - language: en
+                  text: Preparing the room
+              bodies:
+                - language: en
+                  text: Open a window, then clear the surfaces before you start.
+              media:
+                - language: en
+                  fileId: 0195d000-0000-7a00-8b00-000000000101
+          quiz:
+            questions:
+              - id: q-1
+                type: SINGLE_CHOICE
+                prompts:
+                  - language: en
+                    text: Where do you start cleaning a room?
+                options:
+                  - id: a
+                    texts:
+                      - language: en
+                        text: At the highest surfaces
+                    correct: true
+                  - id: b
+                    texts:
+                      - language: en
+                        text: At the floor
+                    correct: false
+    TrainingContentUploadRequest:
+      summary: A video to upload
+      value:
+        contentType: video/mp4
+        sizeBytes: 18874368
+        sha256: 1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988
+    TrainingContentUpload:
+      summary: The file, PENDING, and where to upload it (fake URL)
+      value:
+        file:
+          id: 0195d000-0000-7a00-8b00-000000000101
+          status: PENDING
+          kind: VIDEO
+          contentType: video/mp4
+          sizeBytes: 18874368
+          sha256: 1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988
+        upload:
+          method: PUT
+          url: https://files.example.test/upload/0195d000-0000-7a00-8b00-000000000101?signature=fake
+          headers:
+            Content-Type: [video/mp4]
+            Content-Length: ['18874368']
+          expiresAt: '2027-01-04T13:30:00Z'
+    TrainingContentFileAvailable:
+      summary: The file after its content passed the checks
+      value:
+        id: 0195d000-0000-7a00-8b00-000000000101
+        status: AVAILABLE
+        kind: VIDEO
+        contentType: video/mp4
+        sizeBytes: 18874368
+        sha256: 1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c5b6a7988
+        uploadedAt: '2027-01-04T13:20:00Z'
+    TrainingContentDownloadUrl:
+      summary: A preview URL (fake)
+      value:
+        url: https://files.example.test/training/0195d000-0000-7a00-8b00-000000000101?signature=fake
+        expiresAt: '2027-01-04T13:35:00Z'
+    TrainingModulePublicationInput:
+      summary: Publish the draft
+      value:
+        lockVersion: 6
+        note: Shorter first video.
+    TrainingModuleRetirementInput:
+      summary: Retire a module
+      value:
+        lockVersion: 3
+        reason: Replaced by the cleaning standards module.
+    CertificationPathCleaner:
+      summary: An illustrative path for one skill
+      value:
+        skillCode: cleaner
+        categoryCode: cleaning
+        skillNames:
+          - language: am
+            text: የቤት ጽዳት ባለሙያ
+          - language: en
+            text: Cleaner
+        pathVersion: 2
+        lockVersion: 2
+        levels:
+          - level:
+              code: level-1
+              names:
+                - language: am
+                  text: ደረጃ 1
+                - language: en
+                  text: Level 1
+            requiredModules:
+              - moduleId: 0195d000-0000-7a00-8b00-000000000001
+                code: cleaning-standards
+                names:
+                  - language: en
+                    text: Cleaning standards
+                status: PUBLISHED
+          - level:
+              code: level-2
+              names:
+                - language: am
+                  text: ደረጃ 2
+                - language: en
+                  text: Level 2
+            requiredModules:
+              - moduleId: 0195d000-0000-7a00-8b00-000000000003
+                code: deep-cleaning
+                names:
+                  - language: en
+                    text: Deep cleaning
+                status: PUBLISHED
+          - level:
+              code: level-3
+              names:
+                - language: am
+                  text: ደረጃ 3
+                - language: en
+                  text: Level 3
+            requiredModules: []
+        illustrative: true
+        updatedAt: '2027-01-05T12:00:00Z'
+        updatedBy:
+          type: STAFF
+          staffId: 0195d000-0000-7a00-8b00-000000000403
+    CertificationPathList:
+      summary: The paths (illustrative)
+      value:
+        items:
+          - skillCode: cleaner
+            categoryCode: cleaning
+            skillNames:
+              - language: en
+                text: Cleaner
+            pathVersion: 2
+            lockVersion: 2
+            levels:
+              - level:
+                  code: level-1
+                  names:
+                    - language: en
+                      text: Level 1
+                requiredModules:
+                  - moduleId: 0195d000-0000-7a00-8b00-000000000001
+                    code: cleaning-standards
+                    names:
+                      - language: en
+                        text: Cleaning standards
+                    status: PUBLISHED
+              - level:
+                  code: level-2
+                  names:
+                    - language: en
+                      text: Level 2
+                requiredModules: []
+            illustrative: true
+            updatedAt: '2027-01-05T12:00:00Z'
+            updatedBy:
+              type: STAFF
+              staffId: 0195d000-0000-7a00-8b00-000000000403
+    CertificationPathInput:
+      summary: Level 1 needs cleaning standards, level 2 also deep cleaning (illustrative)
+      value:
+        lockVersion: 1
+        levels:
+          - levelCode: level-1
+            requiredModuleIds: [0195d000-0000-7a00-8b00-000000000001]
+          - levelCode: level-2
+            requiredModuleIds: [0195d000-0000-7a00-8b00-000000000003]
+        note: Deep cleaning module published.
+    TrainingSettings:
+      summary: Illustrative settings, not decisions (Q2, Q3, Q4)
+      value:
+        quizPassMarkPercent: 80
+        quizRetakeWaitHours: 0
+        quizAttemptExpiryHours: 336
+        offlineAttemptsCount: true
+        onlineSubmissionWindowMinutes: 60
+        illustrative: true
+    TrainingSignOffQueuePage:
+      summary: One provider waiting for a sign-off (fake name)
+      value:
+        items:
+          - providerId: 0195d000-0000-7a00-8b00-000000000301
+            providerReference: PV-3K7M-9Q2D
+            providerFullName: Example Provider One
+            providerStatus: APPLICANT
+            module:
+              moduleId: 0195d000-0000-7a00-8b00-000000000001
+              code: cleaning-standards
+              names:
+                - language: en
+                  text: Cleaning standards
+              status: PUBLISHED
+            waitingSince: '2027-01-06T07:45:12Z'
+    ProviderTrainingRecord:
+      summary: A provider with level 1 earned through training (fake name)
+      value:
+        provider:
+          id: 0195d000-0000-7a00-8b00-000000000301
+          reference: PV-3K7M-9Q2D
+          fullName: Example Provider One
+          status: APPLICANT
+        modules:
+          - module:
+              moduleId: 0195d000-0000-7a00-8b00-000000000001
+              code: cleaning-standards
+              names:
+                - language: en
+                  text: Cleaning standards
+              status: PUBLISHED
+            status: COMPLETED
+            viewedLessonCount: 2
+            attemptsSubmitted: 1
+            attemptsExpired: 0
+            latestOutcome: PASSED
+            latestSignOff:
+              signOffId: 0195d000-0000-7a00-8b00-000000000501
+              outcome: COMPETENT
+              assessedOn: '2027-01-08'
+            completion:
+              id: 0195d000-0000-7a00-8b00-000000000601
+              moduleId: 0195d000-0000-7a00-8b00-000000000001
+              status: COMPLETED
+              completedAt: '2027-01-08T11:20:00Z'
+              attemptId: 0195d000-0000-7a00-8b00-000000000201
+              signOffId: 0195d000-0000-7a00-8b00-000000000501
+        signOffs:
+          - id: 0195d000-0000-7a00-8b00-000000000501
+            providerId: 0195d000-0000-7a00-8b00-000000000301
+            moduleId: 0195d000-0000-7a00-8b00-000000000001
+            moduleCode: cleaning-standards
+            moduleVersion: 2
+            outcome: COMPETENT
+            assessedOn: '2027-01-08'
+            trainer:
+              type: STAFF
+              staffId: 0195d000-0000-7a00-8b00-000000000401
+            recordedAt: '2027-01-08T11:20:00Z'
+            note: Practical at the training centre, bedroom and kitchen.
+            status: RECORDED
+        awards:
+          - id: 0195d000-0000-7a00-8b00-000000000701
+            providerId: 0195d000-0000-7a00-8b00-000000000301
+            skillCode: cleaner
+            levelCode: level-1
+            status: ACTIVE
+            awardedAt: '2027-01-08T11:20:00Z'
+            pathVersion: 2
+            completionIds: [0195d000-0000-7a00-8b00-000000000601]
+            appliedToProviderRecord: true
+        skills:
+          - skillCode: cleaner
+            certificationLevel: level-1
+    AdminQuizAttemptPage:
+      summary: A passed attempt taken offline, and one never submitted
+      value:
+        items:
+          - id: 0195d000-0000-7a00-8b00-000000000201
+            providerId: 0195d000-0000-7a00-8b00-000000000301
+            moduleId: 0195d000-0000-7a00-8b00-000000000001
+            moduleCode: cleaning-standards
+            version: 2
+            status: SUBMITTED
+            issuedAt: '2027-01-05T08:00:00Z'
+            expiresAt: '2027-01-19T08:00:00Z'
+            submission:
+              receivedAt: '2027-01-06T07:45:12Z'
+              language: en
+              outcome: PASSED
+              correctCount: 2
+              questionCount: 2
+              passMarkPercent: 80
+              countsTowardCompletion: true
+              answers:
+                - questionId: q-1
+                  optionIds: [a]
+                  correct: true
+                - questionId: q-2
+                  optionIds: [a, b]
+                  correct: true
+              deviceStartedAt: '2027-01-05T10:20:00Z'
+              deviceCompletedAt: '2027-01-05T10:31:00Z'
+              takenOffline: true
+          - id: 0195d000-0000-7a00-8b00-000000000203
+            providerId: 0195d000-0000-7a00-8b00-000000000301
+            moduleId: 0195d000-0000-7a00-8b00-000000000002
+            moduleCode: customer-etiquette
+            version: 1
+            status: EXPIRED
+            issuedAt: '2026-12-20T08:00:00Z'
+            expiresAt: '2027-01-03T08:00:00Z'
+    QuizAttemptVoidInput:
+      summary: Void an attempt
+      value:
+        reason: Taken by someone else on the provider's phone, as the provider confirmed.
+    AdminQuizAttemptVoided:
+      summary: A voided attempt
+      value:
+        id: 0195d000-0000-7a00-8b00-000000000202
+        providerId: 0195d000-0000-7a00-8b00-000000000301
+        moduleId: 0195d000-0000-7a00-8b00-000000000001
+        moduleCode: cleaning-standards
+        version: 2
+        status: VOIDED
+        issuedAt: '2027-01-05T08:00:00Z'
+        expiresAt: '2027-01-19T08:00:00Z'
+        voidedBy:
+          type: STAFF
+          staffId: 0195d000-0000-7a00-8b00-000000000403
+        voidedAt: '2027-01-06T09:00:00Z'
+        voidReason: Taken by someone else on the provider's phone, as the provider confirmed.
+    PracticalSignOffInput:
+      summary: A COMPETENT practical assessment
+      value:
+        moduleId: 0195d000-0000-7a00-8b00-000000000001
+        outcome: COMPETENT
+        assessedOn: '2027-01-08'
+        note: Practical at the training centre, bedroom and kitchen.
+    PracticalSignOffCompetent:
+      summary: The sign-off, RECORDED, with the signed-in trainer
+      value:
+        id: 0195d000-0000-7a00-8b00-000000000501
+        providerId: 0195d000-0000-7a00-8b00-000000000301
+        moduleId: 0195d000-0000-7a00-8b00-000000000001
+        moduleCode: cleaning-standards
+        moduleVersion: 2
+        outcome: COMPETENT
+        assessedOn: '2027-01-08'
+        trainer:
+          type: STAFF
+          staffId: 0195d000-0000-7a00-8b00-000000000401
+        recordedAt: '2027-01-08T11:20:00Z'
+        note: Practical at the training centre, bedroom and kitchen.
+        status: RECORDED
+    SignOffVoidInput:
+      summary: Void a sign-off recorded for the wrong provider
+      value:
+        reason: Recorded for the wrong provider record.
+    PracticalSignOffVoided:
+      summary: A voided sign-off
+      value:
+        id: 0195d000-0000-7a00-8b00-000000000502
+        providerId: 0195d000-0000-7a00-8b00-000000000301
+        moduleId: 0195d000-0000-7a00-8b00-000000000001
+        moduleCode: cleaning-standards
+        moduleVersion: 2
+        outcome: NOT_YET_COMPETENT
+        assessedOn: '2027-01-07'
+        trainer:
+          type: STAFF
+          staffId: 0195d000-0000-7a00-8b00-000000000401
+        recordedAt: '2027-01-07T15:00:00Z'
+        status: VOIDED
+        voidedBy:
+          type: STAFF
+          staffId: 0195d000-0000-7a00-8b00-000000000401
+        voidedAt: '2027-01-07T15:10:00Z'
+        voidReason: Recorded for the wrong provider record.
+    CertificationAwardPage:
+      summary: Awards of level 1 (illustrative)
+      value:
+        items:
+          - id: 0195d000-0000-7a00-8b00-000000000701
+            providerId: 0195d000-0000-7a00-8b00-000000000301
+            skillCode: cleaner
+            levelCode: level-1
+            status: ACTIVE
+            awardedAt: '2027-01-08T11:20:00Z'
+            pathVersion: 2
+            completionIds: [0195d000-0000-7a00-8b00-000000000601]
+            appliedToProviderRecord: true
+    AwardRevocationInput:
+      summary: Revoke an award
+      value:
+        reason: The quiz it rests on was taken by someone else; the attempt is to be voided.
+    CertificationAwardRevoked:
+      summary: A revoked award; the provider's level fell to the next ACTIVE award, or none
+      value:
+        id: 0195d000-0000-7a00-8b00-000000000701
+        providerId: 0195d000-0000-7a00-8b00-000000000301
+        skillCode: cleaner
+        levelCode: level-1
+        status: REVOKED
+        awardedAt: '2027-01-08T11:20:00Z'
+        pathVersion: 2
+        completionIds: [0195d000-0000-7a00-8b00-000000000601]
+        appliedToProviderRecord: true
+        endedAt: '2027-01-09T10:00:00Z'
+        endedBy:
+          type: STAFF
+          staffId: 0195d000-0000-7a00-8b00-000000000403
+        endReason: The quiz it rests on was taken by someone else; the attempt is to be voided.
