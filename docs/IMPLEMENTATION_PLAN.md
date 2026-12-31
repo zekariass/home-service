@@ -4,9 +4,9 @@
 |---|---|
 | **Purpose** | How home-service gets built: the order of work, the tasks, how parallel AI agents work without colliding, and what only the owner can do. |
 | **Builders** | Claude and other AI coding agents, several at a time where tasks are independent. The repository owner orchestrates, decides and reviews. There is no human engineering team. |
-| **Source of truth for *what* to build** | [HOME_SERVICE_DESIGN_REQUIREMENTS.md](HOME_SERVICE_DESIGN_REQUIREMENTS.md) (v2.1), cited below as "Design §n". This plan covers *how* and *in what order*. Where they disagree, the design document wins, and this plan is corrected. |
-| **Planning approach** | Phase 0 and Phase 1, the complete launch (owner decision of 2026-12-24: "There is no middle launch. I need the complete system."), are planned task by task. Phases 2 (Uganda) and 3 (Scale) are planned at milestone level and re-planned in detail when the launch is done. |
-| **Version** | 1.1 (December 2026): one complete launch; configurable assignment mode |
+| **Source of truth for *what* to build** | [HOME_SERVICE_DESIGN_REQUIREMENTS.md](HOME_SERVICE_DESIGN_REQUIREMENTS.md) (v2.3), cited below as "Design §n". This plan covers *how* and *in what order*. Where they disagree, the design document wins, and this plan is corrected. |
+| **Planning approach** | Phase 0 and Phase 1, the complete launch (owner decision of 2026-12-24: "There is no middle launch. I need the complete system."), are planned task by task. Phases 2 (further markets, Uganda first) and 3 (Scale) are planned at milestone level and re-planned in detail when the launch is done. |
+| **Version** | 1.2 (December 2026): any market by configuration (workstream Y). 1.1: one complete launch; configurable assignment mode |
 
 ---
 
@@ -105,9 +105,9 @@ Phase 0  Foundations
   Wave 0.3  Domain core: config, catalogue, pricing, pay,  (parallel in two lanes)
             agreements, billing, ledger
 Phase 1  Launch: the complete product, Addis Ababa
-  Workstreams A–G, K, L, M, N, P, Q, R, S, T, V, W, X (parallel, contract-first)
+  Workstreams A–G, K, L, M, N, P, Q, R, S, T, V, W, X, Y (parallel, contract-first)
   Milestones M1–M6, ending in the launch
-Phase 2  Uganda pilot            ┐ milestone level only; re-planned
+Phase 2  Further markets         ┐ milestone level only; re-planned
 Phase 3  Scale                   ┘ in detail when the launch is done
 Owner track H  Decisions, accounts, legal, people           (runs alongside everything)
 ```
@@ -125,7 +125,7 @@ Agents cannot do these. Each one lists the tasks it blocks. Until a decision is 
 | ID | Decision | Design ref | Needed by | Blocks |
 |---|---|---|---|---|
 | D1 | **Provider employment model** for Ethiopia (employed, contractor, agency placement) | §4.2, §19.1 | Start of Wave 0.3 | P0.24 pay-rule defaults, P1.F payouts, all placement work |
-| D2 | Hosting provider and region, including whether Ethiopian law requires in-country data | §15.6, §19.7 | Start of Phase 1 | P1.L1 to L3 (staging and production) |
+| D2 | Hosting provider and region, including whether Ethiopian law requires in-country data (and so whether Ethiopia starts in its own cell, Design §15.9) | §15.6, §15.9, §19.7 | Start of Phase 1 | P1.L1 to L3 (staging and production) |
 | D3 | Brand name, domain, app names and bundle identifiers | §20, §15.12 | Before P1.W1 and P1.K1 | Store listings, SMS sender ID, payment-link domain |
 | D4 | Maps and geocoding provider (cost and Addis Ababa coverage) | §13.2 | Wave 0.2 | P0.13 address and zone tooling, P1.C map view |
 | D5 | Staff sign-in: which identity provider for staff SSO with MFA | §15.10 | Wave 0.2 | P0.12 staff login |
@@ -139,6 +139,7 @@ Agents cannot do these. Each one lists the tasks it blocks. Until a decision is 
 | D13 | Promotion, referral and credit terms: credit amounts, who qualifies, expiry, limits, abuse rules | §6.8, §10.9 | Before milestone M6 | Live promotion seed data (the mechanism is built configurable in P1.Q1) |
 | D14 | Diaspora payments: which international methods, foreign-currency display and settlement rules | §6.9, §19.5 | Before P1.X2 | P1.X2 |
 | D15 | Service guarantee terms per service (re-do window, partial credit or refund) | §6.7 | Before milestone M6 | The guarantee is not advertised until configured |
+| D16 | Market go-live sign-off: who signs off a Market Pack and takes a market live, and whether it is a maker-checker action | §13.5, §19.19 | Before a second market goes live | Go-live of any market after the launch market (P1.Y1 builds the gate with a placeholder approver) |
 
 ### 3.2 External work
 
@@ -235,12 +236,13 @@ These are the heart of the system. Lane A is configuration-driven; lane B is the
 - **Prices:** quote, estimate and binding instant price.
 - **Customers:** website, payment-link checkout and customer app; self-service changes; preferred provider; overtime approval; tips; promotions, referrals and credits; gifting and diaspora; business accounts.
 - **Providers:** the provider app with onboarding, training academy, job offers, visit day, extensions, SOS and earnings.
+- **Markets:** any country by configuration (Design §13.5): a market is set up and taken live in Admin, and no code names a country (workstream Y). Ethiopia is the first market.
 - **Operations:** the complete Admin console, with assignment configurable as manual or automatic per market and service (Design §8.2), and supply planning.
 - **Payments:** Chapa and ArifPay with routing and failover.
 - **Channels:** SMS, push, WhatsApp and Telegram.
 - **Languages:** Amharic, English and Afaan Oromo.
 
-Task IDs keep the `P1.` prefix. Workstreams A to W were planned first; N, P, Q, S, T, V and X, and the new rows in A, C, D, G, K and L, hold what used to be Phases 1b and 2.
+Task IDs keep the `P1.` prefix. Workstreams A to W were planned first; N, P, Q, S, T, V and X, and the new rows in A, C, D, G, K and L, hold what used to be Phases 1b and 2. Workstream Y holds the owner decision of 2026-12-30 that the product is not specific to any country.
 
 ### 5.1 Workstreams
 
@@ -384,6 +386,18 @@ Each workstream follows the contract-first pattern (Section 1.4): its `-C` contr
 | P1.X3 | Backend: business accounts with sites, users with roles (requester, approver, finance), spending approvals, a consolidated monthly invoice with the business's tax number, and bank transfer against an invoice where configured [critical] | P1.X0-C, P0.26 | A request over the approval limit waits for the approver; a month's visits produce one consolidated invoice |
 | P1.X4 | Website, customer-app and Admin UI for gifting and business accounts | P1.X0-C, P1.M4, P1.W1 | A payer books a visit for their parents on each client, and a business approver approves a request, against the mock server |
 
+**Y. Any market by configuration** (Design §13.1, §13.4, §13.5; owner decision of 2026-12-30)
+
+Market configuration already exists as data (P0.05, P0.13), and Ethiopia and Uganda are seed migrations. This workstream makes a new country something staff set up and take live in Admin, without a code change or a migration, and keeps country-specific code out of the product.
+
+| ID | Task | Depends on | Done when |
+|---|---|---|---|
+| P1.Y0-C | Contract: market set-up for Admin: markets with currency, languages, time zone and calendar display; cities, coverage zones (GeoJSON), address schema, phone formats, ID types, holidays and business hours, taxes and invoice numbering, legal-document versions, payment methods with gateway routing (credentials named by their secret, never sent), payout channels, messaging senders; the Market Pack checklist with each item's status; go-live | P0.29, P0.13 | Contract approved and merged |
+| P1.Y1 | Backend: market set-up through the API on versioned configuration (P0.20) with the audit log; a market stays in draft until go-live; automatic checks for the checklist items the system can verify (Design §13.5) and staff-recorded evidence for the rest; customers cannot book or pay in a market that is not live; go-live approval behind a placeholder until D16. Move the remaining country literals into market configuration (the Ethiopian calendar display list in communications), and add an architecture test that fails the build on country, currency, phone-prefix or time-zone literals in production code outside seed migrations [critical] | P1.Y0-C, P0.13, P0.20, P0.28 | A test creates a new market only through the API, with the fake gateway and fake SMS, takes it live, and books and pays a visit in its currency with no code change or migration. Go-live is refused while any automatic check fails. A hardcoded `"ETB"` in production code fails the build. |
+| P1.Y2 | Admin UI: market list and status, set-up by Market Pack section, coverage zones drawn on the map, payment methods and routing, translation status per language, go-live review and approval; designed in the Figma Admin frames first if they are missing | P1.Y0-C | A super admin sets up a new market against the mock server, sees every unmet checklist item, and takes it live once they pass |
+| P1.Y3 | Clients carry no market (Design §13.5): the website, customer app and provider app take the market from the signed-in account, from the phone number's country code at first sign-in, or, for a website visitor, from a guess (location, then browser language) that the visitor confirms; never from the build (a default only in development). The user chooses when booking for another country and can switch market in the profile, which rebuilds the catalogue and checkout; the provider app does not switch. Currency, number, date and phone formats and the languages come from the market. | P1.Y0-C, P1.Y4, P1.W1, P1.M1, P1.K1 | On each client, switching between two seeded markets changes the catalogue, the currency and the payment methods without a new build. A first sign-in with another market's phone code opens that market. A release build has no market built in. |
+| P1.Y4 | Cell-ready (Design §15.9): the market directory (live markets with their names, languages, phone codes and cell address) published from market configuration as a signed static file, updated when a market goes live; every client resolves its market's cell through the directory and keeps its last copy; no backend address in a release build; each cell's own domain for API, webhooks and payment links set by configuration; staff records per cell from the shared staff identity provider. Launch runs one cell; the tool that moves a market between cells is Phase 3. | P1.Y0-C, P1.Y1 | With two test cells in CI, each serving one market, a client resolves the right cell for each market, a payment webhook reaches the right cell, and moving a market's directory entry sends new sessions to the other cell without a client release. With the directory unreachable, clients keep working from their last copy. |
+
 **W. Customer website foundation** (Design §6.1)
 
 | ID | Task | Depends on | Done when |
@@ -433,11 +447,11 @@ The customer app (`home-mobile/`, Expo) gives customers the same journeys as the
 | **M1. Ops loop on fakes** | An operator can run a job end to end in Admin, with the fake gateway and fake SMS | Tasks P1.A1, A2, B1, B2, C1, C2, D1, E1, E2, F1, F2 and G1 merged | Golden journey J1 passes in CI against fakes, with the provider's response recorded by the operator in Admin instead of the app |
 | **M2. Customers and providers in the loop** | The website, payment-link checkout, customer app and provider app work against the real backend | M1; tasks P1.W1, A3, D3, M1 to M5, K1, K2, K3, R1, R2 and G3 merged | Golden journeys J1 to J7 pass end to end in CI against fakes, using the real website, customer app and provider app |
 | **M3. Automatic assignment and self-service** | Assignment runs in either mode, and customers change their own bookings | M2; tasks P1.C3, C4, C5, N1, N2, A4, A5, K4 and G6 merged | Golden journeys J8, J9 and J12 pass in CI against fakes |
-| **M4. The complete product on fakes** | Every launch feature works end to end | M3; workstreams P, Q, S, T, V and X, and tasks P1.D5, D6, G4, G5 and L7 merged | Golden journeys J1 to J16 pass in CI against fakes |
-| **M5. Staging with real integrations** | Chapa and ArifPay sandboxes, real SMS, WhatsApp and Telegram, staging infrastructure, monitoring, security review | M4; decisions D2 and D4; owner tasks H.2 and H.12 (sandbox keys), H.3, H.5, H.11 and H.13; tasks P1.D2, D4, G2 and L1 to L5 merged | Golden journeys J1 to J16 pass in staging; reconciliation runs nightly for both gateways with no unexplained exceptions |
+| **M4. The complete product on fakes** | Every launch feature works end to end | M3; workstreams P, Q, S, T, V, X and Y, and tasks P1.D5, D6, G4, G5 and L7 merged | Golden journeys J1 to J17 pass in CI against fakes |
+| **M5. Staging with real integrations** | Chapa and ArifPay sandboxes, real SMS, WhatsApp and Telegram, staging infrastructure, monitoring, security review | M4; decisions D2 and D4; owner tasks H.2 and H.12 (sandbox keys), H.3, H.5, H.11 and H.13; tasks P1.D2, D4, G2 and L1 to L5 merged | Golden journeys J1 to J17 pass in staging; reconciliation runs nightly for both gateways with no unexplained exceptions |
 | **M6. Launch: first real paid visits** | The business works with real money and real people, in every launch category | M5; owner tasks H.1, H.2 and H.12 (live keys and payout access), H.7 to H.10 and H.14 to H.16 done; decisions D1, D7, D8, D11, D13 and D15 made; task P1.L6 complete | Real customers pay real invoices through Chapa and ArifPay, real providers complete visits in each launch category, and providers are paid out and reconciled |
 
-Throughout this plan, "D1" to "D15" are owner decisions (Section 3.1), "H.1" to "H.16" are owner tasks (Section 3.2), and "J1" to "J16" are golden journeys (Section 5.3). Agent tasks always carry their workstream letter and number, for example P1.D1.
+Throughout this plan, "D1" to "D16" are owner decisions (Section 3.1), "H.1" to "H.16" are owner tasks (Section 3.2), and "J1" to "J17" are golden journeys (Section 5.3). Agent tasks always carry their workstream letter and number, for example P1.D1.
 
 ### 5.3 Golden journeys (the Phase 1 end-to-end suite)
 
@@ -459,6 +473,7 @@ Throughout this plan, "D1" to "D15" are owner decisions (Section 3.1), "H.1" to 
 | J14 | A diaspora payer books an elderly-assistance visit for a parent with an international card; the parent gets SMS updates without an account, and the payer gets the family-update summary. |
 | J15 | A business account: a requester books a cleaning visit for one of its sites, the approver approves it, and the month ends with one consolidated invoice paid by bank transfer. |
 | J16 | A referred customer completes a first paid booking in Afaan Oromo; both customers get their credit once; Chapa fails health checks and the referrer's next checkout routes to ArifPay. |
+| J17 | A super admin sets up a second market entirely in Admin, with the fake gateway and fake SMS. Go-live is refused until its Market Pack checklist passes. Then a customer in that market books and pays a visit in its currency and language on the website and the app, and nothing changes for customers in Ethiopia. |
 
 ### 5.4 Parallel plan for Phase 1
 
@@ -478,14 +493,14 @@ parallel; arrows are dependencies; contracts merge before their row below.
  Hardening     L1 → L2, L3 (after D2)   L5, L7 any time   L4, L6 at the end
 
  Second wave (contracts can start as soon as their parents merge):
- Contracts     C3-C  N0-C  A4-C  P0-C  S0-C  T0-C  V0-C  Q0-C  X0-C
+ Contracts     C3-C  N0-C  A4-C  P0-C  S0-C  T0-C  V0-C  Q0-C  X0-C  Y0-C
  Backend       C3 (after C1)  C5   N1 (after R1)  A4 (D11)  P1 (D1)  T1 → S1
-               V1  Q1  X1, X3  X2 (D14)  D5 (H.12) → D6  G4 (H.11)  G5 (H.13)  G6
- Admin UI      C4  P2  S2  T3  Q2 (Admin part)  X4 (Admin part)
- Clients       A5  N2  P3  V2  Q2  X4  T2 (provider app)
+               V1  Q1  X1, X3  X2 (D14)  D5 (H.12) → D6  G4 (H.11)  G5 (H.13)  G6  Y1 → Y4
+ Admin UI      C4  P2  S2  T3  Q2 (Admin part)  X4 (Admin part)  Y2
+ Clients       A5  N2  P3  V2  Q2  X4  T2 (provider app)  Y3
 ```
 
-With 3 to 4 implementers, a good order is: all first-wave `-C` contracts first, then backends A1, B1, D1 and E1 with the Admin, website and customer-app UIs against mocks, then C1, R1, the customer app and the provider app. Start the second-wave contracts while those run, then C3 and C4 (automatic assignment), N, T before S, P, V, Q and X, then payouts, integrations and hardening. The owner decisions D1, D11, D13, D14 and D15 gate only the tasks that name them, so build the rest first.
+With 3 to 4 implementers, a good order is: all first-wave `-C` contracts first, then backends A1, B1, D1 and E1 with the Admin, website and customer-app UIs against mocks, then C1, R1, the customer app and the provider app. Start the second-wave contracts while those run, then C3 and C4 (automatic assignment), N, T before S, P, V, Q and X, then payouts, integrations and hardening. Start Y0-C, Y4 and Y3 early, because every later client screen should take the market and its cell from the account and the directory rather than the build. The owner decisions D1, D11, D13, D14, D15 and D16 gate only the tasks that name them, so build the rest first.
 
 ---
 
@@ -495,8 +510,8 @@ Each later phase starts with a **re-planning task**: the orchestrator reviews wh
 
 | Phase | Milestones | Entry criteria |
 |---|---|---|
-| **2. Uganda pilot** | Uganda Market Pack; UGX; aggregator adapter for MTN and Airtel Money; mobile-money payouts; Uganda legal, tax and data-protection configuration | M6 reached; Ethiopia unit economics positive per visit (Design §18); a Ugandan legal entity and gateway contract in progress |
-| **3. Scale** | More cities and countries through Market Packs; binding prices for more services; direct telco integrations; analytics warehouse; a market moved to its own deployment if a data-residency law requires it (Design §15.9) | Per market |
+| **2. Further markets** (repeated for each country) | The country's Market Pack set up in Admin (workstream Y), adapters for any gateway, payout channel or messaging provider not yet supported, translations for any new language, and local legal, tax and data-protection configuration. Uganda is the first planned: UGX, an aggregator adapter for MTN and Airtel Money, mobile-money payouts (Design §10.4, §13.3). | M6 reached; unit economics positive per visit in the launch market (Design §18); for each country, a local legal entity and gateway contract in progress, and its Market Pack signed off before go-live (D16) |
+| **3. Scale** | More cities in existing markets; binding prices for more services; direct telco integrations; Tigrinya; analytics warehouse; the tool that moves a market to its own cell, used when a data-residency law, size or risk requires it (Design §15.9) | Per market |
 
 ---
 
