@@ -3,7 +3,7 @@
 // and a list picker. Design tokens only; the label is always visible above a field, and an
 // error is a 2 px danger border with an icon and a message, never colour alone.
 import { color, radius, size, space } from '@home-service/design-tokens';
-import type { Locale } from '@home-service/i18n';
+import type { Locale } from '@home-service/i18n/mobile';
 import { useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, Switch, TextInput, View, type KeyboardTypeOptions, type TextInputProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

@@ -1,4 +1,4 @@
-import type { MessageKey, Namespace } from "@home-service/i18n";
+import type { MessageKey, Namespace } from "@home-service/i18n/website";
 
 import type { IconName } from "@/components/ui/icons";
 

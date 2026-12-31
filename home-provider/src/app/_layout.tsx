@@ -2,7 +2,7 @@
 // then the navigation shell. Signed out: welcome and sign-in. Signed in: the tabs, a job offer
 // and a job. The market screen is open to both (it is public reference data).
 import { color } from '@home-service/design-tokens';
-import type { Locale } from '@home-service/i18n';
+import type { Locale } from '@home-service/i18n/provider';
 import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';

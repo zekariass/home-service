@@ -3,7 +3,7 @@
 // state, Option card, Section header, Card, plus the error state of the States page. Button,
 // App bar, Icon button and Banner are the customer app's versions (home-mobile, P1.M1).
 import { color, radius, shadow, size, space } from '@home-service/design-tokens';
-import type { Locale } from '@home-service/i18n';
+import type { Locale } from '@home-service/i18n/provider';
 import type { ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 

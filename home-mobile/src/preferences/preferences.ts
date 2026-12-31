@@ -1,6 +1,6 @@
 // Device preferences that are not personal data and survive sign-out: the language, whether
 // the welcome screen was completed, and the chosen city.
-import { isLocale, type Locale } from '@home-service/i18n';
+import { isLocale, type Locale } from '@home-service/i18n/mobile';
 
 export interface PreferenceStore {
   get(key: string): Promise<string | null>;

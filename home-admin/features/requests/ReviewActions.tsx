@@ -1,6 +1,6 @@
 "use client";
 
-import { createTranslator, type Locale } from "@home-service/i18n";
+import { createTranslator, type Locale } from "@home-service/i18n/admin";
 
 import { ActionForm, type ServerAction } from "./ActionForm";
 import { LIMITS } from "./commands";

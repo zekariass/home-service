@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
+import * as admin from '../src/admin';
 import { createTranslator, isLocale, locales } from '../src/index';
+import * as mobile from '../src/mobile';
+import * as provider from '../src/provider';
+import * as website from '../src/website';
 
 describe('createTranslator', () => {
   it('returns the English and the Amharic message for the same key', () => {
@@ -39,5 +43,22 @@ describe('isLocale', () => {
     expect(isLocale('am')).toBe(true);
     expect(isLocale('fr')).toBe(false);
     expect(isLocale(undefined)).toBe(false);
+  });
+});
+
+describe('app entries', () => {
+  it("translate the app's own namespaces and the shared ones", () => {
+    expect(admin.createTranslator('en', 'adminShell')('app.title')).toBe('Admin console');
+    expect(website.createTranslator('en', 'websiteShell')('brand.name')).toBe('home-service');
+    expect(mobile.createTranslator('en', 'mobileShell')('tabs.home')).toBe('Home');
+    expect(provider.createTranslator('en', 'providerShell')('tabs.jobs')).toBe('Jobs');
+    expect(website.createTranslator('am', 'common')('welcome')).toBe('እንኳን ደህና መጡ');
+  });
+
+  it("do not know another app's namespaces", () => {
+    // @ts-expect-error: adminShell is not in the website's catalogue
+    expect(() => website.createTranslator('en', 'adminShell')('app.title')).toThrow();
+    // @ts-expect-error: the root entry has the shared namespaces only
+    expect(() => createTranslator('en', 'websiteShell')('brand.name')).toThrow();
   });
 });

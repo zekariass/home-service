@@ -1,4 +1,4 @@
-import { createTranslator, isLocale } from "@home-service/i18n";
+import { createTranslator, isLocale } from "@home-service/i18n/website";
 
 import { LinkProblemView, LinkShell, type LinkProblem } from "@/features/payment-link/LinkViews";
 import { linkAttemptPath, linkCheckoutPath } from "@/features/payment-link/paths";

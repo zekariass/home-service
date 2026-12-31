@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/website";
 import { cacheLife } from "next/cache";
 
 import { getCatalogueService, listCatalogueServices, type CatalogueService, type ServiceSummary } from "@/lib/api/catalogue";

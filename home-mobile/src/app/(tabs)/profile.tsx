@@ -8,7 +8,7 @@
 // The profile and the addresses are read cache first (personal, sealed for the account), and again
 // each time the tab comes back into view.
 import { color, space } from '@home-service/design-tokens';
-import { createTranslator } from '@home-service/i18n';
+import { createTranslator } from '@home-service/i18n/mobile';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useRef } from 'react';
 import { View } from 'react-native';

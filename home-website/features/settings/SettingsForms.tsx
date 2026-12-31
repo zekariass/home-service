@@ -1,6 +1,6 @@
 "use client";
 
-import { createTranslator, formatEthiopianDate, formatTimeWithEthiopianLocalTime, type Locale } from "@home-service/i18n";
+import { createTranslator, formatEthiopianDate, formatTimeWithEthiopianLocalTime, type Locale } from "@home-service/i18n/website";
 import { useActionState } from "react";
 
 import { signInAgain } from "@/app/actions";

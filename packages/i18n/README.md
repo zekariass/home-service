@@ -13,10 +13,10 @@ en/<namespace>.json               English, the reference: its keys define the na
 am/<namespace>.json               Amharic: exactly the same keys
 needs-review/am/<namespace>.json  Amharic keys written by AI, awaiting a native speaker
 reviewed/am/<namespace>.json      Amharic keys a native speaker checked, with a fingerprint
-src/catalog.ts                    Generated from the files above; never edit by hand
+src/generated/                    Generated from the files above; never edit by hand
 ```
 
-Namespace names are lower camelCase (`checkout`, `serviceForms`), because they become TypeScript identifiers.
+Namespace names are lower camelCase (`checkout`, `serviceForms`), because they become TypeScript identifiers. A namespace that only one app uses starts with the app's name: `admin`, `mobile`, `provider` or `website`, for example `websiteShell`. Any other namespace (`common`, `calendar`) is shared by every app.
 
 Messages are [ICU MessageFormat](https://formatjs.github.io/docs/core-concepts/icu-syntax/): `{name}` for an argument, `{count, plural, one {# visit} other {# visits}}` for a plural. Never build a sentence by concatenating messages. Tags such as `<b>` are not interpreted; they are literal text.
 
@@ -24,7 +24,7 @@ Messages are [ICU MessageFormat](https://formatjs.github.io/docs/core-concepts/i
 
 1. Add `en/<namespace>.json` and `am/<namespace>.json`.
 2. List the Amharic keys you wrote with AI in `needs-review/am/<namespace>.json`.
-3. Run `npm run i18n:generate` from the repository root. It rewrites [`src/catalog.ts`](src/catalog.ts), which imports every namespace for the bundlers and types. Commit the result. Two tasks that add namespaces at once can both touch this file; resolve a conflict by regenerating it, not by merging lines.
+3. Run `npm run i18n:generate` from the repository root. It rewrites [`src/generated/`](src/generated): one module per namespace (`messages/<namespace>.ts`, with both languages) and one catalogue per app (`catalogs/<app>.ts`, importing that app's namespaces and the shared ones). Commit the result. Its output depends only on the message files, so two tasks that add namespaces at once and conflict in `catalogs/` resolve it by regenerating, not by merging lines.
 4. Run `npm run i18n:check`.
 
 ### Review status: `needs-review` and `reviewed`
@@ -39,12 +39,14 @@ After checking translations, a reviewer runs `npm run i18n:mark-reviewed -- am/c
 ## Using it
 
 ```ts
-import { createTranslator } from '@home-service/i18n';
+import { createTranslator } from '@home-service/i18n/website';
 
-const t = createTranslator('am', 'common');
+const t = createTranslator('am', 'websiteShell');
 t('welcome');                  // "እንኳን ደህና መጡ"
 t('visitCount', { count: 3 }); // "3 ጉብኝቶች", with Amharic plural rules
 ```
+
+Each app imports its own entry: `@home-service/i18n/admin`, `/mobile`, `/provider` or `/website`. An entry has the app's namespaces and the shared ones, and nothing else, so one app's messages never end up in another app's bundles; a namespace of another app fails the typecheck. The root `@home-service/i18n` has the shared namespaces only. Every entry also exports `locales`, `isLocale` and the Ethiopian calendar.
 
 Namespaces and keys are typed from the English files, so a misspelled key fails the typecheck. The package is plain TypeScript with no React dependency, and the apps use its source directly, with no build step and no configuration. Next.js 16 (Turbopack) compiles workspace packages itself, so no `transpilePackages` entry is needed, and Metro resolves workspaces on its own.
 
@@ -90,9 +92,9 @@ Only Gregorian dates from 1900-01-01 to 2199-12-31 convert; others throw a `Rang
 
 | Command (from the repository root) | Does |
 |---|---|
-| `npm run i18n:check` | Fails when a language lacks a namespace or key that English has, has a key English lacks, has invalid ICU syntax, uses different arguments from English, or uses a plural category the language does not have. Also fails when a message has no review status, has changed since its review, or is listed as both, when a review file names a missing key, and when `src/catalog.ts` is out of date. |
+| `npm run i18n:check` | Fails when a language lacks a namespace or key that English has, has a key English lacks, has invalid ICU syntax, uses different arguments from English, or uses a plural category the language does not have. Also fails when a message has no review status, has changed since its review, or is listed as both, when a review file names a missing key, and when a file in `src/generated/` is out of date or no longer generated. |
 | `npm run i18n:needs-review` | Lists every message marked `needs-review` |
-| `npm run i18n:generate` | Rewrites `src/catalog.ts` from the message files |
+| `npm run i18n:generate` | Rewrites `src/generated/` from the message files |
 | `npm run i18n:mark-reviewed -- <lang>/<namespace> <key>...` | Records a native speaker's review of those keys |
 | `npm run typecheck -w @home-service/i18n` | Typechecks the package; also fails when Amharic lacks an English key |
 | `npm run test -w @home-service/i18n` | Unit tests (Vitest), including the shared Ethiopian calendar vectors |

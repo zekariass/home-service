@@ -1,6 +1,6 @@
 "use client";
 
-import { createTranslator, locales, type Locale } from "@home-service/i18n";
+import { createTranslator, locales, type Locale } from "@home-service/i18n/website";
 import { usePathname } from "next/navigation";
 
 import { Icon } from "@/components/ui/Icon";

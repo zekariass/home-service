@@ -2,40 +2,33 @@ import './plural-rules';
 
 import { IntlMessageFormat } from 'intl-messageformat';
 
-import { catalogs, locales, type CatalogShape } from './catalog';
-
-export { locales };
-
-export type Locale = (typeof locales)[number];
-
-/** A feature namespace: one message file per language, for example `en/common.json`. */
-export type Namespace = keyof CatalogShape;
-
-/** A message key in a namespace. English defines the keys; every language has all of them. */
-export type MessageKey<N extends Namespace> = keyof CatalogShape[N] & string;
+import { locales, type Locale } from './generated/locales';
 
 /** Values for a message's ICU arguments, for example `{ count: 3 }` for a plural. */
 export type MessageValues = Readonly<Record<string, string | number | boolean | Date | null | undefined>>;
 
-/** Formats the messages of one namespace in one language. */
-export interface Translator<N extends Namespace> {
-  (key: MessageKey<N>, values?: MessageValues): string;
+/** Formats the messages of namespace `N`, whose keys are `K`, in one language. */
+export interface Translator<N extends string, K extends string> {
+  (key: K, values?: MessageValues): string;
   readonly locale: Locale;
   readonly namespace: N;
 }
+
+/** One namespace in every language, as src/generated/messages/<namespace>.ts exports it. */
+type NamespaceMessages = { readonly [L in Locale]: Readonly<Record<string, string>> };
 
 export function isLocale(value: unknown): value is Locale {
   return typeof value === 'string' && (locales as readonly string[]).includes(value);
 }
 
+// One cache for every catalogue: a namespace has the same messages in each one.
 const formatters = new Map<string, IntlMessageFormat>();
 
-function formatterFor(locale: Locale, namespace: Namespace, key: string): IntlMessageFormat {
+function formatterFor(messages: NamespaceMessages, locale: Locale, namespace: string, key: string): IntlMessageFormat {
   const id = `${locale}\u0000${namespace}\u0000${key}`;
   let formatter = formatters.get(id);
   if (formatter === undefined) {
-    const messages: Readonly<Record<string, string>> = catalogs[locale][namespace];
-    const message = messages[key];
+    const message = messages[locale][key];
     if (message === undefined) {
       // Only reachable when a caller bypasses the types; the catalogue check rules out
       // a key that English has and another language lacks.
@@ -49,16 +42,21 @@ function formatterFor(locale: Locale, namespace: Namespace, key: string): IntlMe
 }
 
 /**
- * Returns a translator for one namespace in one language.
- *
- * ```ts
- * const t = createTranslator('am', 'common');
- * t('welcome');                 // "እንኳን ደህና መጡ"
- * t('visitCount', { count: 3 }); // ICU plural, using the language's plural rules
- * ```
+ * The `createTranslator` of a catalogue: the namespaces one app imports
+ * (src/generated/catalogs/<app>.ts). Only those namespaces end up in the app's bundles.
  */
-export function createTranslator<N extends Namespace>(locale: Locale, namespace: N): Translator<N> {
-  const translate = (key: MessageKey<N>, values?: MessageValues): string =>
-    String(formatterFor(locale, namespace, key).format(values));
-  return Object.assign(translate, { locale, namespace });
+export function translatorFor<C extends { readonly [N in keyof C]: NamespaceMessages }>(namespaces: C) {
+  return function createTranslator<N extends keyof C & string>(
+    locale: Locale,
+    namespace: N,
+  ): Translator<N, keyof C[N]['en'] & string> {
+    const messages: NamespaceMessages | undefined = namespaces[namespace];
+    if (messages === undefined) {
+      // Only reachable when a caller bypasses the types, for example with another app's namespace.
+      throw new Error(`Unknown namespace "${namespace}" in this catalogue`);
+    }
+    const translate = (key: keyof C[N]['en'] & string, values?: MessageValues): string =>
+      String(formatterFor(messages, locale, namespace, key).format(values));
+    return Object.assign(translate, { locale, namespace });
+  };
 }

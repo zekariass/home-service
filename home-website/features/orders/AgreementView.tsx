@@ -1,4 +1,4 @@
-import { createTranslator, type Locale } from "@home-service/i18n";
+import { createTranslator, type Locale } from "@home-service/i18n/website";
 import Link from "next/link";
 
 import { Breadcrumbs, DetailRows } from "@/components/ui/details";

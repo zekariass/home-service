@@ -1,4 +1,4 @@
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/website";
 
 import type { ChipTone } from "@/components/ui/ui";
 import type { IconName } from "@/components/ui/icons";

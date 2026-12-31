@@ -1,5 +1,5 @@
 // Device preferences that are not personal data and survive sign-out, such as the language.
-import { isLocale, type Locale } from '@home-service/i18n';
+import { isLocale, type Locale } from '@home-service/i18n/provider';
 
 export interface PreferenceStore {
   get(key: string): Promise<string | null>;

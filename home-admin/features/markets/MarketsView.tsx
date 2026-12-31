@@ -1,4 +1,4 @@
-import { createTranslator, type Locale } from "@home-service/i18n";
+import { createTranslator, type Locale } from "@home-service/i18n/admin";
 
 import { EmptyState, ErrorState, PageHeader, SkeletonBar } from "@/components/states/States";
 

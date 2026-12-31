@@ -1,6 +1,6 @@
 "use client";
 
-import { createTranslator, type Locale } from "@home-service/i18n";
+import { createTranslator, type Locale } from "@home-service/i18n/website";
 import { useState } from "react";
 
 import { FieldError, buttonClass, ui } from "@/components/ui/ui";

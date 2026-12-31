@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { Locale } from "@home-service/i18n";
+import type { Locale } from "@home-service/i18n/website";
 
 import { getMarketContext } from "@/lib/market/server";
 import { getSession } from "@/lib/session/server";

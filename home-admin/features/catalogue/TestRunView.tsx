@@ -1,4 +1,4 @@
-import { createTranslator, type Locale } from "@home-service/i18n";
+import { createTranslator, type Locale } from "@home-service/i18n/admin";
 
 import type { PriceTestCaseResult, PriceTestRun } from "./api";
 import styles from "./catalogue.module.css";

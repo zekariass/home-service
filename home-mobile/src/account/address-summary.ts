@@ -1,7 +1,7 @@
 // A saved address in one line for lists: its area (the sub-city, or the city) and its first
 // detail (the first text value, in the schema's order: in Ethiopia the woreda or the landmark).
 // Read from the market's address schema, so a market with other fields needs no change here.
-import type { Locale } from '@home-service/i18n';
+import type { Locale } from '@home-service/i18n/mobile';
 
 import { cityName, subCityName, type AddressSchema, type City, type SubCity } from '@/markets/reference-data';
 
