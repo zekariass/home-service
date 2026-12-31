@@ -536,6 +536,192 @@
 #   for the same decision.
 #
 # Every name, phone number, token, URL and ID in the examples is fake, and every amount illustrative.
+#
+# ==================================================================================================
+# BUSINESS INVOICING, CONSOLIDATED INVOICES AND BANK TRANSFERS (Plan P1.X0-C; Design §6.10, §9.2,
+# §10.1, §10.5, §10.10, §10.11, §15.5, §19 item 6). P1.X3 implements it [critical], P1.X4 builds
+# against the mock server; every operation is `x-implementation: planned`. The index of P1.X0-C
+# (module decision, dependencies, the LOCK ORDER and every open question Q1 to Q22) is
+# customer.yaml's section BUSINESS ACCOUNTS, GIFTS AND FAMILY UPDATES. Billing calls customer for the
+# account's status, legal name, tax registration number and its members' roles (billing ->
+# customer); customer never calls billing. Such a read is a plain read, or is made under LOCK ORDER
+# step 3 FOR SHARE taken BEFORE any billing lock; never step 3 after step 6 (a run holding 6 and
+# asking for 3 would deadlock with an acceptance holding 3 and waiting for 6).
+#
+# WHOSE INVOICES (Q19). Billing copies the agreement's `businessAccountId` (main's agreements
+# already hold it) onto every invoice and unbilled charge of that agreement (a new column, P1.X3),
+# EXCEPT a TIP invoice and its PAYMENT_FEE lines (fulfilment.yaml THE TIP INVOICE), which never
+# carry it: a tip is the tipper's own payment and stays their personal invoice (`listMyInvoices`,
+# the checkout as its payer), never the business's. An invoice with a business account is the
+# BUSINESS's: FINANCE members reach it through
+# `/api/v1/business-accounts/{businessAccountId}/invoices...` and pay it through the signed-in
+# checkout; the requester, although `payerCustomerId` on the agreement (customer.yaml Q18), never
+# sees it in `listMyInvoices` or `listMyReceipts` and gets 404 for it in `getMyInvoice`. P1.X3
+# therefore changes three IMPLEMENTED or planned behaviours, with their code and descriptions, not
+# here (Follow-ups): the checkout's "the caller is the invoice's payer" check (main's
+# `PaymentService.requireMayPay`) becomes "or an ACTIVE FINANCE member of the invoice's business
+# account"; `getMyReceipt` likewise; the personal invoice and receipt lists leave business invoices
+# out. No schema of an implemented operation changes. Payment links work for business invoices as
+# for any (billing's PAYMENT-LINK TOKEN). No promotion code or service credit applies to a business
+# invoice (promotions.yaml Q21), and promotions leaves invoices with a `businessAccountId` out of
+# "first booking" (promotions.yaml Q4) and referral qualification (promotions.yaml Q14)
+# (Follow-ups).
+#
+# BILLING TERMS (Q8). Each business account has billing terms (billing's record, one row per
+# account: the BUSINESS BILLING ACCOUNT, LOCK ORDER step 6):
+#   PER_INVOICE           the default, with no row needed: each agreement's invoices are issued by
+#                         its billing schedule as for any customer, and FINANCE pays them at checkout
+#                         (the first invoice at acceptance, as `acceptOffer`'s).
+#   MONTHLY_CONSOLIDATED  CREDIT: services are delivered before they are paid for. The agreement's
+#                         billing schedule records UNBILLED CHARGES instead of issuing invoices, and
+#                         a monthly run issues ONE consolidated invoice per account and currency. It
+#                         needs a `creditLimit` and a `paymentTermDays` (both required, so no account
+#                         gets unlimited credit by mistake), and `bankTransferAllowed` says whether
+#                         the account may pay by manual bank transfer (only where the market
+#                         configures one).
+# Terms change only by MAKER-CHECKER (Design §9.2: they extend credit, a financial action): staff
+# with `billing.manage-business-billing-terms` propose them (`proposeAdminBusinessBillingTerms`,
+# status PENDING_APPROVAL), and a DIFFERENT staff user with
+# `billing.approve-business-billing-terms` approves or rejects them (403 for the maker). The
+# proposal is mirrored in identity's approval queue as an OWNER-DECIDED request (action
+# `billing.change-business-billing-terms`, subject `billing.business-billing-terms`, permission
+# `billing.approve-business-billing-terms`), decided only through
+# `decideAdminBusinessBillingTerms`, as pricing and promotions do. At most one proposal is PENDING
+# per account. Approved terms apply to acceptances from then on. Each agreement's INVOICING MODE
+# (PER_INVOICE or MONTHLY_CONSOLIDATED) is fixed on its billing schedule at acceptance, from the
+# terms in force then, and never follows a later change of terms (Q8 placeholder), so no charge
+# is ever routed two ways: after a move back to PER_INVOICE, agreements already accepted on
+# monthly terms keep sending their charges to the monthly run; after a move to
+# MONTHLY_CONSOLIDATED, earlier agreements keep their own invoices. The decision reads the
+# account's status under LOCK ORDER step 3 FOR SHARE, taken before step 6 (409
+# `business-billing-state-conflict` when it is not ACTIVE): path 3, 6, 11. Proposal
+# lifecycle (`BusinessBillingTermsProposalStatus`): (start) -> PENDING_APPROVAL [staff maker];
+# PENDING_APPROVAL -approve-> APPROVED [staff checker, not the maker; side effect: the terms];
+# PENDING_APPROVAL -reject-> REJECTED [staff checker]; PENDING_APPROVAL -withdraw-> WITHDRAWN
+# [staff, a new proposal replacing it].
+#
+# CREDIT CHECK AT ACCEPTANCE (MONTHLY_CONSOLIDATED). Booking calls `billing.BusinessCredit.reserve(
+# accountId, amount, agreementId)` inside the acceptance's transaction, after the agreement exists.
+# Billing locks the business billing account (FOR UPDATE, LOCK ORDER step 6) and refuses (409
+# `business-credit-unavailable`, booking.yaml) when the account has an OVERDUE invoice, or when
+#   used + amount > creditLimit, where used = the account's unbilled charges + the balances of its
+#   ISSUED, DUE, OVERDUE and PARTLY_PAID invoices.
+# The lock serializes the acceptances of one account, so a race never passes the limit. Charges
+# recorded later (a plan's next cycle, overtime) are not checked again (Q8): the limit bounds what is
+# accepted, not what an accepted plan later costs. A gateway payment or an approved bank transfer
+# lowers `used` without taking the lock (a stale, higher `used` is only conservative). On
+# acceptance billing CONFIRMS the agreement at once instead of waiting for a first payment
+# (scheduling's agreement table gains AWAITING_PAYMENT -confirm-on-credit-> ACTIVE [billing; guard:
+# a business agreement on MONTHLY_CONSOLIDATED terms], Follow-ups).
+#
+# UNBILLED CHARGES AND THE MONTHLY RUN (Q8, Q9).
+# - An UNBILLED CHARGE is what an invoice line would have been: the agreement, the site (from the
+#   agreement's business request), the item (VISIT, MONTHLY_FEE, OVERTIME, EXTENSION,
+#   LATE_CANCELLATION_FEE, DAMAGE_RECOVERY), the amount, the occurrence or period it is for, and
+#   `chargedOn`, the date in the service location's time zone when the billing schedule would have
+#   issued the invoice. A TIP invoice is never consolidated: a tip is the tipper's own payment
+#   (fulfilment.yaml THE TIP INVOICE). A skip or cancellation credit takes the business billing
+#   account and the charge's row (LOCK ORDER steps 6 and 7): if the charge is still unbilled, the
+#   credit reduces or removes the charge itself (nothing was invoiced yet); if the run invoiced it
+#   first, the credit becomes a credit note against that charge's line on the consolidated invoice
+#   (billing's existing credit notes, step 10).
+# - The RUN: one durable timer per account and month (`billing.consolidated-invoice-run:
+#   <businessAccountId>:<yyyy-MM>`), due `consolidationRunDelayHours` after the month ends in the
+#   market's time zone. It reads the business account FOR SHARE first (LOCK ORDER step 3, for the
+#   buyer's details below, before any billing lock), then locks the business billing account, then
+#   the account's charges not yet invoiced with `chargedOn` in that month or earlier (late ones), in
+#   ID order (steps 6 and 7; path 3, 6, 7, 10, 11), and issues ONE CONSOLIDATED invoice per currency with one
+#   line per charge, numbered in the market's invoice series (step 10), due `paymentTermDays` after
+#   issue, then marks each charge with the invoice. A unique (account, month, currency) key makes a
+#   re-run (a redelivered timer, a retry) a no-op; a month with no charges issues nothing. The
+#   invoice SNAPSHOTS the buyer: the account's legal name, its tax registration number (the last
+#   VERIFIED one) and its reference; a later change of either never alters it (Q9). The seller's
+#   details and the tax breakdown are absent until the market's rules are configured (as receipts,
+#   W0-C Q7; D6). Credit notes against it are billing's existing ones, per line.
+# - SCHEDULING THE RUN. Each charge, in the transaction that records it (under the step-6 lock),
+#   schedules the run of the month it will actually be invoiced in: its `chargedOn` month or, when
+#   that month's run has already happened (billing records each run of an account and month, under
+#   the same lock), the current month. `Timers.schedule` with an existing key returns that timer
+#   unchanged, so this is at most an insert and safe at any lock step; a key whose timer already
+#   fired would never run again, which is why a late charge names the current month instead. Each
+#   run, after invoicing, schedules the next month's run when uninvoiced charges remain. So a charge
+#   recorded after its month's run is invoiced by the next run, and never waits indefinitely while
+#   counting against the credit limit.
+# - What billing's invoice model needs (Follow-ups, P1.X3 migrations): `business_account_id` on
+#   invoices and the unbilled-charge table; `agreement_id` NULL for a CONSOLIDATED invoice, whose
+#   lines each carry the agreement, the site and the occurrence; the new kind CONSOLIDATED. The
+#   implemented `InvoiceKind` enum (in `getAdminInvoice`, compared exactly by
+#   ApiContractIntegrationTest) is NOT changed here: this section's schemas use their own
+#   `BusinessInvoiceKind`, which becomes a reference to `InvoiceKind` when P1.X3 adds CONSOLIDATED to
+#   both the Java enum and that schema.
+#
+# BANK TRANSFER AGAINST AN INVOICE (Design §6.10, §10.11; Q10). Where the market configures a
+# manual bank transfer (`manualBankTransfer`: enabled, the payment method code it is recorded
+# with, in the BANK_TRANSFER group, and the platform's payee bank accounts) and the account's terms
+# allow it, a business invoice shows `bankTransfer`: the payee accounts and the reference to quote
+# (the invoice number). The business transfers the money at its bank; nothing moves through the
+# API. Then:
+# - Finance staff RECORD the transfer from the bank statement (`recordAdminBankTransfer`, maker):
+#   the account, the amount, the date received, the statement's reference, and its ALLOCATIONS to
+#   the account's open invoices (ISSUED, DUE, OVERDUE or PARTLY_PAID, same currency), which must add
+#   up to the amount exactly and each be at most the invoice's balance (422). One transfer may pay
+#   several invoices (§10.11). The transfer is PENDING_APPROVAL; nothing is paid yet. It is
+#   mirrored in identity's approval queue (action `billing.record-bank-transfer`, subject
+#   `billing.bank-transfer`, permission `billing.approve-bank-transfers`), decided only through
+#   `decideAdminBankTransfer`.
+# - A DIFFERENT staff user APPROVES it (checker; Design §9.2: a manual change of payment status). In
+#   one transaction (LOCK ORDER steps 8, 9, 10, 10a, 11; no customer fact is read):
+#   1. the transfer row; each invoice's checkout advisory lock and its intents, in invoice ID order;
+#   2. if an attempt of an allocated invoice is PROCESSING or VERIFICATION_PENDING, 409
+#      `payment-in-progress`, as the checkout refuses a second payment while money may be moving;
+#      staff decide again when the attempt is final;
+#   3. each invoice is re-read and must still owe at least its allocation, otherwise 409
+#      `bank-transfer-allocation-stale` and nothing changes (the invoice was paid another way
+#      meanwhile: staff reject the transfer and record it again, the excess handled as a
+#      reconciliation exception, Q10);
+#   4. billing records ONE payment with the market's manual-transfer method code and no gateway, and
+#      allocates it to the invoices (main's allocation: one `PaymentAllocated` for the payment, with
+#      its list of invoice IDs, so receipts and invoice statuses follow as for a gateway payment);
+#   5. it CANCELS the open payment intents of each invoice the transfer pays in full (OPEN -cancel->
+#      CANCELLED), so a late gateway success follows billing's existing late-success path (P1.D0-C
+#      Q7) instead of silently paying twice. The cancellation cancels no timer: on main OPEN
+#      -cancel-> CANCELLED has no side effect (`PaymentIntentLifecycle`), and the intent's expiry
+#      timer later finds it CANCELLED and does nothing;
+#   6. it issues one receipt with the allocations (step 10);
+#   7. it posts PAYMENT-RECEIVED to the ledger for the transfer's amount, with its own source key
+#      `LedgerReference.of("billing.bank-transfer", transferId)` and no gateway fee (step 10a).
+#      Main posts payment-received only as a paid intent's POST_PAYMENT_RECEIVED side effect
+#      (`PaymentService`) and a bank transfer has no intent, so this posting is P1.X3's. Main's
+#      `PaymentToAllocate` and `PaymentAllocated.paymentId` (today an attempt's ID) also need a
+#      payment record that has no attempt (Follow-ups).
+#   REJECTED (with a reason code) changes nothing else.
+# - While a transfer is PENDING_APPROVAL, its invoices are not payable at checkout, so the business
+#   cannot pay twice: P1.X3 adds the NotPayableReason `BANK_TRANSFER_PENDING` to the implemented
+#   Checkout schema together with its Java enum (Follow-ups); until then the decision's stale check
+#   above is the only guard.
+# - Duplicates: a transfer with the same account, statement reference, date and amount as one not
+#   REJECTED is refused (422 `duplicate_transfer`); `Idempotency-Key` covers retries.
+# - Lifecycle (`BankTransferStatus`): (start) -> PENDING_APPROVAL [staff maker]; PENDING_APPROVAL
+#   -approve-> APPROVED [staff checker, not the maker; side effect: payment, allocations, receipt];
+#   PENDING_APPROVAL -reject-> REJECTED [staff checker, a reason code]. Both final.
+#
+# PERMISSIONS (customer.yaml, AUDIENCES AND PATHS; Q1): `billing.view-business-billing`,
+# `billing.manage-business-billing-terms`, `billing.approve-business-billing-terms`,
+# `billing.view-bank-transfers`, `billing.record-bank-transfers`, `billing.approve-bank-transfers`.
+# Business members: FINANCE reads the account's invoices, unbilled charges and terms;
+# ACCOUNT_ADMINISTRATOR reads the terms only (Q6).
+#
+# CONFIGURATION (ILLUSTRATIVE, market configuration): `consolidationRunDelayHours` 24 (Q8);
+# `manualBankTransfer` {enabled false, methodCode, payeeAccounts} (Q10); `paymentTermDays` and
+# `creditLimit` are on each account's approved terms, never a market default (Q8).
+# `paymentTermDays` is at most 120, an API limit (technical bound), not a policy.
+#
+# Problems: 409 `urn:home-service:problem:business-billing-state-conflict` (the terms, the proposal
+# or the transfer is not in a state that allows this, or the account is not ACTIVE),
+# `urn:home-service:problem:bank-transfer-allocation-stale` (above), `payment-in-progress`
+# (above, as the checkout's), `concurrent-change`,
+# `idempotency-request-in-progress`; 422 InvalidInputProblem (booking's) or
+# `idempotency-key-reused`. Examples use XTS, fake bank details and ILLUSTRATIVE amounts.
 openapi: 3.1.1
 info:
   title: home-service billing module
@@ -1855,6 +2041,486 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/PaymentConflict'
+  # --- Business invoicing, consolidated invoices and bank transfers (P1.X0-C; file header) ---
+  /api/v1/business-accounts/{businessAccountId}/invoices:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/BusinessAccountId'
+    get:
+      operationId: listMyBusinessInvoices
+      x-implementation: planned
+      tags: [billing]
+      summary: The business account's invoices
+      description: >-
+        The issued invoices of the account (consolidated ones and, on PER_INVOICE terms, each
+        agreement's), newest issue first, optionally only some statuses. FINANCE members only (403
+        for other members, 404 for a customer who is not a member). Paying stays the checkout's
+        (`getMyInvoiceCheckout`, open to FINANCE members for these invoices from P1.X3, file header
+        WHOSE INVOICES).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/InvoiceStatusFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          $ref: '#/components/responses/BusinessInvoicePageOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/business-accounts/{businessAccountId}/invoices/{invoiceId}:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/BusinessAccountId'
+      - $ref: '#/components/parameters/InvoiceId'
+    get:
+      operationId: getMyBusinessInvoice
+      x-implementation: planned
+      tags: [billing]
+      summary: A business invoice with its lines, buyer and bank-transfer details
+      description: >-
+        One issued invoice of the account: the buyer's details as snapshotted at issue (legal name,
+        tax registration number, reference), its lines with the agreement, site and visit each is
+        for, credit notes, the receipts of payments allocated to it, the seller's details and tax
+        breakdown once the market's rules are configured (Q9), and `bankTransfer` where a manual
+        bank transfer is allowed (Q10). FINANCE members only; an invoice of another account, or a
+        draft, is 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The invoice.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BusinessInvoice'
+              examples:
+                consolidated:
+                  $ref: '#/components/examples/BusinessInvoiceConsolidated'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/business-accounts/{businessAccountId}/unbilled-charges:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/BusinessAccountId'
+    get:
+      operationId: listMyBusinessUnbilledCharges
+      x-implementation: planned
+      tags: [billing]
+      summary: What the next consolidated invoice will charge so far
+      description: >-
+        The account's charges not yet on a consolidated invoice, oldest first, with their total
+        per currency (MONTHLY_CONSOLIDATED terms; an empty list otherwise). FINANCE members only.
+        Amounts can still change before the run (a skip credit reduces a charge).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/UnbilledChargeListOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/business-accounts/{businessAccountId}/billing-terms:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/BusinessAccountId'
+    get:
+      operationId: getMyBusinessBillingTerms
+      x-implementation: planned
+      tags: [billing]
+      summary: The account's billing terms and credit
+      description: >-
+        The terms in force (PER_INVOICE when none were approved), and on MONTHLY_CONSOLIDATED terms
+        the credit limit, what is used and what is available (file header, CREDIT CHECK), and the
+        bank-transfer details when allowed. FINANCE and ACCOUNT_ADMINISTRATOR members (403 for
+        others). A pending proposal is staff's and not shown.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The account's billing terms.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyBusinessBillingTerms'
+              examples:
+                monthly:
+                  $ref: '#/components/examples/MyBusinessBillingTermsMonthly'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/business-accounts/{businessAccountId}/billing-terms:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/BusinessAccountId'
+    get:
+      operationId: getAdminBusinessBillingTerms
+      x-implementation: planned
+      tags: [billing]
+      summary: A business account's billing terms, credit and pending proposal (staff)
+      description: >-
+        The terms in force, the credit position, and the PENDING proposal if there is one. Needs
+        `billing.view-business-billing`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminBusinessBillingTermsOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    put:
+      operationId: proposeAdminBusinessBillingTerms
+      x-implementation: planned
+      tags: [billing]
+      summary: Propose new billing terms for a business account (staff maker)
+      description: >-
+        Records a PENDING_APPROVAL proposal of the whole terms (file header, BILLING TERMS), mirrored
+        in identity's approval queue; nothing changes until a different staff user approves it. A
+        PENDING proposal is replaced (WITHDRAWN) by a new one. 422: `required` at `/creditLimit` or
+        `/paymentTermDays` for MONTHLY_CONSOLIDATED; `invalid` for a limit in another currency or not
+        positive, or a term outside 1 to 120 days (API bound); `not_available` at
+        `/bankTransferAllowed` where the market configures no manual bank transfer. 409
+        `business-billing-state-conflict` for an account that is not ACTIVE. Sends the terms'
+        `lockVersion`; a `note` is required. Needs `billing.manage-business-billing-terms` (with
+        view). In the AuditLog (`billing.business-billing-terms.proposed`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBusinessBillingTermsInput'
+            examples:
+              monthly:
+                $ref: '#/components/examples/AdminBusinessBillingTermsInputMonthly'
+      responses:
+        '202':
+          $ref: '#/components/responses/AdminBusinessBillingTermsOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BusinessBillingConflict'
+        '422':
+          $ref: '#/components/responses/BusinessBillingInvalidInput'
+  /api/v1/admin/business-accounts/{businessAccountId}/billing-terms/decision:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/BusinessAccountId'
+    post:
+      operationId: decideAdminBusinessBillingTerms
+      x-implementation: planned
+      tags: [billing]
+      summary: Approve or reject proposed billing terms (staff checker)
+      description: >-
+        Decides the PENDING proposal named by `proposalId`. Only a staff user with
+        `billing.approve-business-billing-terms` (with view) who did not propose it (403 for the
+        maker). APPROVE makes the proposal the terms in force at once (the business billing account
+        locked, LOCK ORDER step 6); REJECT leaves the terms as they are. The same decision again
+        answers 200; another decision on a decided or withdrawn proposal is 409
+        `business-billing-state-conflict`. The identity approval request is decided with it. In the
+        AuditLog.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBusinessBillingTermsDecisionInput'
+            example:
+              proposalId: 0196a000-0000-7000-8000-000000000811
+              decision: APPROVE
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminBusinessBillingTermsOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BusinessBillingConflict'
+  /api/v1/admin/business-accounts/{businessAccountId}/invoices:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/BusinessAccountId'
+    get:
+      operationId: listAdminBusinessInvoices
+      x-implementation: planned
+      tags: [billing]
+      summary: A business account's invoices (staff)
+      description: >-
+        As `listMyBusinessInvoices`, for staff; one invoice in full is main's `getAdminInvoice`.
+        Needs `billing.view-business-billing`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/InvoiceStatusFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          $ref: '#/components/responses/BusinessInvoicePageOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/business-accounts/{businessAccountId}/unbilled-charges:
+    parameters:
+      - $ref: './customer.yaml#/components/parameters/BusinessAccountId'
+    get:
+      operationId: listAdminBusinessUnbilledCharges
+      x-implementation: planned
+      tags: [billing]
+      summary: A business account's unbilled charges (staff)
+      description: As `listMyBusinessUnbilledCharges`, for staff. Needs `billing.view-business-billing`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/UnbilledChargeListOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/bank-transfers:
+    get:
+      operationId: listAdminBankTransfers
+      x-implementation: planned
+      tags: [billing]
+      summary: Recorded bank transfers (staff)
+      description: >-
+        The market's recorded bank transfers, PENDING_APPROVAL first, then newest first, optionally
+        only some statuses or one business account. Needs `billing.view-bank-transfers`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/BankTransferStatusFilter'
+        - $ref: '#/components/parameters/BusinessAccountFilter'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of bank transfers.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminBankTransferPage'
+              examples:
+                pending:
+                  $ref: '#/components/examples/AdminBankTransferPageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+    post:
+      operationId: recordAdminBankTransfer
+      x-implementation: planned
+      tags: [billing]
+      summary: Record a received bank transfer and its allocations (staff maker)
+      description: >-
+        Records a transfer seen on the platform's bank statement, PENDING_APPROVAL, with its
+        allocations to the account's open invoices (file header, BANK TRANSFER). Nothing is paid
+        until a different staff user approves it. 422: `allocation_mismatch` at `/allocations`
+        (they do not add up to `amount`), `unknown_invoice` or `not_open` at
+        `/allocations/n/invoiceId` (not an open invoice of the account), `over_balance` at
+        `/allocations/n/amount`, `invalid` (another currency, more decimals than the currency has,
+        not positive, a date in the future), `not_available` (the market or the account's terms do
+        not allow manual transfers), `duplicate_transfer`. Carries an `Idempotency-Key`. Needs
+        `billing.record-bank-transfers` (with view). In the AuditLog
+        (`billing.bank-transfer.recorded`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBankTransferInput'
+            examples:
+              twoInvoices:
+                $ref: '#/components/examples/AdminBankTransferInputExample'
+      responses:
+        '201':
+          $ref: '#/components/responses/AdminBankTransferOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/BusinessBillingConflict'
+        '422':
+          $ref: '#/components/responses/BusinessBillingInvalidInput'
+  /api/v1/admin/bank-transfers/{bankTransferId}:
+    parameters:
+      - $ref: '#/components/parameters/BankTransferId'
+    get:
+      operationId: getAdminBankTransfer
+      x-implementation: planned
+      tags: [billing]
+      summary: A recorded bank transfer (staff)
+      description: The transfer, its allocations and its decision. Needs `billing.view-bank-transfers`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminBankTransferOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/bank-transfers/{bankTransferId}/decision:
+    parameters:
+      - $ref: '#/components/parameters/BankTransferId'
+    post:
+      operationId: decideAdminBankTransfer
+      x-implementation: planned
+      tags: [billing]
+      summary: Approve or reject a recorded bank transfer (staff checker)
+      description: >-
+        Only a staff user with `billing.approve-bank-transfers` (with view) who did not record it
+        (403 for the maker). APPROVE allocates the payment to the invoices and issues the receipt in
+        one transaction (file header, BANK TRANSFER); if an invoice no longer owes its allocation,
+        409 `bank-transfer-allocation-stale` and nothing changes; while a gateway attempt of an
+        allocated invoice is PROCESSING or VERIFICATION_PENDING, 409 `payment-in-progress`. APPROVE
+        also cancels the open payment intents of the invoices it pays in full and posts
+        payment-received to the ledger. REJECT needs a reason code. The
+        same decision again answers 200; the other decision on a decided transfer is 409
+        `business-billing-state-conflict`. Sends the transfer's `lockVersion`. In the AuditLog.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBankTransferDecisionInput'
+            examples:
+              approve:
+                summary: Approve, checked against the statement
+                value:
+                  lockVersion: 0
+                  decision: APPROVE
+              reject:
+                summary: Reject, not on the statement
+                value:
+                  lockVersion: 0
+                  decision: REJECT
+                  rejectionReason: NOT_ON_STATEMENT
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminBankTransferOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/BusinessBillingConflict'
+        '422':
+          $ref: '#/components/responses/BusinessBillingInvalidInput'
 components:
   parameters:
     AttemptId:
@@ -1916,6 +2582,34 @@ components:
         items:
           type: string
           enum: [ISSUED, DUE, OVERDUE, PARTLY_PAID, PAID, VOID, WRITTEN_OFF]
+    BankTransferId:
+      name: bankTransferId
+      in: path
+      required: true
+      description: The recorded bank transfer's ID.
+      schema:
+        type: string
+        format: uuid
+    BankTransferStatusFilter:
+      name: status
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only transfers in one of these statuses.
+      schema:
+        type: array
+        uniqueItems: true
+        items:
+          $ref: '#/components/schemas/BankTransferStatus'
+    BusinessAccountFilter:
+      name: businessAccountId
+      in: query
+      required: false
+      description: Only the transfers of this business account.
+      schema:
+        type: string
+        format: uuid
   headers:
     ReferrerPolicyNoReferrer:
       description: >-
@@ -2240,6 +2934,198 @@ components:
             status: 415
             detail: Content-Type 'text/plain' is not supported.
             correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    BusinessInvoicePageOk:
+      description: A page of the business account's issued invoices, newest first.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BusinessInvoicePage'
+          examples:
+            consolidated:
+              summary: One consolidated invoice, partly paid
+              value:
+                items:
+                  - id: 0196a000-0000-7000-8000-000000000901
+                    number: INV-000101
+                    kind: CONSOLIDATED
+                    status: PARTLY_PAID
+                    periodStartsOn: '2027-01-01'
+                    periodEndsOn: '2027-01-31'
+                    issuedAt: '2027-02-02T00:00:00Z'
+                    dueAt: '2027-03-04T00:00:00Z'
+                    total: { amount: '4500.00', currency: XTS }
+                    credited: { amount: '0.00', currency: XTS }
+                    paid: { amount: '1500.00', currency: XTS }
+                    balance: { amount: '3000.00', currency: XTS }
+                    bankTransferPending: false
+    UnbilledChargeListOk:
+      description: The charges waiting for the account's next consolidated invoice, oldest first.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/UnbilledChargeList'
+          examples:
+            twoVisits:
+              summary: Two visits this month (illustrative prices, Design §5.2)
+              value:
+                items:
+                  - id: 0196a000-0000-7000-8000-000000000921
+                    item: VISIT
+                    amount: { amount: '750.00', currency: XTS }
+                    agreementId: 0196a000-0000-7000-8000-000000000601
+                    siteId: 0196a000-0000-7000-8000-000000000201
+                    occurrenceId: 0196a000-0000-7000-8000-000000000701
+                    chargedOn: '2027-02-03'
+                    consolidatesIn: '2027-02'
+                  - id: 0196a000-0000-7000-8000-000000000922
+                    item: VISIT
+                    amount: { amount: '750.00', currency: XTS }
+                    agreementId: 0196a000-0000-7000-8000-000000000601
+                    siteId: 0196a000-0000-7000-8000-000000000201
+                    occurrenceId: 0196a000-0000-7000-8000-000000000702
+                    chargedOn: '2027-02-10'
+                    consolidatesIn: '2027-02'
+                totals:
+                  - { amount: '1500.00', currency: XTS }
+    AdminBusinessBillingTermsOk:
+      description: >-
+        The account's billing terms, credit position and any pending proposal (202 from a proposal:
+        the proposal waits for a checker).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AdminBusinessBillingTerms'
+          examples:
+            pendingMonthly:
+              summary: PER_INVOICE now, a move to monthly credit waiting for a checker
+              value:
+                businessAccountId: 0196a000-0000-7000-8000-000000000101
+                terms:
+                  mode: PER_INVOICE
+                  bankTransferAllowed: false
+                pendingProposal:
+                  id: 0196a000-0000-7000-8000-000000000811
+                  proposed:
+                    mode: MONTHLY_CONSOLIDATED
+                    creditLimit: { amount: '50000.00', currency: XTS }
+                    paymentTermDays: 30
+                    bankTransferAllowed: true
+                  status: PENDING_APPROVAL
+                  proposedBy: 0196a000-0000-7000-8000-000000000031
+                  proposedAt: '2027-01-15T09:00:00Z'
+                  approvalId: 0196a000-0000-7000-8000-000000000812
+                  staffNoteRecorded: true
+                lockVersion: 1
+    AdminBankTransferOk:
+      description: The recorded bank transfer (201 when recorded).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AdminBankTransfer'
+          examples:
+            approved:
+              $ref: '#/components/examples/AdminBankTransferApproved'
+    BusinessBillingConflict:
+      description: >-
+        409, one of five problem types. `urn:home-service:problem:business-billing-state-conflict`:
+        the record's state does not allow this (a proposal already pending or decided, the maker
+        deciding their own proposal or transfer, a transfer already decided the other way, terms the
+        account's status does not allow); retrying does not help.
+        `urn:home-service:problem:bank-transfer-allocation-stale`: an allocated invoice no longer owes
+        its allocation (paid, credited or voided meanwhile); nothing changed; reject the transfer and
+        record it again. `urn:home-service:problem:payment-in-progress`: a gateway attempt of an
+        allocated invoice is PROCESSING or VERIFICATION_PENDING; decide again when it is final.
+        `urn:home-service:problem:idempotency-request-in-progress`: a request with the
+        same Idempotency-Key is still being handled. `urn:home-service:problem:concurrent-change`: a
+        stale `lockVersion` or a concurrent change; reload and retry.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              summary: The state does not allow this; retrying does not help
+              value:
+                type: urn:home-service:problem:business-billing-state-conflict
+                title: Not allowed in the current state
+                status: 409
+                detail: These billing terms already have a proposal waiting for approval.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+            allocationStale:
+              summary: An allocated invoice no longer owes its allocation; nothing changed
+              value:
+                type: urn:home-service:problem:bank-transfer-allocation-stale
+                title: Allocation no longer valid
+                status: 409
+                detail: An invoice this transfer is allocated to no longer owes that amount.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+            paymentInProgress:
+              summary: A gateway payment of an allocated invoice is being processed
+              value:
+                type: urn:home-service:problem:payment-in-progress
+                title: Payment in progress
+                status: 409
+                detail: A payment for an invoice of this transfer is being processed. Decide again when it is final.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+            inProgress:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+    BusinessBillingInvalidInput:
+      description: >-
+        422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong
+        (booking's InvalidInputProblem, with `errors`; the codes are in each operation's
+        description). Or `urn:home-service:problem:idempotency-key-reused` (a plain Problem, without
+        `errors`): this Idempotency-Key was used with another path or body.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+              - $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
+          examples:
+            allocationMismatch:
+              summary: The allocations do not add up to the amount
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The input is not acceptable.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /allocations
+                    code: allocation_mismatch
+            idempotencyKeyReused:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
   schemas:
     InvoiceKind:
       type: string
@@ -3314,6 +4200,590 @@ components:
           $ref: './booking.yaml#/components/schemas/LockVersion'
         reason:
           $ref: '#/components/schemas/PaymentLinkRevocationReason'
+    # --- Business invoicing, consolidated invoices and bank transfers (P1.X0-C) ---
+    BusinessBillingMode:
+      type: string
+      description: >-
+        PER_INVOICE: each agreement's invoices, paid at checkout (the default). MONTHLY_CONSOLIDATED:
+        credit, one consolidated invoice a month (file header, BILLING TERMS; Q8).
+      enum: [PER_INVOICE, MONTHLY_CONSOLIDATED]
+    BusinessBillingTerms:
+      type: object
+      description: >-
+        Billing terms. `creditLimit` and `paymentTermDays` are present exactly on
+        MONTHLY_CONSOLIDATED terms. `approvedAt` is absent on the default PER_INVOICE terms that were
+        never approved.
+      required: [mode, bankTransferAllowed]
+      additionalProperties: false
+      properties:
+        mode:
+          $ref: '#/components/schemas/BusinessBillingMode'
+        creditLimit:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        paymentTermDays:
+          type: integer
+          minimum: 1
+          maximum: 120
+          description: >-
+            A consolidated invoice is due this many days after it is issued. The maximum is an API
+            limit (a technical bound), not a policy.
+        bankTransferAllowed:
+          type: boolean
+          description: Whether the account may pay by manual bank transfer (only where the market configures one, Q10).
+        approvedAt:
+          type: string
+          format: date-time
+    BusinessCreditPosition:
+      type: object
+      description: >-
+        The credit on MONTHLY_CONSOLIDATED terms, as the credit check counts it: `used` is the
+        unbilled charges plus the balances of unpaid invoices; `available` is the limit less `used`,
+        never below zero. `blockedByOverdueInvoice`: an OVERDUE invoice blocks new acceptances on
+        credit whatever is available (Q8).
+      required: [creditLimit, used, available, blockedByOverdueInvoice]
+      additionalProperties: false
+      properties:
+        creditLimit:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        used:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        available:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        blockedByOverdueInvoice:
+          type: boolean
+    BankTransferPayeeAccount:
+      type: object
+      description: >-
+        One of the platform's bank accounts a business may transfer to: market configuration
+        (`manualBankTransfer.payeeAccounts`), never a literal (Q10).
+      required: [bankName, accountName, accountNumber]
+      additionalProperties: false
+      properties:
+        bankName:
+          type: string
+          maxLength: 100
+        accountName:
+          type: string
+          maxLength: 140
+        accountNumber:
+          type: string
+          maxLength: 40
+        branch:
+          type: string
+          maxLength: 100
+        bankCode:
+          type: string
+          maxLength: 20
+          description: A bank or routing code where the market uses one.
+    BankTransferInstructions:
+      type: object
+      description: >-
+        How to pay by manual bank transfer: the payee accounts and the reference to quote, so
+        finance can match the transfer on the statement (Q10).
+      required: [payeeAccounts, paymentReference]
+      additionalProperties: false
+      properties:
+        payeeAccounts:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/BankTransferPayeeAccount'
+        paymentReference:
+          type: string
+          maxLength: 40
+          description: What to write as the transfer's reference; for an invoice, its number.
+    MyBusinessBillingTerms:
+      type: object
+      description: The account's billing terms as its FINANCE and ACCOUNT_ADMINISTRATOR members see them.
+      required: [businessAccountId, terms]
+      additionalProperties: false
+      properties:
+        businessAccountId:
+          type: string
+          format: uuid
+        terms:
+          $ref: '#/components/schemas/BusinessBillingTerms'
+        credit:
+          $ref: '#/components/schemas/BusinessCreditPosition'
+        bankTransfer:
+          $ref: '#/components/schemas/BankTransferInstructions'
+          description: The payee accounts, when a manual bank transfer is allowed; each invoice gives its own reference.
+    BusinessBillingTermsProposalStatus:
+      type: string
+      enum: [PENDING_APPROVAL, APPROVED, REJECTED, WITHDRAWN]
+    AdminBusinessBillingTermsProposal:
+      type: object
+      required: [id, proposed, status, proposedBy, proposedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        proposed:
+          $ref: '#/components/schemas/BusinessBillingTerms'
+        status:
+          $ref: '#/components/schemas/BusinessBillingTermsProposalStatus'
+        proposedBy:
+          type: string
+          format: uuid
+          description: The staff user who proposed it (the maker).
+        proposedAt:
+          type: string
+          format: date-time
+        decidedBy:
+          type: string
+          format: uuid
+        decidedAt:
+          type: string
+          format: date-time
+        approvalId:
+          type: string
+          format: uuid
+          description: The mirrored request in identity's approval queue.
+        staffNoteRecorded:
+          type: boolean
+          description: Whether a note was given (the note itself is an erasable staff note).
+    AdminBusinessBillingTerms:
+      type: object
+      required: [businessAccountId, terms, lockVersion]
+      additionalProperties: false
+      properties:
+        businessAccountId:
+          type: string
+          format: uuid
+        terms:
+          $ref: '#/components/schemas/BusinessBillingTerms'
+        credit:
+          $ref: '#/components/schemas/BusinessCreditPosition'
+        pendingProposal:
+          $ref: '#/components/schemas/AdminBusinessBillingTermsProposal'
+        lastDecidedProposal:
+          $ref: '#/components/schemas/AdminBusinessBillingTermsProposal'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminBusinessBillingTermsInput:
+      type: object
+      description: The whole proposed terms, with the terms' `lockVersion` and why.
+      required: [lockVersion, mode, note]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        mode:
+          $ref: '#/components/schemas/BusinessBillingMode'
+        creditLimit:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        paymentTermDays:
+          type: integer
+          minimum: 1
+          maximum: 120
+          description: Required for MONTHLY_CONSOLIDATED. The maximum is an API limit, not a policy.
+        bankTransferAllowed:
+          type: boolean
+          default: false
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Why, for the checker. An erasable staff note; keep personal data out of it.
+    AdminBusinessBillingTermsDecisionInput:
+      type: object
+      required: [proposalId, decision]
+      additionalProperties: false
+      properties:
+        proposalId:
+          type: string
+          format: uuid
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: For a rejection, why (kept with identity's approval decision).
+    BusinessInvoiceKind:
+      type: string
+      description: >-
+        InvoiceKind with CONSOLIDATED, a business's monthly invoice spanning agreements (file header,
+        UNBILLED CHARGES AND THE MONTHLY RUN). Becomes a reference to InvoiceKind once P1.X3 adds the
+        value there.
+      enum: [PERIOD, ADDITIONAL, CONSOLIDATED]
+    BusinessInvoiceBuyer:
+      type: object
+      description: The buyer's details as snapshotted when the invoice was issued (Q9).
+      required: [legalName, taxRegistrationNumber, businessAccountReference]
+      additionalProperties: false
+      properties:
+        legalName:
+          type: string
+          maxLength: 200
+        taxRegistrationNumber:
+          type: string
+          maxLength: 64
+        businessAccountReference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+    BusinessInvoiceLine:
+      type: object
+      description: >-
+        One line of a business invoice: what it charges for, and the agreement, site (its name when
+        the line was made) and visit or period it is for.
+      required: [id, item, amount, agreementId, siteId, siteName]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        item:
+          $ref: '#/components/schemas/InvoiceItem'
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        agreementId:
+          type: string
+          format: uuid
+        agreementReference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        serviceCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        siteId:
+          type: string
+          format: uuid
+        siteName:
+          type: string
+          maxLength: 100
+        occurrenceId:
+          type: string
+          format: uuid
+        serviceDate:
+          type: string
+          format: date
+          description: The visit's date, in the service location's time zone.
+        periodStartsOn:
+          type: string
+          format: date
+        periodEndsOn:
+          type: string
+          format: date
+    BusinessInvoiceSummary:
+      type: object
+      description: >-
+        An issued invoice of a business account. `agreementId` is absent on a CONSOLIDATED invoice
+        (its lines name their agreements); the period is the consolidated month, or the agreement's
+        period on a PERIOD invoice.
+      required: [id, number, kind, status, issuedAt, total, credited, paid, balance]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+          maxLength: 32
+        kind:
+          $ref: '#/components/schemas/BusinessInvoiceKind'
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+        agreementId:
+          type: string
+          format: uuid
+        periodStartsOn:
+          type: string
+          format: date
+        periodEndsOn:
+          type: string
+          format: date
+        issuedAt:
+          type: string
+          format: date-time
+        dueAt:
+          type: string
+          format: date-time
+        overdueAt:
+          type: string
+          format: date-time
+        total:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        credited:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        paid:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        balance:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        bankTransferPending:
+          type: boolean
+          description: A recorded bank transfer allocated to it waits for approval (it is not payable at checkout then).
+    BusinessInvoicePage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BusinessInvoiceSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    BusinessInvoice:
+      type: object
+      description: >-
+        A business invoice in full (file header). `seller` and `taxLines` are absent until the
+        market's invoice rules are configured (Q9, D6); `bankTransfer` only where a manual bank
+        transfer is allowed and the invoice still owes (Q10).
+      required: [id, number, kind, status, issuedAt, total, credited, paid, balance, buyer, lines, creditNotes, receipts]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: string
+          maxLength: 32
+        kind:
+          $ref: '#/components/schemas/BusinessInvoiceKind'
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+        agreementId:
+          type: string
+          format: uuid
+        periodStartsOn:
+          type: string
+          format: date
+        periodEndsOn:
+          type: string
+          format: date
+        issuedAt:
+          type: string
+          format: date-time
+        dueAt:
+          type: string
+          format: date-time
+        overdueAt:
+          type: string
+          format: date-time
+        total:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        credited:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        paid:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        balance:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        bankTransferPending:
+          type: boolean
+        buyer:
+          $ref: '#/components/schemas/BusinessInvoiceBuyer'
+        seller:
+          $ref: '#/components/schemas/ReceiptSeller'
+        taxLines:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReceiptTaxLine'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/BusinessInvoiceLine'
+        creditNotes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreditNote'
+        receipts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerReceiptSummary'
+        bankTransfer:
+          $ref: '#/components/schemas/BankTransferInstructions'
+    UnbilledCharge:
+      type: object
+      description: >-
+        A charge waiting for the account's next consolidated invoice: what its line will be.
+        `consolidatesIn` is the month (`yyyy-MM`) whose run will invoice it.
+      required: [id, item, amount, agreementId, siteId, chargedOn, consolidatesIn]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        item:
+          $ref: '#/components/schemas/InvoiceItem'
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        agreementId:
+          type: string
+          format: uuid
+        siteId:
+          type: string
+          format: uuid
+        occurrenceId:
+          type: string
+          format: uuid
+        chargedOn:
+          type: string
+          format: date
+        consolidatesIn:
+          type: string
+          pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$'
+    UnbilledChargeList:
+      type: object
+      required: [items, totals]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/UnbilledCharge'
+        totals:
+          type: array
+          description: The total of the listed charges, one per currency.
+          items:
+            $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    BankTransferStatus:
+      type: string
+      description: A recorded bank transfer's lifecycle (file header, BANK TRANSFER).
+      enum: [PENDING_APPROVAL, APPROVED, REJECTED]
+    BankTransferRejectionReason:
+      type: string
+      enum: [NOT_ON_STATEMENT, AMOUNT_MISMATCH, WRONG_ALLOCATION, DUPLICATE, OTHER]
+    BankTransferAllocationInput:
+      type: object
+      required: [invoiceId, amount]
+      additionalProperties: false
+      properties:
+        invoiceId:
+          type: string
+          format: uuid
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    BankTransferAllocation:
+      type: object
+      required: [invoiceId, invoiceNumber, amount]
+      additionalProperties: false
+      properties:
+        invoiceId:
+          type: string
+          format: uuid
+        invoiceNumber:
+          type: string
+          maxLength: 32
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    BankStatementReference:
+      type: string
+      minLength: 1
+      maxLength: 140
+      description: >-
+        The transfer's reference as the platform's bank statement shows it. May hold the payer's
+        name as the bank wrote it; shown to staff only, never logged.
+    AdminBankTransferInput:
+      type: object
+      required: [businessAccountId, amount, receivedOn, statementReference, allocations]
+      additionalProperties: false
+      properties:
+        businessAccountId:
+          type: string
+          format: uuid
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        receivedOn:
+          type: string
+          format: date
+          description: The date the bank credited it, as on the statement.
+        statementReference:
+          $ref: '#/components/schemas/BankStatementReference'
+        allocations:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/BankTransferAllocationInput'
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: For the checker. An erasable staff note.
+    AdminBankTransfer:
+      type: object
+      description: >-
+        A recorded bank transfer. `paymentId` and `receiptId` once APPROVED; `rejectionReason` once
+        REJECTED.
+      required: [id, businessAccountId, amount, receivedOn, statementReference, allocations, status, recordedBy, recordedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        businessAccountId:
+          type: string
+          format: uuid
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        receivedOn:
+          type: string
+          format: date
+        statementReference:
+          $ref: '#/components/schemas/BankStatementReference'
+        allocations:
+          type: array
+          items:
+            $ref: '#/components/schemas/BankTransferAllocation'
+        status:
+          $ref: '#/components/schemas/BankTransferStatus'
+        recordedBy:
+          type: string
+          format: uuid
+          description: The staff user who recorded it (the maker).
+        recordedAt:
+          type: string
+          format: date-time
+        approvalId:
+          type: string
+          format: uuid
+          description: The mirrored request in identity's approval queue.
+        decidedBy:
+          type: string
+          format: uuid
+        decidedAt:
+          type: string
+          format: date-time
+        rejectionReason:
+          $ref: '#/components/schemas/BankTransferRejectionReason'
+        paymentId:
+          type: string
+          format: uuid
+        receiptId:
+          type: string
+          format: uuid
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminBankTransferPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminBankTransfer'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    AdminBankTransferDecisionInput:
+      type: object
+      description: APPROVE or REJECT; a rejection needs `rejectionReason` (422 `required` otherwise).
+      required: [lockVersion, decision]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        rejectionReason:
+          $ref: '#/components/schemas/BankTransferRejectionReason'
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
   examples:
     CustomerInvoicePageDue:
       summary: "Payments due: the next cycle of a weekly plan (illustrative amounts)"
@@ -3720,3 +5190,141 @@ components:
           customerActionExpiresAt: '2028-09-02T08:03:00Z'
           createdAt: '2028-09-02T08:00:00Z'
         checkoutState: PAYABLE
+    BusinessInvoiceConsolidated:
+      summary: A consolidated monthly invoice of two sites (illustrative prices, Design §5.2; no tax configured)
+      value:
+        id: 0196a000-0000-7000-8000-000000000901
+        number: INV-000101
+        kind: CONSOLIDATED
+        status: PARTLY_PAID
+        periodStartsOn: '2027-01-01'
+        periodEndsOn: '2027-01-31'
+        issuedAt: '2027-02-02T00:00:00Z'
+        dueAt: '2027-03-04T00:00:00Z'
+        total: { amount: '4500.00', currency: XTS }
+        credited: { amount: '0.00', currency: XTS }
+        paid: { amount: '1500.00', currency: XTS }
+        balance: { amount: '3000.00', currency: XTS }
+        bankTransferPending: false
+        buyer:
+          legalName: Example Trading Company
+          taxRegistrationNumber: '0000000001'
+          businessAccountReference: BA-7K2M-Q9XD
+        lines:
+          - id: 0196a000-0000-7000-8000-000000000911
+            item: VISIT
+            amount: { amount: '1500.00', currency: XTS }
+            agreementId: 0196a000-0000-7000-8000-000000000601
+            agreementReference: OR-4F7K-2M9Q
+            serviceCode: house-cleaning
+            siteId: 0196a000-0000-7000-8000-000000000201
+            siteName: Head office
+            occurrenceId: 0196a000-0000-7000-8000-000000000711
+            serviceDate: '2027-01-12'
+          - id: 0196a000-0000-7000-8000-000000000912
+            item: MONTHLY_FEE
+            amount: { amount: '3000.00', currency: XTS }
+            agreementId: 0196a000-0000-7000-8000-000000000602
+            agreementReference: OR-8H3N-5T2W
+            siteId: 0196a000-0000-7000-8000-000000000202
+            siteName: Branch two
+            periodStartsOn: '2027-01-01'
+            periodEndsOn: '2027-01-31'
+        creditNotes: []
+        receipts:
+          - id: 0196a000-0000-7000-8000-000000000931
+            reference: RC-2P6R-8V4X
+            issuedAt: '2027-02-10T10:00:00Z'
+            amount: { amount: '1500.00', currency: XTS }
+            method: bank-transfer
+            paymentStatus: SUCCEEDED
+        bankTransfer:
+          payeeAccounts:
+            - bankName: Example Bank
+              accountName: Example Platform Operator
+              accountNumber: '0000000000001'
+          paymentReference: INV-000101
+    MyBusinessBillingTermsMonthly:
+      summary: Monthly consolidated invoicing on credit, bank transfer allowed (illustrative amounts)
+      value:
+        businessAccountId: 0196a000-0000-7000-8000-000000000101
+        terms:
+          mode: MONTHLY_CONSOLIDATED
+          creditLimit: { amount: '50000.00', currency: XTS }
+          paymentTermDays: 30
+          bankTransferAllowed: true
+          approvedAt: '2027-01-16T08:00:00Z'
+        credit:
+          creditLimit: { amount: '50000.00', currency: XTS }
+          used: { amount: '4500.00', currency: XTS }
+          available: { amount: '45500.00', currency: XTS }
+          blockedByOverdueInvoice: false
+        bankTransfer:
+          payeeAccounts:
+            - bankName: Example Bank
+              accountName: Example Platform Operator
+              accountNumber: '0000000000001'
+          paymentReference: BA-7K2M-Q9XD
+    AdminBusinessBillingTermsInputMonthly:
+      summary: Propose monthly consolidated invoicing on credit (illustrative limit)
+      value:
+        lockVersion: 0
+        mode: MONTHLY_CONSOLIDATED
+        creditLimit: { amount: '50000.00', currency: XTS }
+        paymentTermDays: 30
+        bankTransferAllowed: true
+        note: Signed framework agreement on file.
+    AdminBankTransferInputExample:
+      summary: One transfer paying two invoices
+      value:
+        businessAccountId: 0196a000-0000-7000-8000-000000000101
+        amount: { amount: '4500.00', currency: XTS }
+        receivedOn: '2027-03-01'
+        statementReference: INV-000101 INV-000102
+        allocations:
+          - invoiceId: 0196a000-0000-7000-8000-000000000901
+            amount: { amount: '3000.00', currency: XTS }
+          - invoiceId: 0196a000-0000-7000-8000-000000000902
+            amount: { amount: '1500.00', currency: XTS }
+    AdminBankTransferApproved:
+      summary: An approved transfer, with its payment and receipt
+      value:
+        id: 0196a000-0000-7000-8000-000000000941
+        businessAccountId: 0196a000-0000-7000-8000-000000000101
+        amount: { amount: '4500.00', currency: XTS }
+        receivedOn: '2027-03-01'
+        statementReference: INV-000101 INV-000102
+        allocations:
+          - invoiceId: 0196a000-0000-7000-8000-000000000901
+            invoiceNumber: INV-000101
+            amount: { amount: '3000.00', currency: XTS }
+          - invoiceId: 0196a000-0000-7000-8000-000000000902
+            invoiceNumber: INV-000102
+            amount: { amount: '1500.00', currency: XTS }
+        status: APPROVED
+        recordedBy: 0196a000-0000-7000-8000-000000000031
+        recordedAt: '2027-03-01T11:00:00Z'
+        approvalId: 0196a000-0000-7000-8000-000000000942
+        decidedBy: 0196a000-0000-7000-8000-000000000032
+        decidedAt: '2027-03-01T14:00:00Z'
+        paymentId: 0196a000-0000-7000-8000-000000000943
+        receiptId: 0196a000-0000-7000-8000-000000000944
+        lockVersion: 1
+    AdminBankTransferPageExample:
+      summary: One transfer waiting for a checker
+      value:
+        items:
+          - id: 0196a000-0000-7000-8000-000000000945
+            businessAccountId: 0196a000-0000-7000-8000-000000000101
+            amount: { amount: '3000.00', currency: XTS }
+            receivedOn: '2027-04-01'
+            statementReference: INV-000103
+            allocations:
+              - invoiceId: 0196a000-0000-7000-8000-000000000903
+                invoiceNumber: INV-000103
+                amount: { amount: '3000.00', currency: XTS }
+            status: PENDING_APPROVAL
+            recordedBy: 0196a000-0000-7000-8000-000000000031
+            recordedAt: '2027-04-01T09:30:00Z'
+            approvalId: 0196a000-0000-7000-8000-000000000946
+            lockVersion: 0

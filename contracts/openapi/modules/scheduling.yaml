@@ -291,6 +291,99 @@
 # (above): ask for a new quote. 409 `concurrent-change` (shared): retry. 422: the input is not
 # acceptable (InvalidInputProblem with a pointer and a code per problem). Every refusal of a staff
 # permission is the same generic 403.
+#
+# ==================================================================================================
+# RECIPIENTS AND FAMILY UPDATES ON AN AGREEMENT (Plan P1.X0-C; Design §4.3, §6.1 step 22, §6.9,
+# §11, §12.2, §15.2). P1.X1 implements it; P1.X4 (website, customer app, Admin) builds against the
+# mock server. Every operation is `x-implementation: planned`. The index of the whole task (module
+# ownership, dependencies, the lock order and the open questions Q1 to Q22) is customer.yaml's
+# section BUSINESS ACCOUNTS, GIFTS AND FAMILY UPDATES.
+#
+# WHAT EXISTS. Main's agreement has `payer_customer_id` and `recipient_customer_id`; booking's
+# RecipientContact (a name and a phone number) stays on the request, and under booking's Q14
+# placeholder the agreement's recipient is the payer (file header above, NOT REACHABLE YET).
+#
+# THE RECIPIENT RECORD (settles booking Q14 as far as the design goes; customer.yaml Q14, Q15). Each
+# agreement gets one recipient row, `agreement_recipients`, created with the agreement, with:
+#   type                PAYER (the default: the payer receives the service), CUSTOMER (another
+#                       customer account of the market; `recipient_customer_id` names them, as main
+#                       already allows) or CONTACT (a person without an account)
+#   contact             for CONTACT only: the name, the phone number (E.164) and the language of
+#                       their messages (one of the market's languages; the market's default when not
+#                       given). Personal data, never logged, never in an event, the history or the
+#                       AuditLog. Erasable: the three columns are set to NULL when it is erased.
+#   visit messages      for CONTACT only: whether they are STOPPED on the recipient's request, when,
+#                       and a keyed HMAC of the stopped number (kept after erasure, so the payer
+#                       cannot restart the messages by entering the same number again)
+#   family updates      whether the option is on (fulfilment.yaml, FAMILY UPDATES), when the payer
+#                       confirmed the recipient agreed, and whether staff stopped it on the
+#                       recipient's request
+#   version             optimistic lock (`lockVersion` in these operations)
+# For a CONTACT, `recipient_customer_id` stays the payer, so every check on main that reads it
+# (`requirePayer`, the recipient's agreement reads) keeps its meaning; nothing about the contact is
+# a customer. P1.X1: booking passes the request's RecipientContact in NewAgreement at acceptance
+# (with the payer's `consentConfirmed`, Follow-ups), and scheduling creates the CONTACT row.
+#
+# CHANGING THE RECIPIENT (OPEN-QUESTION P1.X0-C, Q21: the design says nothing about changing the
+# recipient after acceptance). Placeholder: the PAYER may replace a CONTACT with another contact
+# (a new person, or a corrected number) or with PAYER (no separate recipient), or set a CONTACT on
+# an agreement whose recipient is the payer, while the agreement is not COMPLETED or CANCELLED. A
+# CUSTOMER recipient is never changed here (they have their own access; 409). A business
+# agreement has no recipient (customer.yaml Q18, Q20; 409). A replaced contact's data is deleted in
+# the same transaction (no history of who it was); the change itself is in the agreement's events
+# (`AgreementRecipientChanged`, with the agreement ID and the new type only). Visits already
+# assigned keep their provider; messages go to the new contact from the next one. Setting PAYER
+# turns family updates off. A new contact whose number is the stopped one stays STOPPED.
+#
+# CONSENT (customer.yaml Q14). It fails CLOSED: a CONTACT without the payer's confirmation that
+# the person agreed (one made before P1.X1 asks for it at request time) gets NO visit messages
+# until the payer confirms, by sending the contact again with `consentConfirmed`
+# (`replaceMyAgreementRecipient`). `contact.consentConfirmed` shows the payer which it is.
+#
+# WHO SEES WHAT (customer.yaml Q15). The PAYER: the contact's name, the number masked to its last
+# two digits (PhoneNumberMasked) and the language, never the number in full after it was entered.
+# A CUSTOMER recipient (`role: RECIPIENT`): 403 `payer-only` on the payer's paths, as the change
+# requests; they have their own objection path (STOPPING MESSAGES). Any other customer: 404. On a
+# business agreement, the payer's rights hold only while they are an ACTIVE REQUESTER of the
+# account (customer.yaml, BUSINESS AGREEMENTS AFTER A MEMBER LEAVES; 404 otherwise). Scheduling
+# checks it with its OWN SPI, `scheduling.AgreementPartyCheck.mayActAsParty(businessAccountId,
+# customerId)`, published in its base package and implemented by customer, as a plain read (no
+# lock); with no implementation present, every business agreement answers 404 (fail closed). So
+# scheduling still calls no customer API. STAFF, in the market of `X-Market`:
+#   scheduling.view-recipient-contacts    an agreement's recipient in full; every read is recorded
+#                                         in the AuditLog (`scheduling.recipient-contact.viewed`,
+#                                         with the agreement ID, never the contact)
+#   scheduling.manage-recipient-contacts  stop or resume the messages or the family updates on the
+#                                         recipient's request (with view-recipient-contacts)
+# OPEN-QUESTION (P1.X0-C, Q1): which roles hold them. The assigned provider reaches the person at
+# home through assignment's job details (Design §12.2; Follow-ups), not through these paths.
+#
+# STOPPING MESSAGES (customer.yaml Q14, Q16). The recipient asks support; staff record it
+# (`setAdminRecipientNotifications`, with a note kept as an erasable staff note, never in the
+# AuditLog, which records `scheduling.recipient-contact.notifications-changed-by-staff` with the
+# agreement ID and what changed). The payer can never resume what staff stopped; staff resume only
+# on the recipient's own request. Stopping visit messages does not stop family updates to the payer,
+# and stopping family updates does not stop visit messages: they are two choices. A recipient with
+# their OWN ACCOUNT (CUSTOMER) needs no support for family updates about themselves: they object
+# (`setMyFamilyUpdatesObjection`), which turns them off and keeps the payer from turning them on
+# again, and they may lift the objection themselves (customer.yaml Q17). Path 5, 11.
+#
+# RETENTION (customer.yaml Q15). Placeholder: the contact is erased `recipientContactRetentionDays`
+# (ILLUSTRATIVE 90, market configuration) after the agreement becomes COMPLETED or CANCELLED, by the
+# timer `scheduling.recipient-contact-erasure:<agreementId>`, scheduled in the transaction that ends
+# the agreement (due time from the stored end). Erasure on the recipient's request while the
+# agreement runs is open (Q15; placeholder: staff stop the messages; the contact is erased when the
+# agreement ends).
+#
+# LOCKS (customer.yaml, LOCK ORDER, step 5 then 11): the agreement's row FOR UPDATE (its status
+# cannot change meanwhile), then its recipient row, then AuditLog for a staff change.
+#
+# Problems. 409 `urn:home-service:problem:agreement-recipient-state-conflict`: the agreement or its
+# recipient cannot take this change (the agreement has ended, the recipient is a customer account,
+# a business agreement, family updates not available or stopped on the recipient's request);
+# retrying does not help. 409 `concurrent-change` (shared): a stale `lockVersion`; reload and retry.
+# 403 `payer-only` (ChangeRequestForbidden). 422 InvalidInputProblem with a pointer and a code.
+# Examples use the unassigned +999 calling code and obviously fake names.
 openapi: 3.1.1
 info:
   title: home-service scheduling module
@@ -880,6 +973,315 @@ paths:
           $ref: '#/components/responses/ChangeRequestConflict'
         '422':
           $ref: '#/components/responses/ChangeRequestInvalidInput'
+  /api/v1/agreements/{agreementId}/recipient:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    get:
+      operationId: getMyAgreementRecipient
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Who receives the service of one of the signed-in customer's agreements (payer only)
+      description: >-
+        The agreement's recipient as its payer sees it (file header, RECIPIENTS AND FAMILY UPDATES):
+        PAYER, CUSTOMER (only that there is one) or CONTACT (the name, the number masked to its last
+        two digits and the language), and whether messages to a contact were stopped on their
+        request. A recipient who is not the payer is answered with 403 `payer-only`; another
+        customer's agreement with 404. Customers only. Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/MyAgreementRecipientOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ChangeRequestForbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    put:
+      operationId: replaceMyAgreementRecipient
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Set or replace the agreement's recipient contact, or receive the service yourself (payer only)
+      description: >-
+        CONTACT sets a person without an account as the recipient, replacing any earlier contact,
+        whose data is deleted; the payer confirms the person agreed (`consentConfirmed`, customer.yaml
+        Q14). PAYER removes the contact and turns family updates off. Placeholder rules (Q21): only
+        while the agreement is not COMPLETED or CANCELLED, never for a CUSTOMER recipient or a
+        business agreement (409 `agreement-recipient-state-conflict`). Sending the recipient it
+        already has answers 200 without a change. 422: `invalid` (name or number),
+        `phone_number_invalid` (not one of the market's formats), `language_not_offered` (not one of
+        the market's languages). Sends the recipient's `lockVersion`. Customers only. Sent with
+        `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MyAgreementRecipientInput'
+            examples:
+              contact:
+                $ref: '#/components/examples/MyAgreementRecipientContactInputExample'
+              payer:
+                summary: The payer receives the service themselves
+                value:
+                  type: PAYER
+                  lockVersion: 2
+      responses:
+        '200':
+          $ref: '#/components/responses/MyAgreementRecipientOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ChangeRequestForbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AgreementRecipientConflict'
+        '422':
+          $ref: '#/components/responses/AgreementRecipientInvalidInput'
+  /api/v1/agreements/{agreementId}/family-updates:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    get:
+      operationId: getMyAgreementFamilyUpdates
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Whether the agreement's family updates are available and on (payer only)
+      description: >-
+        Whether the payer can have a summary after each finished visit (fulfilment.yaml, FAMILY
+        UPDATES; customer.yaml Q17), why not when they cannot, and whether it is on. A recipient who
+        is not the payer is answered with 403 `payer-only`; another customer's agreement with 404.
+        Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/MyAgreementFamilyUpdatesOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ChangeRequestForbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    put:
+      operationId: updateMyAgreementFamilyUpdates
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Turn the agreement's family updates on or off (payer only)
+      description: >-
+        Turning them on needs `consentConfirmed: true`, the payer's confirmation that the recipient
+        agreed (422 `consent_required` at `/consentConfirmed` without it; customer.yaml Q17), and
+        that they are available (409 `agreement-recipient-state-conflict` otherwise, also when staff
+        stopped them on the recipient's request or the recipient objected). Turning them off always works while the agreement
+        runs. The same setting again answers 200 without a change. Summaries start with the next
+        finished visit; none is made for earlier visits. Sends the recipient's `lockVersion`.
+        Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MyAgreementFamilyUpdatesInput'
+            examples:
+              turnOn:
+                summary: Turn on, confirming the recipient agreed
+                value:
+                  enabled: true
+                  consentConfirmed: true
+                  lockVersion: 3
+              turnOff:
+                summary: Turn off
+                value:
+                  enabled: false
+                  lockVersion: 4
+      responses:
+        '200':
+          $ref: '#/components/responses/MyAgreementFamilyUpdatesOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ChangeRequestForbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AgreementRecipientConflict'
+        '422':
+          $ref: '#/components/responses/AgreementRecipientInvalidInput'
+  /api/v1/agreements/{agreementId}/family-updates/objection:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    get:
+      operationId: getMyFamilyUpdatesObjection
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Whether family updates about the signed-in recipient are on, and their objection (recipient only)
+      description: >-
+        For a recipient with their own account (`role: RECIPIENT`): whether the payer has family
+        updates about them on, and whether they objected (file header, STOPPING MESSAGES; customer.yaml
+        Q17). The payer, and a payer who is also the recipient, are answered with 403; another
+        customer's agreement with 404. Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/MyFamilyUpdatesObjectionOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    put:
+      operationId: setMyFamilyUpdatesObjection
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Stop, or allow again, family updates about the signed-in recipient (recipient only)
+      description: >-
+        `objected: true` turns the agreement's family updates off at once and keeps them off: the
+        payer cannot turn them on again (409 `agreement-recipient-state-conflict`, unavailable reason
+        STOPPED_ON_RECIPIENT_REQUEST). `objected: false` only lifts the objection; the payer turns them
+        on again, with a new confirmation. The same setting again answers 200 without a change. Who
+        may call it as `getMyFamilyUpdatesObjection`. Sends the recipient record's `lockVersion`.
+        Customers only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MyFamilyUpdatesObjectionInput'
+            examples:
+              object:
+                summary: The recipient wants no updates about their visits sent to the payer
+                value:
+                  objected: true
+                  lockVersion: 4
+      responses:
+        '200':
+          $ref: '#/components/responses/MyFamilyUpdatesObjectionOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AgreementRecipientConflict'
+  /api/v1/admin/agreements/{agreementId}/recipient:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    get:
+      operationId: getAdminAgreementRecipient
+      x-implementation: planned
+      tags: [scheduling]
+      summary: An agreement's recipient in full (staff)
+      description: >-
+        The recipient with the contact's full number, the state of its messages and family updates,
+        and when the contact will be erased. Needs `scheduling.view-recipient-contacts`. Every read
+        is recorded in the AuditLog (`scheduling.recipient-contact.viewed`), so it runs in a write
+        transaction. Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminAgreementRecipientOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/agreements/{agreementId}/recipient/notifications:
+    parameters:
+      - $ref: '#/components/parameters/AgreementId'
+    put:
+      operationId: setAdminRecipientNotifications
+      x-implementation: planned
+      tags: [scheduling]
+      summary: Stop or resume a recipient's messages or family updates on their request (staff)
+      description: >-
+        Records the recipient's own request (file header, STOPPING MESSAGES): STOP or RESUME the
+        visit messages to a CONTACT, or the family updates about them. At least one of the two (422
+        `nothing_to_change` otherwise); `visitMessages` on a recipient that is not a CONTACT is 422
+        `not_applicable`. RESUME of family updates only lifts the stop: the payer turns them on again.
+        The same setting again answers 200 without a change. Needs
+        `scheduling.manage-recipient-contacts` (with view). In the AuditLog
+        (`scheduling.recipient-contact.notifications-changed-by-staff`). Sends the recipient's
+        `lockVersion`. Sent with `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminRecipientNotificationsInput'
+            examples:
+              stopMessages:
+                summary: The recipient asked to get no more messages
+                value:
+                  visitMessages: STOP
+                  lockVersion: 3
+                  note: Recipient called support and asked to stop the messages.
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminAgreementRecipientOk'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/AgreementRecipientConflict'
+        '422':
+          $ref: '#/components/responses/AgreementRecipientInvalidInput'
 components:
   parameters:
     AgreementId:
@@ -1758,6 +2160,269 @@ components:
         quoteValidityMinutes:
           type: integer
           minimum: 1
+    # --- Recipients and family updates (P1.X0-C; file header, RECIPIENTS AND FAMILY UPDATES) ---
+    AgreementRecipientType:
+      type: string
+      description: >-
+        PAYER: the payer receives the service. CUSTOMER: another customer account of the market.
+        CONTACT: a person without an account (file header, THE RECIPIENT RECORD).
+      enum: [PAYER, CUSTOMER, CONTACT]
+    RecipientContactName:
+      type: string
+      minLength: 1
+      maxLength: 100
+      description: The recipient's name as the payer entered it. Personal data, never logged.
+    MyAgreementRecipientContact:
+      type: object
+      description: A recipient contact as the payer sees it; the number never in full.
+      required: [name, phoneNumberMasked, language, consentConfirmed]
+      additionalProperties: false
+      properties:
+        name:
+          $ref: '#/components/schemas/RecipientContactName'
+        phoneNumberMasked:
+          $ref: './customer.yaml#/components/schemas/PhoneNumberMasked'
+        language:
+          $ref: './provider.yaml#/components/schemas/LanguageCode'
+        consentConfirmed:
+          type: boolean
+          description: >-
+            Whether the payer confirmed the person agreed to get messages. False: no message is
+            sent until the payer confirms (file header, CONSENT).
+    RecipientVisitMessages:
+      type: object
+      description: >-
+        Whether visit messages to a CONTACT were stopped on the recipient's request (customer.yaml
+        Q14, Q16); only staff resume them.
+      required: [stopped]
+      additionalProperties: false
+      properties:
+        stopped:
+          type: boolean
+        stoppedAt:
+          type: string
+          format: date-time
+    MyAgreementRecipient:
+      type: object
+      description: >-
+        The agreement's recipient as its payer sees it. `contact` only for CONTACT, absent once it
+        was erased (`contactErased`); `visitMessages` only for CONTACT.
+      required: [agreementId, type, contactErased, lockVersion]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        type:
+          $ref: '#/components/schemas/AgreementRecipientType'
+        contact:
+          $ref: '#/components/schemas/MyAgreementRecipientContact'
+        contactErased:
+          type: boolean
+        visitMessages:
+          $ref: '#/components/schemas/RecipientVisitMessages'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    MyAgreementRecipientContactInput:
+      type: object
+      description: >-
+        Set or replace the recipient contact. `language` defaults to the market's default language.
+        `consentConfirmed` is the payer's confirmation that the person agreed to get messages
+        (customer.yaml Q14).
+      required: [type, name, phoneNumber, consentConfirmed, lockVersion]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [CONTACT]
+        name:
+          $ref: '#/components/schemas/RecipientContactName'
+        phoneNumber:
+          $ref: './identity.yaml#/components/schemas/PhoneNumber'
+        language:
+          $ref: './provider.yaml#/components/schemas/LanguageCode'
+        consentConfirmed:
+          type: boolean
+          const: true
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    MyAgreementRecipientPayerInput:
+      type: object
+      description: The payer receives the service themselves; any contact is deleted.
+      required: [type, lockVersion]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [PAYER]
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    MyAgreementRecipientInput:
+      description: The new recipient (file header, CHANGING THE RECIPIENT).
+      oneOf:
+        - $ref: '#/components/schemas/MyAgreementRecipientContactInput'
+        - $ref: '#/components/schemas/MyAgreementRecipientPayerInput'
+      discriminator:
+        propertyName: type
+        mapping:
+          CONTACT: '#/components/schemas/MyAgreementRecipientContactInput'
+          PAYER: '#/components/schemas/MyAgreementRecipientPayerInput'
+    FamilyUpdatesUnavailableReason:
+      type: string
+      description: >-
+        Why family updates cannot be turned on (customer.yaml Q17 placeholders): the service does
+        not offer them (catalogue, Follow-ups), the payer is also the recipient, a business
+        agreement, the agreement has ended, or they were stopped on the recipient's request (by
+        staff for a contact, or by the recipient's own objection).
+      enum: [SERVICE_DOES_NOT_OFFER, NO_SEPARATE_RECIPIENT, BUSINESS_AGREEMENT, AGREEMENT_ENDED, STOPPED_ON_RECIPIENT_REQUEST]
+    MyAgreementFamilyUpdates:
+      type: object
+      description: >-
+        The agreement's family-updates option. `unavailableReason` exactly when `available` is
+        false; `enabledAt` while it is on.
+      required: [agreementId, available, enabled, lockVersion]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        available:
+          type: boolean
+        unavailableReason:
+          $ref: '#/components/schemas/FamilyUpdatesUnavailableReason'
+        enabled:
+          type: boolean
+        enabledAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    MyAgreementFamilyUpdatesInput:
+      type: object
+      description: Turn family updates on (with `consentConfirmed`) or off.
+      required: [enabled, lockVersion]
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        consentConfirmed:
+          type: boolean
+          const: true
+          description: Required to turn them on; the payer's confirmation that the recipient agreed.
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    MyFamilyUpdatesObjection:
+      type: object
+      description: >-
+        What a recipient with their own account sees of the family updates about them: whether the
+        payer has them on, and whether the recipient objected (`objectedAt` while they do).
+      required: [agreementId, familyUpdatesEnabled, objected, lockVersion]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        familyUpdatesEnabled:
+          type: boolean
+        objected:
+          type: boolean
+        objectedAt:
+          type: string
+          format: date-time
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    MyFamilyUpdatesObjectionInput:
+      type: object
+      required: [objected, lockVersion]
+      additionalProperties: false
+      properties:
+        objected:
+          type: boolean
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminAgreementRecipientContact:
+      type: object
+      description: A recipient contact in full, for staff with `scheduling.view-recipient-contacts`.
+      required: [name, phoneNumber, language]
+      additionalProperties: false
+      properties:
+        name:
+          $ref: '#/components/schemas/RecipientContactName'
+        phoneNumber:
+          $ref: './identity.yaml#/components/schemas/PhoneNumber'
+        language:
+          $ref: './provider.yaml#/components/schemas/LanguageCode'
+    AdminRecipientFamilyUpdates:
+      type: object
+      required: [enabled, stoppedOnRecipientRequest]
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        consentConfirmedAt:
+          type: string
+          format: date-time
+          description: When the payer last confirmed the recipient agreed.
+        stoppedOnRecipientRequest:
+          type: boolean
+    AdminAgreementRecipient:
+      type: object
+      description: >-
+        The agreement's recipient as staff see it. `recipientCustomerId` only for CUSTOMER;
+        `contact` only for CONTACT until it is erased; `contactErasureDueAt` once the agreement has
+        ended and the contact is not yet erased.
+      required: [agreementId, agreementReference, type, contactErased, familyUpdates, lockVersion]
+      additionalProperties: false
+      properties:
+        agreementId:
+          type: string
+          format: uuid
+        agreementReference:
+          $ref: './booking.yaml#/components/schemas/Reference'
+        type:
+          $ref: '#/components/schemas/AgreementRecipientType'
+        recipientCustomerId:
+          type: string
+          format: uuid
+        contact:
+          $ref: '#/components/schemas/AdminAgreementRecipientContact'
+        contactConsentConfirmedAt:
+          type: string
+          format: date-time
+          description: When the payer confirmed the contact agreed to get messages.
+        contactErased:
+          type: boolean
+        contactErasureDueAt:
+          type: string
+          format: date-time
+        visitMessages:
+          $ref: '#/components/schemas/RecipientVisitMessages'
+        familyUpdates:
+          $ref: '#/components/schemas/AdminRecipientFamilyUpdates'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    RecipientNotificationsAction:
+      type: string
+      enum: [STOP, RESUME]
+    AdminRecipientNotificationsInput:
+      type: object
+      description: >-
+        The recipient's request, as staff record it; at least one of `visitMessages` and
+        `familyUpdates`. `note` is kept as an erasable staff note; keep the recipient's details out
+        of it.
+      required: [lockVersion, note]
+      additionalProperties: false
+      properties:
+        visitMessages:
+          $ref: '#/components/schemas/RecipientNotificationsAction'
+        familyUpdates:
+          $ref: '#/components/schemas/RecipientNotificationsAction'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
   responses:
     ChangeRequestConflict:
       description: >-
@@ -1837,6 +2502,162 @@ components:
                 errors:
                   - pointer: /newStartTime
                     code: slot_taken
+    MyAgreementRecipientOk:
+      description: The agreement's recipient as its payer sees it.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MyAgreementRecipient'
+          examples:
+            contact:
+              summary: A relative at home without an account
+              value:
+                agreementId: 0196a000-0000-7000-8000-000000000601
+                type: CONTACT
+                contact:
+                  name: Test Recipient
+                  phoneNumberMasked: '+**********02'
+                  language: en
+                  consentConfirmed: true
+                contactErased: false
+                visitMessages:
+                  stopped: false
+                lockVersion: 3
+            payer:
+              summary: The payer receives the service
+              value:
+                agreementId: 0196a000-0000-7000-8000-000000000602
+                type: PAYER
+                contactErased: false
+                lockVersion: 0
+    MyAgreementFamilyUpdatesOk:
+      description: The agreement's family-updates option.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MyAgreementFamilyUpdates'
+          examples:
+            on:
+              summary: Available and on
+              value:
+                agreementId: 0196a000-0000-7000-8000-000000000601
+                available: true
+                enabled: true
+                enabledAt: '2027-01-20T08:00:00Z'
+                lockVersion: 4
+            unavailable:
+              summary: Not available, the payer is the recipient
+              value:
+                agreementId: 0196a000-0000-7000-8000-000000000602
+                available: false
+                unavailableReason: NO_SEPARATE_RECIPIENT
+                enabled: false
+                lockVersion: 0
+    MyFamilyUpdatesObjectionOk:
+      description: The family updates about the signed-in recipient, and their objection.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MyFamilyUpdatesObjection'
+          examples:
+            objected:
+              summary: The recipient objected; family updates are off
+              value:
+                agreementId: 0196a000-0000-7000-8000-000000000603
+                familyUpdatesEnabled: false
+                objected: true
+                objectedAt: '2027-02-05T09:00:00Z'
+                lockVersion: 5
+    AdminAgreementRecipientOk:
+      description: The agreement's recipient in full (staff).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Cache-Control:
+          $ref: './provider.yaml#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AdminAgreementRecipient'
+          examples:
+            stopped:
+              summary: A contact whose messages were stopped on their request
+              value:
+                agreementId: 0196a000-0000-7000-8000-000000000601
+                agreementReference: OR-4F7K-2M9Q
+                type: CONTACT
+                contact:
+                  name: Test Recipient
+                  phoneNumber: '+9990000000002'
+                  language: en
+                contactConsentConfirmedAt: '2027-01-10T09:00:00Z'
+                contactErased: false
+                visitMessages:
+                  stopped: true
+                  stoppedAt: '2027-02-01T10:00:00Z'
+                familyUpdates:
+                  enabled: true
+                  consentConfirmedAt: '2027-01-20T08:00:00Z'
+                  stoppedOnRecipientRequest: false
+                lockVersion: 5
+    AgreementRecipientConflict:
+      description: >-
+        409. `urn:home-service:problem:agreement-recipient-state-conflict`: the agreement or its
+        recipient cannot take this change (file header, RECIPIENTS AND FAMILY UPDATES); retrying
+        does not help. `urn:home-service:problem:concurrent-change` (the shared ConcurrentChange
+        response): a stale `lockVersion`; reload and retry.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              summary: The agreement or its recipient cannot take this change
+              value:
+                type: urn:home-service:problem:agreement-recipient-state-conflict
+                title: Not allowed in the current state
+                status: 409
+                detail: Family updates were stopped at the recipient's request.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+    AgreementRecipientInvalidInput:
+      description: >-
+        422: well-formed but not acceptable, with a pointer and a code per problem (booking's
+        InvalidInputProblem): `invalid`, `phone_number_invalid`, `language_not_offered`,
+        `consent_required`, `nothing_to_change`, `not_applicable`.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+          examples:
+            consentRequired:
+              summary: Family updates turned on without the recipient's agreement
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The input is not acceptable.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /consentConfirmed
+                    code: consent_required
   examples:
     CustomerAgreementPageExample:
       summary: An active weekly plan and a completed deep clean (illustrative)
@@ -2435,3 +3256,12 @@ components:
         status: 409
         detail: Something changed since this quote. Ask for a new one.
         correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    MyAgreementRecipientContactInputExample:
+      summary: A relative without an account receives the service
+      value:
+        type: CONTACT
+        name: Test Recipient
+        phoneNumber: '+9990000000002'
+        language: en
+        consentConfirmed: true
+        lockVersion: 2

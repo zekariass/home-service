@@ -178,6 +178,20 @@ paths:
     $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1offers~1%7BofferId%7D~1sending'
   /api/v1/admin/offers/{offerId}/withdrawal:
     $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1offers~1%7BofferId%7D~1withdrawal'
+  /api/v1/business-accounts/{businessAccountId}/requests:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1requests'
+  /api/v1/business-accounts/{businessAccountId}/offers/{offerId}/acceptance:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1offers~1%7BofferId%7D~1acceptance'
+  /api/v1/business-accounts/{businessAccountId}/spending-approvals:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1spending-approvals'
+  /api/v1/business-accounts/{businessAccountId}/spending-approvals/{approvalId}:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1spending-approvals~1%7BapprovalId%7D'
+  /api/v1/business-accounts/{businessAccountId}/spending-approvals/{approvalId}/decision:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1spending-approvals~1%7BapprovalId%7D~1decision'
+  /api/v1/business-accounts/{businessAccountId}/spending-approvals/{approvalId}/withdrawal:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1spending-approvals~1%7BapprovalId%7D~1withdrawal'
+  /api/v1/admin/business-accounts/{businessAccountId}/spending-approvals:
+    $ref: './modules/booking.yaml#/paths/~1api~1v1~1admin~1business-accounts~1%7BbusinessAccountId%7D~1spending-approvals'
   /api/v1/admin/invoices:
     $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1invoices'
   /api/v1/admin/invoices/{invoiceId}:
@@ -474,6 +488,50 @@ paths:
     $ref: './modules/customer.yaml#/paths/~1api~1v1~1admin~1customers~1%7BcustomerId%7D~1provider-marks'
   /api/v1/admin/customers/{customerId}/provider-marks/{markId}/removal:
     $ref: './modules/customer.yaml#/paths/~1api~1v1~1admin~1customers~1%7BcustomerId%7D~1provider-marks~1%7BmarkId%7D~1removal'
+  /api/v1/markets/{code}/business-account-settings:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1business-account-settings'
+  /api/v1/customer/business-accounts:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1customer~1business-accounts'
+  /api/v1/customer/business-invitations:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1customer~1business-invitations'
+  /api/v1/customer/business-invitations/{invitationId}/acceptance:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1customer~1business-invitations~1%7BinvitationId%7D~1acceptance'
+  /api/v1/customer/business-invitations/{invitationId}/decline:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1customer~1business-invitations~1%7BinvitationId%7D~1decline'
+  /api/v1/business-accounts/{businessAccountId}:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D'
+  /api/v1/business-accounts/{businessAccountId}/sites:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1sites'
+  /api/v1/business-accounts/{businessAccountId}/sites/{siteId}:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1sites~1%7BsiteId%7D'
+  /api/v1/business-accounts/{businessAccountId}/sites/{siteId}/archival:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1sites~1%7BsiteId%7D~1archival'
+  /api/v1/business-accounts/{businessAccountId}/members:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1members'
+  /api/v1/business-accounts/{businessAccountId}/members/{memberId}:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1members~1%7BmemberId%7D'
+  /api/v1/business-accounts/{businessAccountId}/members/{memberId}/removal:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1members~1%7BmemberId%7D~1removal'
+  /api/v1/business-accounts/{businessAccountId}/invitations:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1invitations'
+  /api/v1/business-accounts/{businessAccountId}/invitations/{invitationId}/revocation:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1invitations~1%7BinvitationId%7D~1revocation'
+  /api/v1/admin/business-accounts:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1admin~1business-accounts'
+  /api/v1/admin/business-accounts/{businessAccountId}:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1admin~1business-accounts~1%7BbusinessAccountId%7D'
+  /api/v1/admin/business-accounts/{businessAccountId}/verification:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1admin~1business-accounts~1%7BbusinessAccountId%7D~1verification'
+  /api/v1/admin/business-accounts/{businessAccountId}/suspension:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1admin~1business-accounts~1%7BbusinessAccountId%7D~1suspension'
+  /api/v1/admin/business-accounts/{businessAccountId}/reactivation:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1admin~1business-accounts~1%7BbusinessAccountId%7D~1reactivation'
+  /api/v1/admin/business-accounts/{businessAccountId}/closure:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1admin~1business-accounts~1%7BbusinessAccountId%7D~1closure'
+  /api/v1/admin/business-accounts/{businessAccountId}/invitations:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1admin~1business-accounts~1%7BbusinessAccountId%7D~1invitations'
+  /api/v1/admin/business-accounts/{businessAccountId}/members/{memberId}/removal:
+    $ref: './modules/customer.yaml#/paths/~1api~1v1~1admin~1business-accounts~1%7BbusinessAccountId%7D~1members~1%7BmemberId%7D~1removal'
   /api/v1/agreements:
     $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements'
   /api/v1/agreements/{agreementId}:
@@ -496,8 +554,22 @@ paths:
     $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1admin~1agreements~1%7BagreementId%7D~1change-quotes'
   /api/v1/admin/change-quotes/{quoteId}/confirmation:
     $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1admin~1change-quotes~1%7BquoteId%7D~1confirmation'
+  /api/v1/agreements/{agreementId}/recipient:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1recipient'
+  /api/v1/agreements/{agreementId}/family-updates:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1family-updates'
+  /api/v1/agreements/{agreementId}/family-updates/objection:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1agreements~1%7BagreementId%7D~1family-updates~1objection'
+  /api/v1/admin/agreements/{agreementId}/recipient:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1admin~1agreements~1%7BagreementId%7D~1recipient'
+  /api/v1/admin/agreements/{agreementId}/recipient/notifications:
+    $ref: './modules/scheduling.yaml#/paths/~1api~1v1~1admin~1agreements~1%7BagreementId%7D~1recipient~1notifications'
   /api/v1/visits:
     $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits'
+  /api/v1/family-updates:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1family-updates'
+  /api/v1/visits/{occurrenceId}/family-update:
+    $ref: './modules/fulfilment.yaml#/paths/~1api~1v1~1visits~1%7BoccurrenceId%7D~1family-update'
   /api/v1/invoices:
     $ref: './modules/billing.yaml#/paths/~1api~1v1~1invoices'
   /api/v1/invoices/{invoiceId}:
@@ -506,6 +578,28 @@ paths:
     $ref: './modules/billing.yaml#/paths/~1api~1v1~1receipts'
   /api/v1/receipts/{receiptId}:
     $ref: './modules/billing.yaml#/paths/~1api~1v1~1receipts~1%7BreceiptId%7D'
+  /api/v1/business-accounts/{businessAccountId}/invoices:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1invoices'
+  /api/v1/business-accounts/{businessAccountId}/invoices/{invoiceId}:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1invoices~1%7BinvoiceId%7D'
+  /api/v1/business-accounts/{businessAccountId}/unbilled-charges:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1unbilled-charges'
+  /api/v1/business-accounts/{businessAccountId}/billing-terms:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1business-accounts~1%7BbusinessAccountId%7D~1billing-terms'
+  /api/v1/admin/business-accounts/{businessAccountId}/billing-terms:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1business-accounts~1%7BbusinessAccountId%7D~1billing-terms'
+  /api/v1/admin/business-accounts/{businessAccountId}/billing-terms/decision:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1business-accounts~1%7BbusinessAccountId%7D~1billing-terms~1decision'
+  /api/v1/admin/business-accounts/{businessAccountId}/invoices:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1business-accounts~1%7BbusinessAccountId%7D~1invoices'
+  /api/v1/admin/business-accounts/{businessAccountId}/unbilled-charges:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1business-accounts~1%7BbusinessAccountId%7D~1unbilled-charges'
+  /api/v1/admin/bank-transfers:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1bank-transfers'
+  /api/v1/admin/bank-transfers/{bankTransferId}:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1bank-transfers~1%7BbankTransferId%7D'
+  /api/v1/admin/bank-transfers/{bankTransferId}/decision:
+    $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1bank-transfers~1%7BbankTransferId%7D~1decision'
   /api/v1/notification-preferences:
     $ref: './modules/communications.yaml#/paths/~1api~1v1~1notification-preferences'
   /api/v1/push-devices/current:
