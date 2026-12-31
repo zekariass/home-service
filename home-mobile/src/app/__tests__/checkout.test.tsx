@@ -11,6 +11,7 @@ import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testi
 import { router } from 'expo-router';
 import { AccessibilityInfo, AppState, type AppStateStatus } from 'react-native';
 
+import type { BrowserOutcome, PaymentBrowser } from '@/payments/browser';
 import { FAKE_CODE, FakeBackend } from '@/test/fake-backend';
 import { FakeOrders, INVOICE_ID } from '@/test/fake-orders';
 import { FAKE_CHECKOUT_URL, FAKE_WALLET_E164, FAKE_WALLET_INPUT, FakePayments } from '@/test/fake-payments';
@@ -28,6 +29,7 @@ jest.mock('@/network/network-status', () => ({ useNetworkStatus: () => 'online' 
 const START = `/api/v1/invoices/${INVOICE_ID}/payment-attempts`;
 const CHECKOUT = `/api/v1/invoices/${INVOICE_ID}/checkout`;
 const RETRY_AFTER_LONG = { 'Retry-After': '120' };
+const ATTEMPT_PATH = (id: string) => `/api/v1/payment-attempts/${id}`;
 
 beforeAll(() => {
   /* eslint-disable @typescript-eslint/no-require-imports */
@@ -165,6 +167,33 @@ function expectNothingKept() {
   for (const resource of resources) {
     expect(['market', 'cities', 'catalogueCategories', 'catalogueServices', 'paymentMethods', 'addressSchema', 'subCities', 'customerProfile', 'customerAddresses']).toContain(resource);
   }
+}
+
+/**
+ * An in-app browser whose page stays open until the test closes it: on iOS `browser.open`
+ * resolves only when the customer closes the page.
+ */
+function heldBrowser() {
+  const opened: string[] = [];
+  let close: ((outcome: BrowserOutcome) => void) | undefined;
+  const browser: PaymentBrowser = {
+    open: (url) => {
+      opened.push(url);
+      return new Promise<BrowserOutcome>((resolve) => {
+        close = resolve;
+      });
+    },
+  };
+  (mockServices as { browser: PaymentBrowser }).browser = browser;
+  return {
+    opened,
+    close: async (outcome: BrowserOutcome) => {
+      await act(async () => {
+        close?.(outcome);
+      });
+      await settle();
+    },
+  };
 }
 
 describe('paying an invoice with mobile money', () => {
@@ -431,6 +460,22 @@ describe('what the checkout shows', () => {
     expect(keysSent()[1]).not.toBe(keysSent()[0]);
   }, 90_000);
 
+  it('reads the checkout again when another payment is being processed, and shows that payment with the reason', async () => {
+    await openCheckout();
+    await choose('fake-card');
+    // Meanwhile a payment for the invoice, from another device, is being processed.
+    payments.seedAttempt({ method: 'fake-wallet', status: 'PROCESSING' });
+    await fireEvent.press(screen.getByTestId('pay-submit'));
+    expect(await screen.findByTestId('checkout-notice')).toHaveTextContent('A payment for this invoice is already being processed. Wait for it to finish before you pay again.', { exact: false });
+    expect(await screen.findByTestId('attempt-confirming')).toBeOnTheScreen();
+    expect(announced).toContain('A payment for this invoice is already being processed. Wait for it to finish before you pay again.');
+    expect(requestsTo('GET', CHECKOUT)).toHaveLength(2);
+    expect(screen.queryByTestId('pay-locked')).toBeNull();
+    expect(screen.queryByTestId('pay-submit')).toBeNull();
+    expect(starts()).toHaveLength(1);
+    expect(payments.attempts).toHaveLength(1);
+  }, 90_000);
+
   it('says the payment is taking longer when the countdown runs out, never that it failed', async () => {
     await openCheckout();
     await choose('fake-wallet', FAKE_WALLET_INPUT);
@@ -594,4 +639,60 @@ describe('the gateway\'s payment page', () => {
     expect(await screen.findByTestId('attempt-open-failed')).toHaveTextContent("We couldn't open the payment page. Try again.");
     expect(mockServices.opened).toEqual([]);
   }, 60_000);
+
+  it('does not open the page by itself when the customer comes back to a payment under way', async () => {
+    payments.seedAttempt({ method: 'fake-card', customerAction: 'REDIRECT', checkoutUrl: FAKE_CHECKOUT_URL });
+    await openCheckout('attempt-redirect');
+    await settle();
+    expect(mockServices.opened).toEqual([]);
+    await fireEvent.press(screen.getByTestId('attempt-open-page'));
+    await settle();
+    expect(mockServices.opened).toEqual([FAKE_CHECKOUT_URL]);
+  }, 60_000);
+
+  it('records the return once when the page closes while a read is in flight (iOS)', async () => {
+    const page = heldBrowser();
+    await openCheckout();
+    await choose('fake-card');
+    await fireEvent.press(screen.getByTestId('pay-submit'));
+    await screen.findByTestId('attempt-redirect');
+    await settle();
+    expect(page.opened).toEqual([FAKE_CHECKOUT_URL]);
+    const attemptId = payments.attempts[0].id;
+    // A poll is on its way when the customer closes the page.
+    const held = backend.holdNextAnswer('GET', ATTEMPT_PATH(attemptId));
+    await advanceTime(5_000);
+    await act(async () => {
+      await held.handled;
+    });
+    await page.close('closed');
+    expect(returns(attemptId)).toBe(0);
+    await act(async () => {
+      held.release();
+    });
+    await settle();
+    expect(returns(attemptId)).toBe(1);
+    // Once: the next reads are plain reads.
+    await advanceTime(5_000);
+    await advanceTime(5_000);
+    expect(returns(attemptId)).toBe(1);
+    expect(reads(attemptId)).toBeGreaterThanOrEqual(2);
+  }, 90_000);
+
+  it('does not take the app going inactive and active again for the return while the page is open (iOS)', async () => {
+    const page = heldBrowser();
+    await openCheckout();
+    await choose('fake-card');
+    await fireEvent.press(screen.getByTestId('pay-submit'));
+    await screen.findByTestId('attempt-redirect');
+    await settle();
+    const attemptId = payments.attempts[0].id;
+    // The notification centre or the app switcher, over the open page.
+    await setAppState('inactive');
+    await setAppState('active');
+    await settle();
+    expect(returns(attemptId)).toBe(0);
+    await page.close('closed');
+    expect(returns(attemptId)).toBe(1);
+  }, 90_000);
 });

@@ -14,6 +14,7 @@ import {
   paymentErrorOf,
   pollSeconds,
   reloadNoticeOf,
+  retryReadSeconds,
   safeCheckoutUrl,
   startInput,
   type PayRequest,
@@ -236,6 +237,14 @@ describe('the attempt screens', () => {
     expect(pollSeconds(7)).toBe(7);
     expect(pollSeconds(3600)).toBe(60);
     expect(pollSeconds(Number.NaN)).toBe(10);
+  });
+
+  it('reads again after a failed read after the Retry-After, kept between 5 and 60 seconds, 10 without one', () => {
+    expect(retryReadSeconds(undefined)).toBe(10);
+    expect(retryReadSeconds(0)).toBe(5);
+    expect(retryReadSeconds(30)).toBe(30);
+    expect(retryReadSeconds(3600)).toBe(60);
+    expect(retryReadSeconds(Number.NaN)).toBe(10);
   });
 
   it('opens only an https gateway page without credentials', () => {

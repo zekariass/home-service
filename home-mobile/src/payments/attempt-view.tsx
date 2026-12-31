@@ -263,9 +263,17 @@ export function AttemptPanel({
 
   const mounted = useRef(true);
   const reading = useRef<AbortController | null>(null);
-  /** The gateway's page is open: the next return to the app is the customer coming back from it. */
-  const pageOpen = useRef(false);
+  /**
+   * Where the gateway's page is. 'opening': asked for, and on iOS open until `browser.open`
+   * resolves when the customer closes it. 'opened': Android's tab is up, and the next return of
+   * the app to the foreground is the customer coming back from it. Only then does AppState record
+   * the return: on iOS the app also goes inactive and active again while the page is open (the
+   * notification centre, the app switcher), which is not a return.
+   */
+  const page = useRef<'closed' | 'opening' | 'opened'>('closed');
   const opening = useRef(false);
+  /** A return asked for while another read was in flight: recorded right after it, never dropped. */
+  const returnPending = useRef(false);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -274,30 +282,50 @@ export function AttemptPanel({
     };
   }, []);
 
-  /** One read at a time; an answer after the screen went away is dropped. */
+  /**
+   * One read at a time; an answer after the screen went away is dropped. A poll asked for while a
+   * read is in flight is dropped (that read answers it), but a return is not: it is recorded once,
+   * right after the read in flight.
+   */
   const read = useCallback(
     async (kind: 'poll' | 'return') => {
-      if (authorizedApi === null || reading.current !== null) {
+      if (authorizedApi === null) {
         return;
       }
-      const controller = new AbortController();
-      reading.current = controller;
-      try {
-        const next = kind === 'return' ? await recordMyPaymentAttemptReturn(authorizedApi, attemptId, controller.signal) : await getMyPaymentAttempt(authorizedApi, attemptId, controller.signal);
-        if (mounted.current && !controller.signal.aborted) {
-          setProgress(next);
-          setReadError(null);
-          setClock(now().getTime());
+      if (reading.current !== null) {
+        if (kind === 'return') {
+          returnPending.current = true;
         }
-      } catch (error) {
-        if (mounted.current && !controller.signal.aborted) {
-          setReadError(error);
-          setClock(now().getTime());
+        return;
+      }
+      let current: 'poll' | 'return' | null = kind;
+      while (current !== null) {
+        if (current === 'return') {
+          returnPending.current = false;
         }
-      } finally {
-        if (reading.current === controller) {
-          reading.current = null;
+        const controller = new AbortController();
+        reading.current = controller;
+        try {
+          const next = current === 'return' ? await recordMyPaymentAttemptReturn(authorizedApi, attemptId, controller.signal) : await getMyPaymentAttempt(authorizedApi, attemptId, controller.signal);
+          if (mounted.current && !controller.signal.aborted) {
+            setProgress(next);
+            setReadError(null);
+            setClock(now().getTime());
+          }
+        } catch (error) {
+          if (mounted.current && !controller.signal.aborted) {
+            setReadError(error);
+            setClock(now().getTime());
+          }
+        } finally {
+          if (reading.current === controller) {
+            reading.current = null;
+          }
         }
+        if (!mounted.current || controller.signal.aborted) {
+          return;
+        }
+        current = returnPending.current ? 'return' : null;
       }
     },
     [authorizedApi, attemptId, now],
@@ -337,7 +365,7 @@ export function AttemptPanel({
     return () => clearTimeout(timer);
   }, [waiting, focused, active, progress, readError, read]);
 
-  // Back in the foreground, in view: one read. From the gateway's page, that read records the return.
+  // Back in the foreground, in view: one read. From Android's tab (page 'opened'), that read records the return.
   const focusedNow = useRef(focused);
   const waitingNow = useRef(waiting);
   useEffect(() => {
@@ -353,8 +381,8 @@ export function AttemptPanel({
         return;
       }
       setClock(now().getTime());
-      if (pageOpen.current) {
-        pageOpen.current = false;
+      if (page.current === 'opened') {
+        page.current = 'closed';
         void read('return');
       } else if (waitingNow.current) {
         void read('poll');
@@ -384,7 +412,7 @@ export function AttemptPanel({
       return;
     }
     opening.current = true;
-    pageOpen.current = true;
+    page.current = 'opening';
     setOpenFailed(false);
     try {
       const outcome = await browser.open(url);
@@ -392,12 +420,16 @@ export function AttemptPanel({
         return;
       }
       if (outcome === 'failed') {
-        pageOpen.current = false;
+        page.current = 'closed';
         setOpenFailed(true);
-      } else if (outcome === 'closed' && pageOpen.current) {
-        // iOS: the customer closed the page and is back. (Android: 'opened'; the return is the
-        // app coming back to the foreground, above.)
-        pageOpen.current = false;
+      } else if (outcome === 'opened') {
+        // Android: the tab is up; the return is the app coming back to the foreground (above).
+        if (page.current === 'opening') {
+          page.current = 'opened';
+        }
+      } else if (page.current === 'opening') {
+        // iOS: the customer closed the page and is back.
+        page.current = 'closed';
         void read('return');
       }
     } finally {
