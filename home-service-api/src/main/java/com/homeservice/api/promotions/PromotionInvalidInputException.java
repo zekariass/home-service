@@ -33,6 +33,11 @@ public class PromotionInvalidInputException extends ErrorResponseException {
 
 	public static final String CODE_LIMIT_PER_INVOICE = "code_limit_per_invoice";
 
+	// Codes of applyMyServiceCredit, at / (NOTHING_TO_DISCOUNT too); INVALID at /maximumAmount.
+	public static final String NO_CREDIT_AVAILABLE = "no_credit_available";
+
+	public static final String CREDIT_NOT_WITH_CODE = "credit_not_with_code";
+
 	// Codes of the staff operations.
 	public static final String REQUIRED = "required";
 
@@ -70,6 +75,12 @@ public class PromotionInvalidInputException extends ErrorResponseException {
 	public static PromotionInvalidInputException code(String code) {
 		return new PromotionInvalidInputException("This code cannot be used on this invoice.",
 				List.of(new InputError("/code", code)));
+	}
+
+	/** A refusal of applyMyServiceCredit: one error at {@code /}. */
+	public static PromotionInvalidInputException credit(String code) {
+		return new PromotionInvalidInputException("Service credit cannot be used on this invoice.",
+				List.of(new InputError("/", code)));
 	}
 
 	public List<InputError> errors() {

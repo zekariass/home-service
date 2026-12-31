@@ -1,9 +1,10 @@
 # Contract of the promotions module: promotion codes, the referral programme and service credits
 # (Design §6.1 steps 2 and 21, §6.8, §9.1, §9.2, §10.6, §10.7, §10.8, §10.9, §10.11, §15.2, §15.5,
 # §15.8; Plan P1.Q0-C). Owned by the promotions module. P1.Q1a implemented promotion codes: the
-# checkout's discount panel, applying and removing a code, and the staff promotion operations. The
-# referral and service-credit operations stay `x-implementation: planned` until P1.Q1b implements
-# them and removes the marker. P1.Q2 (Admin, website and customer app) builds against the mock
+# checkout's discount panel, applying and removing a code, and the staff promotion operations.
+# P1.Q1b-1 implemented service credits: grants, their expiry, goodwill with maker-checker,
+# revocation, and credit at checkout. The referral operations stay `x-implementation: planned`
+# until P1.Q1b-2 implements them and removes the marker. P1.Q2 (Admin, website and customer app) builds against the mock
 # server meanwhile. Money: this pull
 # request carries the `critical` label.
 #
@@ -630,7 +631,6 @@ paths:
       - $ref: './billing.yaml#/components/parameters/InvoiceId'
     post:
       operationId: applyMyServiceCredit
-      x-implementation: planned
       tags: [promotions]
       summary: Use service credit at checkout
       description: >-
@@ -642,7 +642,9 @@ paths:
         (200), so a retry needs no Idempotency-Key; 201 when a hold was created. 422 at
         `/maximumAmount` `invalid` (not positive, another currency, or more decimals than the
         currency has); at `/` `no_credit_available`, `nothing_to_discount`, `credit_not_with_code`
-        (Q3); 409 `promotion-checkout-locked`. Customers only (the payer).
+        (Q3); 409 `promotion-checkout-locked`. Customers only (the payer). OPEN-QUESTION (P1.Q0-C,
+        Q3): when the invoice's credit is already APPLIED (an attempt started and failed), 409
+        `promotion-state-conflict`, nothing changed (placeholder).
       security:
         - bearerAuth: []
       parameters:
@@ -752,7 +754,6 @@ paths:
   /api/v1/customer/service-credits:
     get:
       operationId: getMyServiceCredits
-      x-implementation: planned
       tags: [promotions]
       summary: The customer's service credit balance and grants
       description: >-
@@ -1605,7 +1606,6 @@ paths:
       - $ref: './customer.yaml#/components/parameters/CustomerId'
     get:
       operationId: getAdminCustomerServiceCredits
-      x-implementation: planned
       tags: [promotions]
       summary: A customer's service credits (staff)
       description: >-
@@ -1642,7 +1642,6 @@ paths:
       - $ref: './customer.yaml#/components/parameters/CustomerId'
     post:
       operationId: createAdminServiceCreditGrant
-      x-implementation: planned
       tags: [promotions]
       summary: Grant goodwill service credit (staff)
       description: >-
@@ -1653,6 +1652,9 @@ paths:
         staff note, never in the AuditLog. 422: `invalid` at `/amount` (not positive, another
         currency, wrong decimals), `unknown_customer`. Idempotency-Key required. Staff:
         `promotions.grant-service-credits` and `promotions.view-service-credits`.
+        OPEN-QUESTION (P1.Q0-C): `unknown_customer` needs a published way to ask whether a customer
+        exists in the market, which no module offers yet; until then the customer ID is taken as
+        given (credit granted to an ID nobody holds can never be spent).
       security:
         - bearerAuth: []
       parameters:
@@ -1699,7 +1701,6 @@ paths:
       - $ref: '#/components/parameters/GrantId'
     post:
       operationId: decideAdminServiceCreditGrant
-      x-implementation: planned
       tags: [promotions]
       summary: Approve or reject a goodwill grant (checker)
       description: >-
@@ -1749,7 +1750,6 @@ paths:
       - $ref: '#/components/parameters/GrantId'
     post:
       operationId: revokeAdminServiceCreditGrant
-      x-implementation: planned
       tags: [promotions]
       summary: Revoke the unspent part of a grant (staff)
       description: >-

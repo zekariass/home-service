@@ -9,8 +9,9 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * The discount status domain (promotions.yaml, STATE MACHINES). Created HELD by the customer at
  * checkout; committed to APPLIED only by billing's attempt start (its credit note is the row's side
  * effect, issued in the same transaction); released by the customer, its hold timer, or promotions
- * when it is no longer valid. APPLIED -restore-> RESTORED arrives with service credits (P1.Q1b),
- * whose restores are its only path.
+ * when it is no longer valid. A SERVICE_CREDIT discount's "use" is the credit it reserves of the
+ * payer's grants. APPLIED -restore-> RESTORED (Q12) has no row yet: restores need billing's
+ * per-line split of every credit note (promotions.yaml, Follow-ups), which is not on main.
  */
 public final class InvoiceDiscountLifecycle {
 

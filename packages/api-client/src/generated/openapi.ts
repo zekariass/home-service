@@ -7583,7 +7583,7 @@ export interface paths {
         put?: never;
         /**
          * Use service credit at checkout
-         * @description Holds service credit on the invoice: the lowest of the credit available, `maximumAmount` when sent, and what the discountable lines still owe after any code, never below `minimumAmountToPay` (STACKING AND AMOUNTS). Spent soonest expiry first (Q17); reserved under the customer's credit-account lock, so the same credit is never held twice. One credit discount per invoice: sending it again replaces the held amount with the new calculation (200), so a retry needs no Idempotency-Key; 201 when a hold was created. 422 at `/maximumAmount` `invalid` (not positive, another currency, or more decimals than the currency has); at `/` `no_credit_available`, `nothing_to_discount`, `credit_not_with_code` (Q3); 409 `promotion-checkout-locked`. Customers only (the payer).
+         * @description Holds service credit on the invoice: the lowest of the credit available, `maximumAmount` when sent, and what the discountable lines still owe after any code, never below `minimumAmountToPay` (STACKING AND AMOUNTS). Spent soonest expiry first (Q17); reserved under the customer's credit-account lock, so the same credit is never held twice. One credit discount per invoice: sending it again replaces the held amount with the new calculation (200), so a retry needs no Idempotency-Key; 201 when a hold was created. 422 at `/maximumAmount` `invalid` (not positive, another currency, or more decimals than the currency has); at `/` `no_credit_available`, `nothing_to_discount`, `credit_not_with_code` (Q3); 409 `promotion-checkout-locked`. Customers only (the payer). OPEN-QUESTION (P1.Q0-C, Q3): when the invoice's credit is already APPLIED (an attempt started and failed), 409 `promotion-state-conflict`, nothing changed (placeholder).
          */
         post: operations["applyMyServiceCredit"];
         delete?: never;
@@ -8001,7 +8001,7 @@ export interface paths {
         put?: never;
         /**
          * Grant goodwill service credit (staff)
-         * @description Grants the customer GOODWILL credit, expiring after `goodwillCreditExpiryDays` (Q17). At or below `goodwillApprovalThreshold` it is ACTIVE at once; above it, PENDING_APPROVAL until a checker decides (MAKER-CHECKER, Q18). Credit is never cash: for money back, use a refund (Design §10.7), and for a correction of an invoice, a credit note. The `note` is an erasable staff note, never in the AuditLog. 422: `invalid` at `/amount` (not positive, another currency, wrong decimals), `unknown_customer`. Idempotency-Key required. Staff: `promotions.grant-service-credits` and `promotions.view-service-credits`.
+         * @description Grants the customer GOODWILL credit, expiring after `goodwillCreditExpiryDays` (Q17). At or below `goodwillApprovalThreshold` it is ACTIVE at once; above it, PENDING_APPROVAL until a checker decides (MAKER-CHECKER, Q18). Credit is never cash: for money back, use a refund (Design §10.7), and for a correction of an invoice, a credit note. The `note` is an erasable staff note, never in the AuditLog. 422: `invalid` at `/amount` (not positive, another currency, wrong decimals), `unknown_customer`. Idempotency-Key required. Staff: `promotions.grant-service-credits` and `promotions.view-service-credits`. OPEN-QUESTION (P1.Q0-C): `unknown_customer` needs a published way to ask whether a customer exists in the market, which no module offers yet; until then the customer ID is taken as given (credit granted to an ID nobody holds can never be spent).
          */
         post: operations["createAdminServiceCreditGrant"];
         delete?: never;
@@ -12006,10 +12006,10 @@ export interface components {
             priceSnapshotId?: string;
         };
         /**
-         * @description Why a credit note was issued. PROMOTION_CODE: a promotion code's discount, issued when a payment attempt starts (promotions.yaml, ATTEMPT START ORDER); platform-funded, it never lowers provider pay.
+         * @description Why a credit note was issued. PROMOTION_CODE: a promotion code's discount; SERVICE_CREDIT: the customer's service credit; both issued when a payment attempt starts (promotions.yaml, ATTEMPT START ORDER), platform-funded, and never lowering provider pay.
          * @enum {string}
          */
-        CreditNoteReason: "PARTIAL_REFUND" | "GOODWILL" | "PLACEMENT_GAP" | "CORRECTION" | "PROMOTION_CODE";
+        CreditNoteReason: "PARTIAL_REFUND" | "GOODWILL" | "PLACEMENT_GAP" | "CORRECTION" | "PROMOTION_CODE" | "SERVICE_CREDIT";
         CreditNote: {
             /** Format: uuid */
             id: string;

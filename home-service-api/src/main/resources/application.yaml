@@ -592,6 +592,10 @@ home-service:
     # Q8 the least a discounted invoice still asks the customer to pay, in the currency's exact
     # decimals (minimum-amount-to-pay), Q10 how a percentage is rounded to the minor unit
     # (discount-rounding), and the attempts per customer and hour before 429 (code-attempts-per-hour).
+    # Service credit (P1.Q1b): Q3 whether credit combines with a code (credit-with-code), Q17 the
+    # expiry of goodwill and guarantee credit and the reminder before it, Q18 the largest goodwill
+    # grant that needs no checker, in the currency's exact decimals (goodwill-approval-threshold),
+    # and how long finished grants stay listed to the customer (listed-grant-days).
     markets:
       ET:
         discount-hold: 30m
@@ -599,12 +603,24 @@ home-service:
         minimum-amount-to-pay: "1.00"
         discount-rounding: DOWN
         code-attempts-per-hour: 10
+        credit-with-code: true
+        goodwill-credit-expiry-days: 90
+        guarantee-credit-expiry-days: 90
+        goodwill-approval-threshold: "500.00"
+        credit-expiry-reminder-days: 7
+        listed-grant-days: 365
       UG:
         discount-hold: 30m
         codes-per-invoice: 1
         minimum-amount-to-pay: "1"
         discount-rounding: DOWN
         code-attempts-per-hour: 10
+        credit-with-code: true
+        goodwill-credit-expiry-days: 90
+        guarantee-credit-expiry-days: 90
+        goodwill-approval-threshold: "50000"
+        credit-expiry-reminder-days: 7
+        listed-grant-days: 365
 
 logging:
   # Human-readable console logs (local and test) show the request's correlation ID, set by

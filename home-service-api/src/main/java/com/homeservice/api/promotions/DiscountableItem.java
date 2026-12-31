@@ -1,6 +1,8 @@
 package com.homeservice.api.promotions;
 
+import java.util.EnumSet;
 import java.util.Optional;
+import java.util.Set;
 
 import com.homeservice.api.billing.InvoiceItem;
 
@@ -14,6 +16,9 @@ import com.homeservice.api.billing.InvoiceItem;
 public enum DiscountableItem {
 
 	VISIT, MONTHLY_FEE, OVERTIME, EXTENSION;
+
+	/** What service credit takes from: every discountable item (promotions.yaml Q6). */
+	static final Set<DiscountableItem> CREDIT_ITEMS = EnumSet.allOf(DiscountableItem.class);
 
 	/** The discountable item a billing line charges for, if it is one. */
 	public static Optional<DiscountableItem> of(InvoiceItem item) {

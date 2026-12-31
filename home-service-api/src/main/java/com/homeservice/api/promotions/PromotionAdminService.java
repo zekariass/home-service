@@ -145,7 +145,16 @@ public class PromotionAdminService {
 			.findAllById(all.stream().map(InvoiceDiscountEntity::getPromotionId).filter(Objects::nonNull)
 				.map(Objects::requireNonNull).distinct().toList())
 			.forEach(promotion -> byId.put(promotion.id(), promotion));
-		return all.stream().map(discount -> PromotionViews.discount(discount, byId)).toList();
+		Map<UUID, List<PromotionCounters.GrantShare>> reserved = this.counters.grantsOf(all.stream()
+			.filter(discount -> discount.getKind() == InvoiceDiscountKind.SERVICE_CREDIT)
+			.map(InvoiceDiscountEntity::id)
+			.toList());
+		return all.stream()
+			.map(discount -> PromotionViews.discount(discount, byId, reserved.getOrDefault(discount.id(), List.of())
+				.stream()
+				.map(PromotionCounters.GrantShare::grantId)
+				.toList()))
+			.toList();
 	}
 
 	/** The ID of the promotion with this code, if there is one (matched in upper case). */

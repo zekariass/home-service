@@ -20,8 +20,8 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * Who may call the promotions operations (promotions.yaml AUDIENCES AND PATHS): the signed-in
- * CUSTOMER, in the market of their token, on {@code /api/v1/invoices/{invoiceId}/discounts...}
- * (staff and provider tokens are 403), and staff with each operation's permissions in the market
+ * CUSTOMER, in the market of their token, on {@code /api/v1/invoices/{invoiceId}/discounts...} and
+ * {@code /api/v1/customer/service-credits} (staff and provider tokens are 403), and staff with each operation's permissions in the market
  * named by {@code X-Market} on {@code /api/v1/admin/...} (400 without the header, 403 without the
  * permissions). A manage permission never implies a view permission.
  * <p>
@@ -43,6 +43,12 @@ class PromotionsCallers {
 	static final Permission APPROVE_PROMOTIONS = Permission.of("promotions.approve-promotions");
 
 	static final Permission VIEW_INVOICES = Permission.of("billing.view-invoices");
+
+	static final Permission VIEW_SERVICE_CREDITS = Permission.of("promotions.view-service-credits");
+
+	static final Permission GRANT_SERVICE_CREDITS = Permission.of("promotions.grant-service-credits");
+
+	static final Permission APPROVE_SERVICE_CREDITS = Permission.of("promotions.approve-service-credits");
 
 	/** fulfilment.yaml IdempotencyKey's pattern. */
 	private static final Pattern IDEMPOTENCY_KEY = Pattern.compile("[A-Za-z0-9-]{16,64}");

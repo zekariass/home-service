@@ -32,6 +32,7 @@ import com.homeservice.api.billing.InvoiceService;
 import com.homeservice.api.billing.InvoiceView;
 import com.homeservice.api.promotions.persistence.InvoiceDiscountEntity;
 import com.homeservice.api.promotions.persistence.InvoiceDiscountRepository;
+import com.homeservice.api.promotions.persistence.PromotionCounters;
 import com.homeservice.api.promotions.persistence.PromotionEntity;
 import com.homeservice.api.promotions.persistence.PromotionRepository;
 import com.homeservice.api.shared.statemachine.Actor;
@@ -40,15 +41,20 @@ import com.homeservice.api.shared.statemachine.Transition;
 import com.homeservice.api.shared.statemachine.TransitionRejectedException;
 import com.homeservice.api.shared.statemachine.TransitionResult;
 import com.homeservice.api.shared.statemachine.TransitionTableTestFactory;
+import com.homeservice.api.shared.statemachine.ActorType;
 import com.homeservice.api.shared.time.TestClock;
+import com.homeservice.api.shared.timers.TimerTarget;
+import com.homeservice.api.shared.timers.Timers;
 
 /**
- * The promotions module's two transition tables, every row, guard, disallowed actor and missing
+ * The promotions module's three transition tables, every row, guard, disallowed actor and missing
  * (state, event) pair, run against the database through the code every service changes a status
- * with: {@link PromotionAdminService#changeStatus} for a promotion, and
+ * with: {@link PromotionAdminService#changeStatus} for a promotion,
  * {@link PromotionDiscountSource#commitOne} and {@link DiscountReleases#releaseOne} for an invoice
- * discount. The result is read back from the stored status and its history, and the side effects
- * from what they did: the credit note issued and the use given back.
+ * discount, and {@link ServiceCreditGrants#changeStatus} (a use-up through a real commit) for a
+ * service credit grant. The result is read back from the stored status and its history, and the
+ * side effects from what they did: the credit note issued, the use given back, the expiry timer
+ * scheduled and the credit hold released.
  */
 @IntegrationTest
 class PromotionTransitionTablesIntegrationTest {
@@ -105,6 +111,49 @@ class PromotionTransitionTablesIntegrationTest {
 
 	};
 
+	static final TransitionTableTestFactory.Fixtures<ServiceCreditGrantStatus, ServiceCreditGrantLifecycle.Event, ServiceCreditGrantLifecycle.Context> GRANT_FIXTURES = new TransitionTableTestFactory.Fixtures<>() {
+
+		@Override
+		public ServiceCreditGrantLifecycle.Context passingContext(
+				Transition<ServiceCreditGrantStatus, ServiceCreditGrantLifecycle.Event, ServiceCreditGrantLifecycle.Context> row) {
+			return switch (row.event()) {
+				case EXPIRE -> new ServiceCreditGrantLifecycle.Context(true, false);
+				case USE_UP -> new ServiceCreditGrantLifecycle.Context(false, true);
+				default -> new ServiceCreditGrantLifecycle.Context(false, false);
+			};
+		}
+
+		@Override
+		public Optional<ServiceCreditGrantLifecycle.Context> failingContext(
+				Transition<ServiceCreditGrantStatus, ServiceCreditGrantLifecycle.Event, ServiceCreditGrantLifecycle.Context> row) {
+			return switch (row.event()) {
+				case EXPIRE -> Optional.of(new ServiceCreditGrantLifecycle.Context(false, true));
+				case USE_UP -> Optional.of(new ServiceCreditGrantLifecycle.Context(true, false));
+				default -> Optional.empty();
+			};
+		}
+
+		@Override
+		public ServiceCreditGrantLifecycle.Context anyContext(ServiceCreditGrantStatus state,
+				ServiceCreditGrantLifecycle.Event event) {
+			return new ServiceCreditGrantLifecycle.Context(true, true);
+		}
+
+		/**
+		 * Staff decide as the checker (the grant stores the decider's ID); the system is the
+		 * promotions module, as the commit that uses a grant up applies it.
+		 */
+		@Override
+		public Actor actor(ActorType type) {
+			return switch (type) {
+				case STAFF -> CHECKER;
+				case SYSTEM -> PromotionRecords.system();
+				default -> new Actor(type, "test-" + type.name().toLowerCase(java.util.Locale.ROOT));
+			};
+		}
+
+	};
+
 	@Autowired
 	ApplicationContext context;
 
@@ -131,6 +180,18 @@ class PromotionTransitionTablesIntegrationTest {
 
 	@Autowired
 	StatusHistory history;
+
+	@Autowired
+	ServiceCreditGrants grants;
+
+	@Autowired
+	ServiceCreditAdminService creditAdmin;
+
+	@Autowired
+	PromotionCounters counters;
+
+	@Autowired
+	Timers timers;
 
 	@Autowired
 	JdbcClient jdbc;
@@ -208,6 +269,98 @@ class PromotionTransitionTablesIntegrationTest {
 						observed);
 			})
 			.tests();
+	}
+
+	@TestFactory
+	Stream<DynamicNode> theServiceCreditGrantTable() {
+		return TransitionTableTestFactory.forTable(ServiceCreditGrantLifecycle.TABLE, GRANT_FIXTURES)
+			.executor((from, event, actor, context) -> {
+				GrantIn grant = grantIn(from);
+				int entries = timeline(ServiceCreditGrantLifecycle.RECORD_TYPE, grant.id()).size();
+				boolean timerBefore = hasExpiryTimer(grant.id());
+
+				TransitionResult<ServiceCreditGrantStatus, ServiceCreditGrantLifecycle.Event> applied;
+				if (event == ServiceCreditGrantLifecycle.Event.USE_UP && from == ServiceCreditGrantStatus.ACTIVE
+						&& actor.type() == ActorType.SYSTEM && context.nothingRemains()) {
+					// A grant is used up only by the commit that spends what remains.
+					commit(java.util.Objects.requireNonNull(grant.invoice()));
+					applied = null;
+				}
+				else {
+					applied = unwrapRejection(() -> this.fixtures.inTransaction(() -> {
+						this.counters.lockCreditAccount(grant.customerId(), PromotionsFixtures.CURRENCY, this.clock.instant());
+						return this.grants.changeStatus(grant.id(), event, actor, context,
+								(event == ServiceCreditGrantLifecycle.Event.REVOKE) ? RevocationReason.OTHER : null, null);
+					}));
+				}
+
+				StatusHistoryEntry entry = lastEntry(ServiceCreditGrantLifecycle.RECORD_TYPE, grant.id(), entries,
+						from.name(), event);
+				ServiceCreditGrantStatus to = ServiceCreditGrantStatus.valueOf(entry.newStatus());
+				if (applied != null) {
+					assertThat(to).isEqualTo(applied.to());
+				}
+				assertThat(this.fixtures.statusOf("service_credit_grants", grant.id())).isEqualTo(to.name());
+				List<SideEffect> observed = new ArrayList<>();
+				if (!timerBefore && hasExpiryTimer(grant.id())) {
+					observed.add(ServiceCreditGrantLifecycle.SCHEDULE_EXPIRY);
+				}
+				if (grant.hold() != null && this.fixtures.statusOf("invoice_discounts", grant.hold()).equals("RELEASED")) {
+					observed.add(ServiceCreditGrantLifecycle.RELEASE_HOLDS);
+				}
+				return new TransitionResult<>(ServiceCreditGrantLifecycle.TABLE.name(), from, event, to, entry.actor(),
+						observed);
+			})
+			.tests();
+	}
+
+	/** A grant in the status; an ACTIVE one with a HELD credit hold on an invoice. */
+	private record GrantIn(UUID id, UUID customerId, @Nullable InvoiceView invoice, @Nullable UUID hold) {
+	}
+
+	private GrantIn grantIn(ServiceCreditGrantStatus status) {
+		UUID payer = this.fixtures.newPayer();
+		return switch (status) {
+			case PENDING_APPROVAL -> new GrantIn(this.fixtures.goodwill(payer, "600.00").id(), payer, null, null);
+			case ACTIVE -> {
+				ServiceCreditGrantView grant = this.fixtures.goodwill(payer, "100.00");
+				InvoiceView invoice = this.fixtures.visitInvoice(payer, "1250.00");
+				UUID hold = this.fixtures.applyCredit(invoice, payer, null).panel().discounts().getFirst().id();
+				yield new GrantIn(grant.id(), payer, invoice, hold);
+			}
+			case REJECTED -> {
+				ServiceCreditGrantView pending = this.fixtures.goodwill(payer, "600.00");
+				inEthiopia(() -> this.creditAdmin.decide(pending.id(), pending.version(), false, "Test note", CHECKER));
+				yield new GrantIn(pending.id(), payer, null, null);
+			}
+			case EXHAUSTED -> {
+				ServiceCreditGrantView grant = this.fixtures.goodwill(payer, "100.00");
+				InvoiceView invoice = this.fixtures.visitInvoice(payer, "1250.00");
+				this.fixtures.applyCredit(invoice, payer, null);
+				commit(invoice);
+				yield new GrantIn(grant.id(), payer, null, null);
+			}
+			case EXPIRED -> {
+				ServiceCreditGrantView grant = this.fixtures.goodwill(payer, "100.00");
+				this.fixtures.inTransaction(() -> {
+					this.counters.lockCreditAccount(payer, PromotionsFixtures.CURRENCY, NOW);
+					return this.grants.changeStatus(grant.id(), ServiceCreditGrantLifecycle.Event.EXPIRE,
+							PromotionRecords.system(), new ServiceCreditGrantLifecycle.Context(true, false), null, null);
+				});
+				yield new GrantIn(grant.id(), payer, null, null);
+			}
+			case REVOKED -> {
+				ServiceCreditGrantView grant = this.fixtures.goodwill(payer, "100.00");
+				inEthiopia(() -> this.creditAdmin.revoke(grant.id(), grant.version(), RevocationReason.OTHER, null, CHECKER));
+				yield new GrantIn(grant.id(), payer, null, null);
+			}
+		};
+	}
+
+	private boolean hasExpiryTimer(UUID grantId) {
+		return inEthiopia(() -> this.timers.findByTarget(TimerTarget.of(ServiceCreditGrants.TARGET_TYPE, grantId)))
+			.stream()
+			.anyMatch(timer -> timer.action().equals(ServiceCreditGrants.EXPIRY_ACTION));
 	}
 
 	/** As the services do: the row, the record's change and its side effect, the flush, then the history. */

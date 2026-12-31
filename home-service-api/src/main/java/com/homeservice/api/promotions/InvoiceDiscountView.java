@@ -17,14 +17,17 @@ import com.homeservice.api.shared.money.Money;
  * @param heldUntil when its hold lapses (shown while HELD)
  * @param creditNoteId billing's credit note, once APPLIED
  * @param creditNoteNumber its number in the market's credit-note series, once APPLIED
+ * @param grantIds the grants a SERVICE_CREDIT discount reserves (or spent), in ascending ID
  */
 public record InvoiceDiscountView(UUID id, UUID invoiceId, UUID payerCustomerId, InvoiceDiscountKind kind,
 		InvoiceDiscountStatus status, @Nullable UUID promotionId, @Nullable String code, List<PromotionName> names,
 		Money amount, @Nullable DiscountCap cappedBy, Instant heldUntil, @Nullable UUID creditNoteId,
-		@Nullable String creditNoteNumber, @Nullable DiscountReleaseReason releaseReason, Instant createdAt) {
+		@Nullable String creditNoteNumber, @Nullable DiscountReleaseReason releaseReason, List<UUID> grantIds,
+		Instant createdAt) {
 
 	public InvoiceDiscountView {
 		names = List.copyOf(names);
+		grantIds = List.copyOf(grantIds);
 	}
 
 	/** Without the amount and code: a discount is part of a customer's order. */
