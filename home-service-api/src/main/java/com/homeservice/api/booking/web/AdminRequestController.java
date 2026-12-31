@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -22,7 +23,10 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 
-/** Staff review of requests in Admin (contract booking.yaml, admin operations). */
+/**
+ * Staff review of requests in Admin, and staff acting on a customer's behalf (contract
+ * booking.yaml, admin operations).
+ */
 @RestController
 @RequestMapping("/api/v1/admin/requests")
 class AdminRequestController {
@@ -56,6 +60,27 @@ class AdminRequestController {
 	RequestResponses.AdminRequest getAdminRequest(@PathVariable UUID requestId) {
 		return RequestResponses.AdminRequest
 			.from(this.requests.getForStaff(this.callers.staff(BookingCallers.VIEW_REQUESTS), requestId));
+	}
+
+	@PatchMapping("/{requestId}")
+	RequestResponses.AdminRequest updateAdminRequest(@PathVariable UUID requestId,
+			@Valid @RequestBody BookingRequests.AdminRequestChangesInput body) {
+		return RequestResponses.AdminRequest.from(this.requests.updateForStaff(
+				this.callers.staff(BookingCallers.MANAGE_REQUESTS), requestId, body.toChanges(), body.reason()));
+	}
+
+	@PostMapping("/{requestId}/submission")
+	RequestResponses.AdminRequest submitRequestOnBehalf(@PathVariable UUID requestId,
+			@Valid @RequestBody BookingRequests.LockVersionInput body) {
+		return RequestResponses.AdminRequest.from(this.requests
+			.submitOnBehalf(this.callers.staff(BookingCallers.MANAGE_REQUESTS), requestId, body.lockVersion()));
+	}
+
+	@PostMapping("/{requestId}/withdrawal")
+	RequestResponses.AdminRequest withdrawRequestOnBehalf(@PathVariable UUID requestId,
+			@Valid @RequestBody BookingRequests.ReasonInput body) {
+		return RequestResponses.AdminRequest.from(this.requests.withdrawOnBehalf(
+				this.callers.staff(BookingCallers.MANAGE_REQUESTS), requestId, body.lockVersion(), body.reason()));
 	}
 
 	@PostMapping("/{requestId}/review")

@@ -1,8 +1,10 @@
 # Contract of the booking module: requests, offers and their versions, acceptance (Design §6.2,
 # §5.3, §8.5, §15.7; Plan P1.A0-C). Owned by the booking module. P1.A1 implements the customer
-# operations and staff review and the offer builder; the staff on-behalf operations
-# (createRequestOnBehalf, searchAdminRequests, updateAdminRequest, submitRequestOnBehalf,
-# withdrawRequestOnBehalf) stay `x-implementation: planned` until P1.A1b implements them.
+# operations and staff review and the offer builder; P1.A1b the staff on-behalf operations
+# updateAdminRequest, submitRequestOnBehalf and withdrawRequestOnBehalf. createRequestOnBehalf and
+# searchAdminRequests stay `x-implementation: planned`: they need a published way to check that a
+# customer account exists in the market, and to find one by phone number, which no module offers
+# yet (identity follow-up).
 #
 # Two audiences, separated by path and by schema:
 # - /api/v1/requests and /api/v1/offers: the signed-in CUSTOMER (website, app, payment-link web
@@ -57,8 +59,9 @@
 # is recorded in the AuditLog as an access (AdminAnsweredForm). Changes name the answers they
 # change (FormAnswersChange), so an answer the caller cannot see is never deleted by leaving it
 # out, and a caller without the permission learns nothing about whether such a question was
-# answered: `withheldQuestions` lists every such question of the form version, and every refusal
-# is the same generic 403. Price lines derived from such an answer show only their amount
+# answered: `withheldQuestions` lists every such question of the form version, and every question
+# shown only through one (its `showIf` condition depends on one, directly or through another
+# condition), answered or not, and every refusal is the same generic 403. Price lines derived from such an answer show only their amount
 # (AdminOfferPrice, Q21). Only form answers are classified; free-text fields such as
 # `customerNotes` are not.
 #
@@ -172,7 +175,10 @@ paths:
       description: >-
         Creates a request in DRAFT for the signed-in customer, so the form can be saved and finished
         later (Design §6.1). Only `serviceCode` is needed now; the rest is checked at submission.
-        The service must be active in the customer's market (422 otherwise). No payment is taken
+        The service must be active in the customer's market (422 otherwise). A NUL character
+        (U+0000) in an answer, an address value or the recipient's name or phone number is refused
+        with 422 `invalid` at its pointer (for example `/form/answers/access_notes`,
+        `/serviceAddress/values/landmark`). No payment is taken
         (Design §6.2). Not idempotent yet: a retried call can create a second draft. Customers
         only.
         OPEN-QUESTION (P1.A0-C, Q19): no Idempotency-Key convention is merged for create
@@ -258,7 +264,9 @@ paths:
         included, is unchanged, and answers are changed one by one. A customer can change a request
         only while it is DRAFT or CLARIFICATION_REQUIRED (409 `booking-state-conflict` otherwise).
         `lockVersion` must be the request's current one (409 `concurrent-change` otherwise). The
-        answers are kept with the form version they were given to (Design §5.6). Customers only.
+        answers are kept with the form version they were given to (Design §5.6). A NUL character
+        (U+0000) in an answer, an address value or the recipient's name or phone number is refused
+        with 422 `invalid` at its pointer (for example `/form/set/access_notes`). Customers only.
       security:
         - bearerAuth: []
       parameters:
@@ -846,7 +854,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     patch:
       operationId: updateAdminRequest
-      x-implementation: planned
       tags: [booking]
       summary: Change a request's details (staff)
       description: >-
@@ -857,17 +864,43 @@ paths:
         the safeguarding rules of FormAnswersChange apply (403, with the same generic body for every
         refusal). Allowed while the request is DRAFT,
         SUBMITTED, UNDER_REVIEW or CLARIFICATION_REQUIRED (409 otherwise). Once the request is
-        submitted, `reason` is required (400 without it) and kept in the request's history.
+        submitted, `reason` is required (400 without it; 422 `invalid` at `/reason` if it is only
+        spaces or has a NUL character). A sent `reason` is kept as a staff note of the request,
+        which can be erased, never in the AuditLog or the request's history, because what a caller
+        says can be personal data. A change is not a status transition, so its history is the
+        AuditLog: every change records an entry `booking.request.changed-on-behalf` with the staff
+        user, the request's status, the names of the fields and questions changed (never their
+        values), and, when a reason was given, only `reasonRecorded: true` and the note's ID.
+        OPEN-QUESTION (P1.A1b, Q-A1b-4, https://github.com/zekariass/home-service/issues/72): how
+        long staff notes are kept, and who may read or erase them, is not designed. Placeholder:
+        kept with the request; no operation reads or erases them yet.
+        A submitted request stays complete: the parts a change touches (answers, address, preferred
+        schedule, and the schedule's fit to a new model) are checked again as at submission (422),
+        and a new address has its coverage zone resolved again. A NUL character (U+0000) in
+        `reason`, `customerNotes`, an answer, an address value or the recipient's name or phone
+        number is refused with 422 `invalid` at its pointer (for example `/form/set/access_notes`,
+        `/serviceAddress/values/landmark`, `/recipient/name`).
         Changing a request never changes a sent offer version: price, scope or schedule changes
         reach the customer as a revised offer. Safeguarding answers in the response follow
         AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by `X-Market` (400
         without the header).
+        OPEN-QUESTION (P1.A1b, Q-A1b-3, https://github.com/zekariass/home-service/issues/72): a `RecipientCustomer` must name a customer account of the
+        market, and no module publishes a way to check that one exists. Placeholder: it is refused
+        with 422 `not_supported` at `/recipient/type`; a `RecipientContact` is accepted.
+        OPEN-QUESTION (P1.A1b, Q-A1b-1, Q-A1b-2, https://github.com/zekariass/home-service/issues/72): how staff confirm that a caller is the customer,
+        and whether the customer is told that staff changed their request, are not designed.
+        Placeholder: no verification step (the staff user is the recorded actor), and no
+        notification.
         OPEN-QUESTION (P1.A0-C, Q18): what an operator without `booking.view-safeguarding-details`
         may do with safeguarding answers is not settled (Design §12.2). (a) Recording a
         safeguarding answer the customer gives on the phone, without seeing the current one.
         Placeholder: no (403). (b) A change that would hide a `child_or_elderly` question through
         its `showIf` condition (changing the answer it depends on), which would leave its answer
-        invalid or dropped. Placeholder: 403, as for naming it. (c) Whether Admin may show that a
+        invalid or dropped. Placeholder: 403, as for naming it; P1.A1b (https://github.com/zekariass/home-service/issues/72) refuses every change of a
+        question such a question's `showIf` depends on, directly or through another condition, even
+        one that would keep it shown, because telling the two apart needs the answers, and every
+        change of a question shown only through such a question, whose validity would tell the
+        protected answer. Both are computed from the form definition only. (c) Whether Admin may show that a
         safeguarding answer exists without showing it. Placeholder: no; `withheldQuestions` lists
         every such question of the form version, answered or not, so the list, the 403s and the
         422 pointers reveal nothing about the answers. The cost is that an operator cannot tell an
@@ -916,15 +949,18 @@ paths:
       - $ref: '#/components/parameters/RequestId'
     post:
       operationId: submitRequestOnBehalf
-      x-implementation: planned
       tags: [booking]
       summary: Submit a request started on behalf of a customer (staff)
       description: >-
         DRAFT to SUBMITTED for a request staff started (`createRequestOnBehalf`), with the same
         completeness checks as the customer's submission (422). A customer's own draft is submitted
-        only by the customer (409, Q2). Safeguarding answers in the response follow AdminAnsweredForm.
-        Staff: `booking.manage-requests` in the market named by `X-Market` (400 without the
-        header).
+        only by the customer (409, Q2, whatever the draft holds). The submission is recorded in the
+        request's history with the staff user as actor, and in the AuditLog
+        (`booking.request.submitted-on-behalf`). For staff without
+        `booking.view-safeguarding-details`, a completeness problem with a withheld answer
+        (AdminAnsweredForm) is refused with the generic 403 instead of a 422 that would point at it
+        (Q18(c)). Safeguarding answers in the response follow AdminAnsweredForm. Staff:
+        `booking.manage-requests` in the market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
       parameters:
@@ -1116,14 +1152,18 @@ paths:
       - $ref: '#/components/parameters/RequestId'
     post:
       operationId: withdrawRequestOnBehalf
-      x-implementation: planned
       tags: [booking]
       summary: Withdraw a request at the customer's wish (staff)
       description: >-
         The customer asked by phone to withdraw: the same transition as `withdrawMyRequest`,
-        recorded with the staff user as actor and the internal reason. Safeguarding answers in the
-        response follow AdminAnsweredForm. Staff: `booking.manage-requests` in the market named by
-        `X-Market` (400 without the header).
+        recorded with the staff user as actor, and in the AuditLog
+        (`booking.request.withdrawn-on-behalf`). The reason is kept as a staff note of the request,
+        which can be erased (Q-A1b-4, see `updateAdminRequest`); the history and the AuditLog carry
+        only a reference to the note, never its text. A reason that is only spaces or has a NUL
+        character (U+0000) is refused with 400. Safeguarding answers in the response follow AdminAnsweredForm. Staff:
+        `booking.manage-requests` in the market named by `X-Market` (400 without the header).
+        OPEN-QUESTION (P1.A1b, Q-A1b-1, https://github.com/zekariass/home-service/issues/72): how staff confirm that the caller is the customer is not
+        designed; see `updateAdminRequest`.
       security:
         - bearerAuth: []
       parameters:
@@ -1685,9 +1725,16 @@ components:
         `booking.view-safeguarding-details`, a change is refused with 403 if it names any
         `child_or_elderly` question of the form version in `set` or `remove` (answered or not), if
         it moves the answers to another form version while either version has such a question, or
-        if it would hide such a question through a `showIf` condition (Q18). Every one of these
-        refusals has the same generic body as the others, so it never tells whether an answer
-        exists.
+        if it names a question shown only through such a question (its `showIf` condition depends
+        on one, directly or through another condition), or if it names a question such a question's
+        `showIf` condition depends on (Q18). Every one of these refusals has the same generic body
+        as the others, so it never tells whether an answer exists. On the staff operations
+        (`updateAdminRequest`, and `answerChanges` of `createOffer`, `updateOfferDraft` and
+        `reviseOffer`) a change naming a question the form version does not have is refused before
+        anything is applied, with 422 `unknown_question` at the change itself (`/form`,
+        `/answerChanges`), so the number of answers never tells which questions are answered. A
+        question ID or answer with a NUL character (U+0000) is refused with 422 `invalid`, at the
+        `set` pointer for a question ID and at the answer's own pointer for an answer.
       required: [formVersion]
       additionalProperties: false
       properties:
@@ -1724,9 +1771,13 @@ components:
         are included only for staff who also hold `booking.view-safeguarding-details`, and every
         response that includes one is recorded in the AuditLog as an access to it (who, which
         record, when; never the answer). For other staff those answers are left out of `answers`
-        (not blanked or set to null), and `withheldQuestions` lists every `child_or_elderly`
-        question of the form version, answered or not, so the response never tells whether an
-        answer exists (Q18). Only form answers are classified: `customerNotes`, clarification
+        (not blanked or set to null), and so are the answers to questions shown only through such a
+        question (a `showIf` condition that depends on one, directly or through another
+        condition), since they would tell what the protected answer is. `withheldQuestions` lists
+        all of them, answered or not, so the response never tells whether an answer exists (Q18).
+        OPEN-QUESTION (P1.A0-C, Q18, https://github.com/zekariass/home-service/issues/72): whether
+        the dependent questions must be withheld is not settled. Placeholder: they are (fail
+        closed); the owner may relax it. Only form answers are classified: `customerNotes`, clarification
         messages and `rejectionReason` are free text that is not, so it is shown to every operator
         who can see the request. Changes never delete a withheld answer by leaving it out
         (FormAnswersChange).
@@ -1744,8 +1795,8 @@ components:
         withheldQuestions:
           type: array
           description: >-
-            Every `child_or_elderly` question of the form version, answered or not, when the caller
-            lacks `booking.view-safeguarding-details`. Absent for callers who hold it, and when the
+            Every `child_or_elderly` question of the form version, and every question shown only
+            through one, answered or not, when the caller lacks `booking.view-safeguarding-details`. Absent for callers who hold it, and when the
             form version has no such question.
           minItems: 1
           items:
@@ -1996,7 +2047,11 @@ components:
           type: string
           minLength: 1
           maxLength: 500
-          description: Why staff changed it, for example what the customer said on the phone. Internal; never include personal data.
+          description: >-
+            Why staff changed it, for example what the customer said on the phone. Internal, never
+            shown to the customer. Kept as an erasable staff note of the request, not in its
+            history or the AuditLog, which record only that a reason was given. Keep it to what
+            the change needs.
         variantCode:
           $ref: './catalogue.yaml#/components/schemas/Code'
         model:
@@ -2086,7 +2141,11 @@ components:
           type: string
           minLength: 1
           maxLength: 500
-          description: Why, kept in the history. Internal, never shown to the customer; never include personal data.
+          description: >-
+            Why. Internal, never shown to the customer. `withdrawRequestOnBehalf` keeps it as an
+            erasable staff note of the request (the history and the AuditLog carry only a
+            reference to it); the other operations keep it in the history, so for them never
+            include personal data.
     ClarificationRequestInput:
       type: object
       required: [lockVersion, message]
