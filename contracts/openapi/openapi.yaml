@@ -844,6 +844,66 @@ paths:
     $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1placement-settlements~1%7BsettlementId%7D~1recalculation'
   /api/v1/admin/placement-settlements/{settlementId}/decision:
     $ref: './modules/billing.yaml#/paths/~1api~1v1~1admin~1placement-settlements~1%7BsettlementId%7D~1decision'
+  /api/v1/market-directory/entries:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1market-directory~1entries'
+  /api/v1/markets/{code}/locale:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets~1%7Bcode%7D~1locale'
+  /api/v1/admin/reference/currencies:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1reference~1currencies'
+  /api/v1/admin/reference/languages:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1reference~1languages'
+  /api/v1/admin/markets:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets'
+  /api/v1/admin/markets/{code}:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D'
+  /api/v1/admin/markets/{code}/settings:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1settings'
+  /api/v1/admin/markets/{code}/settings/{section}/versions:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1settings~1%7Bsection%7D~1versions'
+  /api/v1/admin/markets/{code}/settings/{section}/versions/{versionId}:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1settings~1%7Bsection%7D~1versions~1%7BversionId%7D'
+  /api/v1/admin/markets/{code}/settings/{section}/versions/{versionId}/publication:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1settings~1%7Bsection%7D~1versions~1%7BversionId%7D~1publication'
+  /api/v1/admin/markets/{code}/settings/{section}/versions/{versionId}/submission:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1settings~1%7Bsection%7D~1versions~1%7BversionId%7D~1submission'
+  /api/v1/admin/markets/{code}/settings/{section}/versions/{versionId}/decision:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1settings~1%7Bsection%7D~1versions~1%7BversionId%7D~1decision'
+  /api/v1/admin/markets/{code}/settings/{section}/versions/{versionId}/discard:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1settings~1%7Bsection%7D~1versions~1%7BversionId%7D~1discard'
+  /api/v1/admin/markets/{code}/settings/{section}/versions/{versionId}/cancellation:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1settings~1%7Bsection%7D~1versions~1%7BversionId%7D~1cancellation'
+  /api/v1/admin/markets/{code}/cities:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1cities'
+  /api/v1/admin/markets/{code}/cities/{cityId}:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1cities~1%7BcityId%7D'
+  /api/v1/admin/markets/{code}/cities/{cityId}/sub-cities:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1cities~1%7BcityId%7D~1sub-cities'
+  /api/v1/admin/markets/{code}/cities/{cityId}/sub-cities/{subCityId}:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1cities~1%7BcityId%7D~1sub-cities~1%7BsubCityId%7D'
+  /api/v1/admin/markets/{code}/coverage-zones:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1coverage-zones'
+  /api/v1/admin/markets/{code}/coverage-zones/{zoneId}:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1coverage-zones~1%7BzoneId%7D'
+  /api/v1/admin/markets/{code}/integration-adapters:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1integration-adapters'
+  /api/v1/admin/markets/{code}/translations:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1translations'
+  /api/v1/admin/markets/{code}/pack:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1pack'
+  /api/v1/admin/markets/{code}/pack/items/{item}/evidence:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1pack~1items~1%7Bitem%7D~1evidence'
+  /api/v1/admin/markets/{code}/pack/items/{item}/evidence/withdrawal:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1pack~1items~1%7Bitem%7D~1evidence~1withdrawal'
+  /api/v1/admin/go-live-requests:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1go-live-requests'
+  /api/v1/admin/markets/{code}/go-live-requests:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1go-live-requests'
+  /api/v1/admin/markets/{code}/go-live-requests/{requestId}:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1go-live-requests~1%7BrequestId%7D'
+  /api/v1/admin/markets/{code}/go-live-requests/{requestId}/withdrawal:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1go-live-requests~1%7BrequestId%7D~1withdrawal'
+  /api/v1/admin/markets/{code}/go-live-requests/{requestId}/decision:
+    $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1go-live-requests~1%7BrequestId%7D~1decision'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:
