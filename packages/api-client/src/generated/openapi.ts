@@ -6911,7 +6911,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke the unspent part of a grant (staff)
-         * @description ACTIVE or EXHAUSTED -revoke-> REVOKED: a hold on the grant is released first, then what remains unspent is removed. What was already spent (APPLIED discounts, credit notes) is never taken back. A reason code is required; the `note` is an erasable staff note. 409 `promotion-state-conflict` when PENDING_APPROVAL, REJECTED, EXPIRED or REVOKED. Staff: `promotions.grant-service-credits` and `promotions.view-service-credits`.
+         * @description ACTIVE -revoke-> REVOKED: a hold on the grant is released first, then what remains unspent is removed (LOCK ORDER: the credit account, then the discount rows). What was already spent (APPLIED discounts, credit notes) is never taken back. A reason code is required; the `note` is an erasable staff note. 409 `promotion-state-conflict` when PENDING_APPROVAL, REJECTED, EXHAUSTED (nothing remains to revoke), EXPIRED or REVOKED. Staff: `promotions.grant-service-credits` and `promotions.view-service-credits`.
          */
         post: operations["revokeAdminServiceCreditGrant"];
         delete?: never;
@@ -15099,7 +15099,7 @@ export interface components {
             grants: components["schemas"]["MyServiceCreditGrant"][];
         };
         /**
-         * @description A referral code: 8 random characters from an alphabet without look-alikes (no I, L, O or U), upper case. Never derived from the customer's name, phone number or ID.
+         * @description A referral code: 8 random characters from an alphabet without look-alikes (no I, L, O or U). Matched without regard to case (stored and shown in upper case); a client may upper-case it before sending. Never derived from the customer's name, phone number or ID.
          * @example K7M2Q9XA
          */
         ReferralCode: string;
@@ -15144,8 +15144,7 @@ export interface components {
             claim?: components["schemas"]["MyReferralClaim"];
         };
         ReferralClaimInput: {
-            /** @description The referral code as typed; matched without regard to case. */
-            code: string;
+            code: components["schemas"]["ReferralCode"];
         };
         /**
          * @description The promotion's lifecycle (file header, STATE MACHINES).
@@ -31161,7 +31160,7 @@ export interface operations {
             content: {
                 /**
                  * @example {
-                 *       "code": "example10"
+                 *       "code": "EXAMPLE10"
                  *     }
                  */
                 "application/json": components["schemas"]["PromotionCodeInput"];

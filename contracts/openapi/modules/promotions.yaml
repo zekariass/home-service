@@ -59,11 +59,11 @@
 #     `heldDiscounts(invoiceId)`    the HELD discounts of an invoice and their total, for the
 #                                   checkout's `amountToPay`
 #     `commitHeld(invoiceId, ...)`  called by billing INSIDE the transaction that starts a payment
-#                                   attempt, before the intent is raised: promotions re-checks every
-#                                   hold, moves the valid ones to APPLIED and returns them; billing
-#                                   issues one credit note per applied discount in the same
-#                                   transaction (WHERE A DISCOUNT APPEARS); if anything fails, all of
-#                                   it rolls back together.
+#                                   attempt, at step 5 of ATTEMPT START ORDER (below) and nowhere
+#                                   else: promotions locks and re-checks every hold, moves them to
+#                                   APPLIED and returns them; billing issues one credit note per
+#                                   applied discount in the same transaction (WHERE A DISCOUNT
+#                                   APPEARS); if anything fails, all of it rolls back together.
 #   With no promotions bean (a market with nothing configured, tests) billing uses an empty source.
 # - The CREDIT BALANCE LIVES IN PROMOTIONS, not billing. Design §15.2 gives "service credits" to
 #   promotions; a credit is not money any invoice owes or any payment paid, so it has no place in
@@ -85,7 +85,7 @@
 #   lowers what the checkout asks for, but changes no billing record, so the customer can still
 #   remove it or swap codes. When a payment attempt starts (through the signed-in checkout or a
 #   payment link), billing commits the holds (`commitHeld`) and issues, for each, a CREDIT NOTE
-#   against the invoice. A discount that has become a credit note is APPLIED and stays on the
+#   against the invoice, in the exact order of ATTEMPT START ORDER (below). A discount that has become a credit note is APPLIED and stays on the
 #   invoice whatever happens to that attempt; it can no longer be removed.
 # - CHOSEN REPRESENTATION: a credit note, NOT a negative invoice line and NOT a payment
 #   allocation. It is shown as its own entry on the invoice (its credit notes) and on the checkout
@@ -94,7 +94,10 @@
 #   credits use, the invoice line less earlier credit notes (scheduling's `credit.invoicedAmount`,
 #   PR #96; the guarantee REFUND basis, PR #97), nets the discount automatically: a later refund or
 #   skip credit is computed on what the customer actually paid, never on the undiscounted price, so
-#   refunds never overshoot and never send credit-funded value to a payment method.
+#   refunds never overshoot and never send credit-funded value to a payment method. That basis
+#   needs EVERY credit note to record its per-line split, not only the discount ones (skip credits,
+#   guarantee refunds, goodwill, placement gaps too); main's CreditNoteEntity has none (Follow-ups,
+#   billing, next to scheduling's `InvoicedOccurrenceAmounts` SPI).
 # - Billing's enums do not change in this contract: `CreditNoteReason` (PARTIAL_REFUND, GOODWILL,
 #   PLACEMENT_GAP, CORRECTION) is in the implemented `getAdminInvoice` response, which
 #   ApiContractIntegrationTest compares exactly, so the new reasons PROMOTION_CODE and SERVICE_CREDIT
@@ -108,7 +111,12 @@
 # - A code or credit cannot be applied or removed while an attempt of the invoice is not final
 #   (CREATED, AWAITING_CUSTOMER_ACTION, PROCESSING, VERIFICATION_PENDING): 409
 #   `promotion-checkout-locked`. The customer may already be approving a prompt for the old amount,
-#   and changing the amount under them would cause an overpayment (billing.yaml, RETRY).
+#   and changing the amount under them would cause an overpayment (billing.yaml, RETRY). The check is
+#   BEST EFFORT: it is a plain read through billing's published API, with no lock shared with
+#   billing (LOCK ORDER), so a hold can be created just as an attempt starts. That is benign: the
+#   running attempt was raised for the amount without the hold, and the HELD discount next to it is
+#   either released when the invoice stops owing (`INVOICE_CLOSED`) or committed by the next attempt
+#   start, which then raises an intent for the discounted amount (ATTEMPT START ORDER, step 6).
 # - An invoice in a combined (multi-invoice) payment, a PARTLY_PAID, PAID, VOID or WRITTEN_OFF
 #   invoice, and a DRAFT (which has no number) accept no discount (409 `promotion-checkout-locked`,
 #   or 404 for a draft as in billing). A hold whose invoice stops owing (credited in full, paid
@@ -144,15 +152,68 @@
 # - RELEASE gives the use back in the same transaction as the HELD -> RELEASED transition: when the
 #   customer removes it, when its hold expires (a durable timer per hold, `discountHoldMinutes`,
 #   scheduled with the hold; `Timers`, never `@Scheduled`), when the invoice stops owing, or when
-#   the commit finds the hold no longer valid (promotion paused or ended, credit revoked or expired).
-#   A hold whose timer fires after it was committed or released is a no-op.
-# - SERVICE CREDIT is reserved the same way: each customer has one credit account row per currency,
-#   locked (`PESSIMISTIC_WRITE`) by every hold, release, commit, grant, expiry and revocation, so two
-#   checkouts of the same customer are serialized; `held` is part of the grants' state, and a CHECK
-#   keeps `0 <= held <= remaining` on every grant, so credit can never be spent twice.
-# - The hold is committed only if it is still valid at attempt start; a hold that lapsed is not
-#   re-held silently: the attempt start is refused (billing's 409 `payment-amount-changed`) and the
-#   customer sees the discount RELEASED with its reason.
+#   promotions finds the hold no longer valid (promotion paused or ended, credit revoked or expired).
+#   `commitHeld` NEVER calls `Timers.cancel` for the hold's timer: cancelling waits on the timer's
+#   row, which a running hold-expiry handler holds while it waits for the credit account (LOCK
+#   ORDER, step 3) that `commitHeld` already holds, a deadlock. The timer is therefore left to fire,
+#   and its handler re-checks the discount under the lock and does nothing when it is no longer
+#   HELD: that is why a hold whose timer fires after it was committed or released is a no-op.
+# - SERVICE CREDIT is reserved the same way: each customer has one credit account row per currency
+#   (created on first use), locked (`PESSIMISTIC_WRITE`) by every hold, release, commit, grant,
+#   expiry and revocation, AND by every path that creates or changes one of the customer's
+#   discounts, code discounts included, so two checkouts of the same customer are serialized;
+#   `held` is part of the grants' state, and a CHECK keeps `0 <= held <= remaining` on every grant,
+#   so credit can never be spent twice.
+# - A hold is committed only if it is still valid at attempt start; a hold that lapsed is never
+#   re-held silently (ATTEMPT START ORDER, step 5).
+#
+# ATTEMPT START ORDER (billing's `startMyPaymentAttempt` and `startPaymentLinkAttempt`; P1.Q1 changes
+# main's CheckoutService.decide to this order). One transaction, these steps in this order:
+#   1. The checkout's advisory lock for the invoice, then the locks on the invoice's payment
+#      intents (as on main: `lockInvoice`, `lockIntentsOf`).
+#   2. Main's checks, unchanged: idempotency replay, `requireNoConflict`, `payment-in-progress`,
+#      attempts exhausted, and the earlier-attempt-awaiting warning with its fresh verify
+#      (`Decision.VerifyFirst`). VerifyFirst is RETURNED, not thrown, so its transaction commits:
+#      nothing of promotions may have run before it, or credit notes would commit with no attempt
+#      started.
+#   3. `expectedAmount` is compared with the invoice's balance LESS `heldDiscounts(invoiceId)` (a
+#      plain read in promotions: the holds valid now); a difference is 409 `payment-amount-changed`.
+#   4. The method and gateway are chosen for THAT amount (main's `takes(...)` minimum and maximum),
+#      never for the balance before the discounts.
+#   5. `commitHeld(invoiceId, ...)`: promotions locks (LOCK ORDER, steps 3 to 5) and re-checks each
+#      hold. If any is no longer HELD or no longer valid, or the set or total differs from what step
+#      3 counted, the start is refused with 409 `payment-amount-changed` and the whole transaction
+#      rolls back; the invalid hold is released afterwards by promotions in a transaction of its
+#      own (its timer, the next panel read, or the event that made it invalid), never inside the
+#      refused start. Otherwise the holds become APPLIED and billing issues their credit notes
+#      (`issueCreditNote`: the invoice row, then the market's credit-note number series, LOCK ORDER
+#      step 6). A discounted attempt start therefore waits on the market's credit-note series lock
+#      and holds it until it commits.
+#   6. The invoice is READ AGAIN after the credit notes. An open intent is reused only if its amount
+#      equals the balance after them; otherwise it is cancelled (billing's OPEN -cancel-> CANCELLED)
+#      and a new intent is raised for that balance. Main's `snapshot()` and `raiseIntent` work from
+#      the InvoiceView read before step 5, which would reuse an intent at the old amount (an
+#      overpayment) and must not be used past this point. An intent cancelled here whose attempts
+#      still await the customer (only after step 2's acknowledged warning and fresh verify) follows
+#      billing's existing late-success path (CANCELLED -pay-> PAID, P1.D0-C Q7).
+#   Then the attempt is recorded and the gateway called, as on main. P1.Q1 acceptance criterion: an
+#   OPEN intent at the old amount plus a new hold gives, at the next attempt start, a NEW intent at
+#   the discounted amount, and the old one CANCELLED.
+#
+# LOCK ORDER (across billing and promotions; as PR #86's: a path may skip a step but never go back):
+#   1. billing's checkout advisory lock for the invoice
+#   2. billing's payment-intent locks
+#   3. the customer's credit account row (customer, currency)
+#   4. the promotion's counter, then the (promotion, customer) counter
+#   5. discount rows, in ID order (then the grants they reserve, in ID order)
+#   6. billing's invoice row, then the market's credit-note number series (`issueCreditNote`)
+#   7. StatusHistory and AuditLog appends
+#   Promotions' own paths (apply, remove, the hold-expiry timer, a grant, its expiry, its
+#   revocation, a referral's voiding, a recalculated credit hold) start at step 3 and NEVER take a
+#   billing lock; their "is an attempt of the invoice not final" check is a plain read through
+#   billing's published API. Only billing's attempt start goes through steps 1 to 7. Support's
+#   grant call (published API) starts at step 3 after support's own locks; promotions never calls
+#   support, so no lock of support's is taken after one of promotions'.
 #
 # STACKING AND AMOUNTS (Q2, Q3, Q6, Q8, Q10). The backend calculates the amount of a discount:
 #   base     the uncredited amount of the invoice's lines whose item is eligible (the promotion's
@@ -172,10 +233,18 @@
 # capped by billing at the money actually allocated to it, which excludes the credit.
 # CANCELLATIONS AND REFUNDS OF A DISCOUNTED INVOICE (Q12): PLACEHOLDER. A promotion code's use is
 # never restored, and its discount on a visit that is later credited is forfeited. A service credit
-# discount is restored as a new grant (source RESTORED) when the invoice lines it took from are
-# credited afterwards (skip, cancellation, guarantee refund), in proportion to the part of each line
-# that is credited, with the original grant's expiry (nothing is restored once that has passed).
-# A hold (not yet applied) on an invoice that is voided is simply released.
+# discount is restored as a new grant (source RESTORED) when an invoice line it took from is
+# credited afterwards (skip, cancellation, guarantee refund, goodwill), with the original grant's
+# expiry (nothing is restored once that has passed). Per line, for each later credit note:
+#   restored = the discount's share on the line
+#              x (the amount that credit note takes from the line
+#                 / the line's still-charged basis just before that credit note)
+# rounded down to the currency's minor unit. Each restore is keyed by (discount ID, crediting
+# credit-note ID) under a unique constraint, so a redelivered event restores once, and the total
+# restored for a discount on a line never exceeds its share there. Promotions learns of credit
+# notes from billing's `CreditNoteIssued` (with the per-line split, Follow-ups) and ignores those
+# of its own reasons, PROMOTION_CODE and SERVICE_CREDIT. A hold (not yet applied) on an invoice that
+# is voided is simply released.
 #
 # REFERRALS (Design §6.8; Q13 to Q16, Q19).
 # - The market has at most one ACTIVE promotion of kind REFERRAL: the referral programme, with
@@ -194,8 +263,8 @@
 #   in the market. A listener with `ProcessedEvents.processOnce` moves the referral to QUALIFIED and
 #   grants both rewards in the same transaction, each grant keyed by (referral ID, side) under a
 #   unique constraint, so a redelivered event, a second payment or a later booking never grants
-#   again: "a referral credit is granted once" (P1.Q1). An invoice paid entirely by discounts has no
-#   payment and does not qualify.
+#   again: "a referral credit is granted once" (P1.Q1). Because of the floor of Q8, a discounted
+#   invoice always still needs a gateway payment, and that payment is what qualifies it.
 # - PRIVACY (Design §12.2; Q19, PLACEHOLDER). The referred customer never sees the referrer's name,
 #   phone number or anything else about them; the referrer sees only counts (claimed, qualified) and
 #   the credit earned, never who claimed. Staff see both IDs. No event carries a code or a phone
@@ -240,18 +309,20 @@
 #   CLAIMED -qualify-> QUALIFIED [system, on the first paid booking; side effect: two grants]
 #   CLAIMED -expire-> LAPSED [system: `qualificationWindowDays` after the claim, Q14]
 #   CLAIMED or QUALIFIED -void-> VOIDED [staff with a reason; from QUALIFIED, the unspent part of
-#     both rewards is revoked]
+#     both rewards is revoked; an EXHAUSTED reward has none and is left as it is]
 # Service credit grant (`ServiceCreditGrantStatus`, table `promotions.service-credit-grant`):
 #   (start) -> ACTIVE [system: referral, restore, support's guarantee remedy; staff: goodwill at or
 #     below the approval threshold]
 #   (start) -> PENDING_APPROVAL [staff: goodwill above `goodwillApprovalThreshold`]
 #   PENDING_APPROVAL -approve-> ACTIVE, -reject-> REJECTED [staff checker, not the maker]
-#   ACTIVE -use-up-> EXHAUSTED [system: nothing remains]; EXHAUSTED -replenish-> ACTIVE [system: a
-#     release of a hold on it]
+#   ACTIVE -use-up-> EXHAUSTED [system: `remaining` reached zero, every part spent]; EXHAUSTED
+#     -replenish-> ACTIVE [system: a spent part given back to the same grant, if ever allowed; Q12
+#     restores create new grants instead]
 #   ACTIVE -expire-> EXPIRED [system: the grant's expiry timer; what remains unheld is forfeited,
 #     a hold on it is released first]
-#   ACTIVE or EXHAUSTED -revoke-> REVOKED [staff with a reason; only the unspent remainder; held
-#     parts are released first]
+#   ACTIVE -revoke-> REVOKED [staff with a reason; only the unspent remainder; held parts are
+#     released first]. No row from EXHAUSTED: nothing remains to revoke (`remaining` is zero; a
+#     grant whose remainder is all held is still ACTIVE).
 # Every transition writes StatusHistory in the same transaction (administration).
 #
 # AUDIENCES AND PATHS.
@@ -353,7 +424,9 @@
 #   OPEN-QUESTION (P1.Q0-C, Q8, carrying PR #39's open question 12): an invoice charging nothing
 #     cannot be issued or settled by a payment (main's InvoiceService refuses ZERO_TOTAL), and the
 #     agreement waits for a payment. Placeholder: the discounts of an invoice together leave at least
-#     `minimumAmountToPay` (`cappedBy: MINIMUM_AMOUNT_TO_PAY`).
+#     `minimumAmountToPay` (`cappedBy: MINIMUM_AMOUNT_TO_PAY`). The floor exists partly so that main's
+#     CANCEL_BY_CREDIT (an unpaid invoice that credit notes alone settle becomes VOID) never voids a
+#     fully discounted invoice whose agreement still waits for its payment.
 #   OPEN-QUESTION (P1.Q0-C, Q9): where a code applies and how long it is held. Placeholder: at
 #     checkout only, on one invoice, held for `discountHoldMinutes` and committed when an attempt
 #     starts; never on a quote or an offer, so the price snapshot stays the undiscounted agreed price
@@ -368,8 +441,12 @@
 #     remainder on the last eligible line; the split is stored with the credit note.
 #   OPEN-QUESTION (P1.Q0-C, Q12): what a cancellation, skip or refund does to a discount. Placeholder
 #     above (CREDITS NEVER BECOME CASH): code uses are never restored; credit is restored as credit,
-#     with the original expiry, in proportion to what is credited. Whether a cancelled booking's code
-#     use should come back, and whether restored credit should get a fresh expiry, are D13 and D7's.
+#     with the original expiry, in proportion to what is credited (formula above). Whether a
+#     cancelled booking's code use should come back, and whether restored credit should get a fresh
+#     expiry, are D13 and D7's. A case for D13 by name: an attempt starts (so the holds are APPLIED
+#     as credit notes), the payment fails, and the invoice is later voided unpaid (the agreement is
+#     cancelled): a single-use code is then lost to the customer, although nothing was paid with it;
+#     the credit part is restored by the formula, the code use is not.
 #   OPEN-QUESTION (P1.Q0-C, Q13): referral reward amounts for each side and their expiry
 #     (`referrerReward`, `referredReward`, `rewardExpiryDays`). Placeholder: set on the REFERRAL
 #     promotion; examples ILLUSTRATIVE.
@@ -498,7 +575,7 @@ paths:
             schema:
               $ref: '#/components/schemas/PromotionCodeInput'
             example:
-              code: example10
+              code: EXAMPLE10
       responses:
         '201':
           description: The code's discount is held; the panel.
@@ -1683,10 +1760,11 @@ paths:
       tags: [promotions]
       summary: Revoke the unspent part of a grant (staff)
       description: >-
-        ACTIVE or EXHAUSTED -revoke-> REVOKED: a hold on the grant is released first, then what
-        remains unspent is removed. What was already spent (APPLIED discounts, credit notes) is never
-        taken back. A reason code is required; the `note` is an erasable staff note. 409
-        `promotion-state-conflict` when PENDING_APPROVAL, REJECTED, EXPIRED or REVOKED. Staff:
+        ACTIVE -revoke-> REVOKED: a hold on the grant is released first, then what remains unspent is
+        removed (LOCK ORDER: the credit account, then the discount rows). What was already spent
+        (APPLIED discounts, credit notes) is never taken back. A reason code is required; the `note`
+        is an erasable staff note. 409 `promotion-state-conflict` when PENDING_APPROVAL, REJECTED,
+        EXHAUSTED (nothing remains to revoke), EXPIRED or REVOKED. Staff:
         `promotions.grant-service-credits` and `promotions.view-service-credits`.
       security:
         - bearerAuth: []
@@ -1858,9 +1936,10 @@ components:
     ReferralCode:
       type: string
       description: >-
-        A referral code: 8 random characters from an alphabet without look-alikes (no I, L, O or U),
-        upper case. Never derived from the customer's name, phone number or ID.
-      pattern: '^[0-9A-HJKMNP-TV-Z]{8}$'
+        A referral code: 8 random characters from an alphabet without look-alikes (no I, L, O or U).
+        Matched without regard to case (stored and shown in upper case); a client may upper-case it
+        before sending. Never derived from the customer's name, phone number or ID.
+      pattern: '^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{8}$'
       example: K7M2Q9XA
     PromotionKind:
       type: string
@@ -2146,9 +2225,7 @@ components:
       additionalProperties: false
       properties:
         code:
-          type: string
-          description: The referral code as typed; matched without regard to case.
-          pattern: '^[0-9A-Za-z]{8}$'
+          $ref: '#/components/schemas/ReferralCode'
     PromotionDiscount:
       type: object
       description: >-
