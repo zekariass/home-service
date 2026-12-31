@@ -21,4 +21,9 @@ export const navigationRegistry: readonly NavigationEntry[] = [
   navigationEntry({ id: "markets", href: "/markets", namespace: "adminMarkets", labelKey: "navigation.label", permission: null, icon: "globe" }),
   navigationEntry({ id: "catalogue", href: "/catalogue", namespace: "adminCatalogue", labelKey: "navigation.label", permission: "catalogue.view-services", icon: "edit" }),
   navigationEntry({ id: "requests", href: "/requests", namespace: "adminRequests", labelKey: "navigation.label", permission: "booking.view-requests", icon: "chat" }),
+  // OPEN-QUESTION (P1.Y0-C, Q1 and Q2, https://github.com/zekariass/home-service/pull/109): which
+  // roles hold the markets.* set-up permissions is open, and the owner account, who alone approves
+  // go-live (D16), holds no permission at all. The entry therefore needs none; the API lists only
+  // the markets the caller may see, and every action checks its own permission.
+  navigationEntry({ id: "market-setup", href: "/market-setup", namespace: "adminMarketSetup", labelKey: "navigation.label", permission: null, icon: "globe" }),
 ];
