@@ -24,6 +24,9 @@ final class ProviderContent {
 	/**
 	 * The language to show: the one asked for, which the version must offer, or else the first of
 	 * the provider's languages that it offers, or else its first.
+	 * OPEN-QUESTION (P1.T0-C, Q12; https://github.com/zekariass/home-service/pull/94): which
+	 * languages a module must be offered in is not settled. Placeholder: any of the market's
+	 * configured languages, the provider's own first.
 	 * @throws TrainingInvalidInputException {@code language_not_offered}
 	 */
 	static String language(TrainingModuleContent content, @Nullable String requested, List<String> providerLanguages) {

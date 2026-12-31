@@ -104,6 +104,8 @@ public class MyTrainingService {
 	 * Every PUBLISHED module of the market (Q11), optionally of one category, by code, with the
 	 * provider's progress. Certification paths arrive with P1.T1b: until then no module is on a
 	 * provider's path ({@code relevantSkillCodes} empty), so the order is by code alone.
+	 * OPEN-QUESTION (P1.T0-C, Q11; https://github.com/zekariass/home-service/pull/94): which
+	 * modules a provider may see and take is not settled. Placeholder: every published module.
 	 */
 	@Transactional(readOnly = true)
 	public List<MyTrainingModuleSummaryView> modules(UUID accountId, @Nullable String categoryCode) {
@@ -200,6 +202,9 @@ public class MyTrainingService {
 	/**
 	 * Adds lessons to the set the provider has viewed (Q10: progress only). A lesson already
 	 * recorded keeps its first record, so sending the same list again changes nothing.
+	 * OPEN-QUESTION (P1.T0-C, Q10; https://github.com/zekariass/home-service/pull/94): whether
+	 * viewing every lesson is needed before the quiz or a completion is not settled. Placeholder:
+	 * lesson views record progress only and gate nothing.
 	 * @throws TrainingInvalidInputException {@code unknown_version}, {@code unknown_lesson}
 	 */
 	@Transactional
@@ -415,7 +420,11 @@ public class MyTrainingService {
 		return (content.quiz() == null) ? 0 : Objects.requireNonNull(version.getPassMarkPercent(), "pass mark");
 	}
 
-	/** The provider's view of an attempt: the outcome only, never the correct count (Q9). */
+	/**
+	 * The provider's view of an attempt: the outcome only, never the correct count (Q9).
+	 * OPEN-QUESTION (P1.T0-C, Q9; https://github.com/zekariass/home-service/pull/94): what a
+	 * provider is told about a graded attempt is not settled. Placeholder: PASSED or FAILED only.
+	 */
 	static MyQuizAttemptView view(QuizAttemptEntity attempt) {
 		MyQuizAttemptView.Result result = null;
 		if (attempt.getStatus() == QuizAttemptStatus.SUBMITTED || attempt.getFingerprint() != null) {
