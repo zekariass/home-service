@@ -26,7 +26,7 @@ class RecordTimelineServiceTests {
 
 	@ParameterizedTest
 	@ValueSource(strings = { "customer-provided", "staff-note:0195c0de-0000-7000-8000-00000000a001", "expired",
-			"no-show:provider" })
+			"no-show:provider", "d15-claim", "retry-123" })
 	void aReasonCodeIsShown(String reason) {
 		TimelineItemView item = RecordTimelineService.statusItem(entry(reason), TimelineItemKind.STATUS);
 
@@ -36,7 +36,8 @@ class RecordTimelineServiceTests {
 
 	@ParameterizedTest
 	@ValueSource(strings = { "Test setup", "Suspended after a complaint by the customer", "expired.", "Expired",
-			"a--b c" })
+			"a--b c", "0911234567", "251911234567", "call:0911234567", "call-091-123-4567", "callback:0911-234-567",
+			"staff-note:0195c0de-0000-7000-8000-00000000a001:0911234567" })
 	void freeTextIsNeverShown(String reason) {
 		TimelineItemView item = RecordTimelineService.statusItem(entry(reason), TimelineItemKind.ASSIGNMENT);
 

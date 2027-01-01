@@ -35,8 +35,18 @@ public class RecordTimelineService {
 	/** The record type of contacts on a timeline. */
 	public static final String CONTACT_RECORD_TYPE = "communications.contact";
 
-	/** A reason shown as a code: at most {@link #REASON_CODE_MAX} characters, in this pattern. */
-	static final Pattern REASON_CODE = Pattern.compile("^[a-z0-9]+([-:][a-z0-9-]+)*$");
+	/**
+	 * A reason shown as a code: at most {@link #REASON_CODE_MAX} characters, in the contract's pattern
+	 * (communications.yaml TimelineItem {@code reasonCode}), and without {@link #DIGIT_RUN} once any
+	 * UUIDs are left out. That last rule is stricter than the contract, so a phone number never passes.
+	 */
+	static final Pattern REASON_CODE = Pattern.compile("^[a-z][a-z0-9]*([-:][a-z0-9-]+)*$");
+
+	/** Five or more digits, which may be split by dashes or colons: a phone number, for example. */
+	static final Pattern DIGIT_RUN = Pattern.compile("[0-9](?:[-:]?[0-9]){4,}");
+
+	private static final Pattern UUID_TEXT = Pattern
+		.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 
 	static final int REASON_CODE_MAX = 64;
 
@@ -52,7 +62,6 @@ public class RecordTimelineService {
 			Map.entry("scheduling.occurrence", TimelineItemKind.VISIT),
 			Map.entry("scheduling.change-request", TimelineItemKind.CHANGE_REQUEST),
 			Map.entry("billing.invoice", TimelineItemKind.INVOICE),
-			Map.entry("billing.payment", TimelineItemKind.PAYMENT),
 			Map.entry("billing.payment-intent", TimelineItemKind.PAYMENT),
 			Map.entry("billing.payment-attempt", TimelineItemKind.PAYMENT),
 			Map.entry("billing.payment-link", TimelineItemKind.PAYMENT),
@@ -154,7 +163,8 @@ public class RecordTimelineService {
 	}
 
 	static boolean isReasonCode(String reason) {
-		return reason.length() <= REASON_CODE_MAX && REASON_CODE.matcher(reason).matches();
+		return reason.length() <= REASON_CODE_MAX && REASON_CODE.matcher(reason).matches()
+				&& !DIGIT_RUN.matcher(UUID_TEXT.matcher(reason).replaceAll(":")).find();
 	}
 
 	private static @Nullable UUID staffUserId(StatusHistoryEntry entry) {

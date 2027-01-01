@@ -8,7 +8,8 @@ import org.springframework.stereotype.Component;
 
 import com.homeservice.api.communications.RecordRef;
 import com.homeservice.api.communications.TimelineSource;
-import com.homeservice.api.shared.access.StaffAccess;
+import com.homeservice.api.identity.MarketPermissions;
+import com.homeservice.api.identity.Permission;
 import com.homeservice.api.shared.market.MarketScope;
 
 /**
@@ -41,11 +42,11 @@ class BillingTimelineSource implements TimelineSource {
 
 	private final JdbcClient jdbc;
 
-	private final StaffAccess access;
+	private final MarketPermissions permissions;
 
-	BillingTimelineSource(JdbcClient jdbc, StaffAccess access) {
+	BillingTimelineSource(JdbcClient jdbc, MarketPermissions permissions) {
 		this.jdbc = jdbc;
-		this.access = access;
+		this.permissions = permissions;
 	}
 
 	@Override
@@ -62,7 +63,7 @@ class BillingTimelineSource implements TimelineSource {
 		}
 		String permission = record.recordType().equals(PaymentRecords.PAYMENT_LINK) ? VIEW_PAYMENT_LINKS
 				: VIEW_INVOICES;
-		return this.access.holds(permission)
+		return this.permissions.staffUserHas(staffUserId, Permission.of(permission))
 				&& this.jdbc.sql("select count(*) from " + table + " where market_id = :marketId and id = :id")
 					.param("marketId", MarketScope.require())
 					.param("id", record.recordId())

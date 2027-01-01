@@ -2,6 +2,8 @@ package com.homeservice.api.communications.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.sql.Connection;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalTime;
@@ -13,6 +15,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import javax.sql.DataSource;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -23,6 +31,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationContext;
 import org.springframework.http.HttpMethod;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.OpenApiContract;
@@ -302,7 +311,7 @@ class ContactLogContractIntegrationTest {
 	@Test
 	@SuppressWarnings("unchecked")
 	void aTaskIsReassignedAndCompletedWithItsLockVersion() {
-		UUID colleague = user(RECORD_CONTACTS);
+		UUID colleague = user(RECORD_CONTACTS, VIEW_CONTACTS, VIEW_AGREEMENTS);
 		Map<String, Object> created = call(HttpMethod.POST, TASKS, TASKS,
 				body("record", occurrenceRef(), "nextAction", "Example: confirm the new visit time.", "dueAt",
 						NOW.plus(Duration.ofHours(1)).toString(), "ownerId", colleague),
@@ -316,6 +325,12 @@ class ContactLogContractIntegrationTest {
 		Map<String, Object> ineligible = call(HttpMethod.POST, path + "/owner", TASKS + "/{taskId}/owner",
 				body("lockVersion", 0, "ownerId", user(VIEW_CONTACTS)), this.leadToken, 422);
 		assertThat(ineligible.get("errors")).isEqualTo(List.of(body("pointer", "/ownerId", "code", "owner_not_eligible")));
+		// An owner who could not see the record, or its contacts and tasks, would never see the task.
+		for (UUID blind : List.of(user(RECORD_CONTACTS, VIEW_CONTACTS), user(RECORD_CONTACTS, VIEW_AGREEMENTS))) {
+			assertThat(call(HttpMethod.POST, path + "/owner", TASKS + "/{taskId}/owner",
+					body("lockVersion", 0, "ownerId", blind), this.leadToken, 422).get("errors"))
+				.isEqualTo(List.of(body("pointer", "/ownerId", "code", "owner_not_eligible")));
+		}
 		Map<String, Object> stale = call(HttpMethod.POST, path + "/owner", TASKS + "/{taskId}/owner",
 				body("lockVersion", 7, "ownerId", this.lead), this.leadToken, 409);
 		assertThat(stale).containsEntry("type", "urn:home-service:problem:concurrent-change");
@@ -410,6 +425,143 @@ class ContactLogContractIntegrationTest {
 				body("record", body("recordType", "customer.customer", "recordId", UuidV7.next()), "channel", "NOTE",
 						"occurredAt", NOW.toString(), "summary", "Example note"),
 				this.leadToken, 404, key());
+	}
+
+	@Test
+	void aTaskIsCreatedOnceForAKeyAndARefusedRequestKeepsNothing() {
+		// A time to the nanosecond is kept to the microsecond, as stored, so its retry is the same request.
+		String dueAt = NOW.plus(Duration.ofHours(3)).plusNanos(123_456_789).toString();
+		Map<String, Object> task = body("record", occurrenceRef(), "nextAction", "Example: send the visit checklist.",
+				"dueAt", dueAt);
+		String key = key();
+		Map<String, Object> created = call(HttpMethod.POST, TASKS, TASKS, task, this.leadToken, 201, key);
+		assertThat(created).containsEntry("dueAt", NOW.plus(Duration.ofHours(3)).plusNanos(123_456_000).toString());
+		assertThat(call(HttpMethod.POST, TASKS, TASKS, task, this.leadToken, 201, key)).containsEntry("id",
+				created.get("id"));
+		Map<String, Object> changed = new LinkedHashMap<>(task);
+		changed.put("nextAction", "Example: another next action.");
+		assertThat(call(HttpMethod.POST, TASKS, TASKS, changed, this.leadToken, 422, key)).containsEntry("type",
+				"urn:home-service:problem:idempotency-key-reused");
+		assertThat(rowsWithKey("follow_up_tasks", key)).isEqualTo(1);
+
+		// Owners who may not own a task on the record.
+		for (UUID blind : List.of(user(RECORD_CONTACTS, VIEW_CONTACTS), user(RECORD_CONTACTS, VIEW_AGREEMENTS),
+				user(VIEW_CONTACTS, VIEW_AGREEMENTS))) {
+			Map<String, Object> given = new LinkedHashMap<>(task);
+			given.put("ownerId", blind);
+			assertThat(call(HttpMethod.POST, TASKS, TASKS, given, this.leadToken, 422, key()).get("errors"))
+				.isEqualTo(List.of(body("pointer", "/ownerId", "code", "owner_not_eligible")));
+		}
+
+		// A refused request keeps nothing under its key: the corrected request is then created.
+		String refusedKey = key();
+		Map<String, Object> late = new LinkedHashMap<>(task);
+		late.put("dueAt", NOW.minus(Duration.ofMinutes(1)).toString());
+		call(HttpMethod.POST, TASKS, TASKS, late, this.leadToken, 422, refusedKey);
+		call(HttpMethod.POST, TASKS, TASKS, task, this.leadToken, 201, refusedKey);
+		String refusedContactKey = key();
+		Map<String, Object> note = body("record", occurrenceRef(), "channel", "NOTE", "occurredAt",
+				NOW.minusNanos(987_654_321).toString());
+		call(HttpMethod.POST, CONTACTS, CONTACTS, note, this.leadToken, 422, refusedContactKey);
+		note.put("summary", "Example note");
+		String contactId = (String) call(HttpMethod.POST, CONTACTS, CONTACTS, note, this.leadToken, 201,
+				refusedContactKey).get("id");
+		assertThat(call(HttpMethod.POST, CONTACTS, CONTACTS, note, this.leadToken, 201, refusedContactKey))
+			.containsEntry("id", contactId);
+		assertThat(rowsWithKey("communication_contacts", refusedContactKey)).isEqualTo(1);
+	}
+
+	@Test
+	void aConcurrentDuplicateIsCreatedOnceAndTheOtherRequestIsInProgress() throws Exception {
+		String contactKey = key();
+		Map<String, Object> note = body("record", occurrenceRef(), "channel", "NOTE", "occurredAt", NOW.toString(),
+				"summary", "Example note");
+		List<IdentityApi.Answer> contacts = raceBehindAnUncommittedRow("""
+				insert into communication_contacts (id, market_id, record_type, record_id, channel, occurred_at,
+				    recorded_at, recorded_by, summary, idempotency_key, version, created_at, updated_at)
+				values (:id, :market, 'scheduling.occurrence', :record, 'NOTE', :now, :now, :staff, 'Example note',
+				    :key, 0, :now, :now)""", contactKey, CONTACTS, note);
+		assertInProgressOnce(contacts, CONTACTS);
+		assertThat(rowsWithKey("communication_contacts", contactKey)).isEqualTo(1);
+
+		String taskKey = key();
+		Map<String, Object> task = body("record", occurrenceRef(), "nextAction", "Example: send the visit checklist.",
+				"dueAt", NOW.plus(Duration.ofHours(3)).toString());
+		List<IdentityApi.Answer> tasks = raceBehindAnUncommittedRow("""
+				insert into follow_up_tasks (id, market_id, record_type, record_id, next_action, due_at, owner_id,
+				    status, created_by_type, created_by, idempotency_key, version, created_at, updated_at)
+				values (:id, :market, 'scheduling.occurrence', :record, 'Example', :now, :staff, 'OPEN', 'STAFF',
+				    :staff, :key, 0, :now, :now)""", taskKey, TASKS, task);
+		assertInProgressOnce(tasks, TASKS);
+		assertThat(rowsWithKey("follow_up_tasks", taskKey)).isEqualTo(1);
+	}
+
+	/**
+	 * Two identical requests at once, made to meet on the key's unique constraint: a row with the key is
+	 * held uncommitted, so both requests find no earlier request and wait at their insert; it is then
+	 * rolled back, one request inserts, and the other meets its row.
+	 */
+	private List<IdentityApi.Answer> raceBehindAnUncommittedRow(String insert, String key, String path,
+			Map<String, Object> body) throws Exception {
+		ExecutorService threads = Executors.newFixedThreadPool(2);
+		try (Connection held = this.context.getBean(DataSource.class).getConnection()) {
+			held.setAutoCommit(false);
+			try {
+				JdbcClient.create(new SingleConnectionDataSource(held, true))
+					.sql(insert)
+					.param("id", UuidV7.next())
+					.param("market", FulfilmentTestData.ETHIOPIA)
+					.param("record", this.occurrence)
+					.param("staff", this.lead)
+					.param("key", key)
+					.param("now", Timestamp.from(NOW))
+					.update();
+				List<Future<IdentityApi.Answer>> answers = new ArrayList<>();
+				for (int i = 0; i < 2; i++) {
+					answers.add(threads.submit(() -> this.api.exchange(HttpMethod.POST, path, body, "ET",
+							this.leadToken, Map.of("Idempotency-Key", key))));
+				}
+				long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+				while (waitingInserts() < 2) {
+					assertThat(System.nanoTime()).as("both requests wait at their insert").isLessThan(deadline);
+					Thread.sleep(20);
+				}
+				held.rollback();
+				List<IdentityApi.Answer> done = new ArrayList<>();
+				for (Future<IdentityApi.Answer> answer : answers) {
+					done.add(answer.get(30, TimeUnit.SECONDS));
+				}
+				return done;
+			}
+			finally {
+				held.rollback();
+				threads.shutdownNow();
+			}
+		}
+	}
+
+	private long waitingInserts() {
+		return this.jdbc.sql("""
+				select count(*) from pg_stat_activity where datname = current_database()
+				and wait_event_type = 'Lock' and query ilike 'insert into %'""").query(Long.class).single();
+	}
+
+	private void assertInProgressOnce(List<IdentityApi.Answer> answers, String contractPath) {
+		assertThat(answers).extracting(IdentityApi.Answer::status).containsExactlyInAnyOrder(201, 409);
+		for (IdentityApi.Answer answer : answers) {
+			checkContract(HttpMethod.POST, contractPath, answer.status(), answer);
+			if (answer.status() == 409) {
+				assertThat(answer.json()).containsEntry("type",
+						"urn:home-service:problem:idempotency-request-in-progress");
+			}
+		}
+	}
+
+	private long rowsWithKey(String table, String key) {
+		return this.jdbc.sql("select count(*) from " + table + " where idempotency_key = :key")
+			.param("key", key)
+			.query(Long.class)
+			.single();
 	}
 
 	private Map<String, Object> callWithFollowUp(ZonedDateTime dueAt) {

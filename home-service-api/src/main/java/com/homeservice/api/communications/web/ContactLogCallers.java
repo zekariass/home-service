@@ -1,6 +1,5 @@
 package com.homeservice.api.communications.web;
 
-import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -21,10 +20,6 @@ import com.homeservice.api.shared.market.MarketScope;
  */
 @Component
 class ContactLogCallers {
-
-	/** The contract's RecordType values; any other is a 400. */
-	static final Set<String> RECORD_TYPES = Set.of("booking.request", "scheduling.agreement", "scheduling.occurrence",
-			"assignment.assignment", "billing.invoice", "provider.provider", "customer.customer", "support.case");
 
 	/** The contract's Idempotency-Key pattern. */
 	private static final Pattern IDEMPOTENCY_KEY = Pattern.compile("^[A-Za-z0-9-]{16,64}$");
@@ -60,10 +55,9 @@ class ContactLogCallers {
 
 	/** A record of a type the contract names. */
 	static RecordRef record(String recordType, UUID recordId) {
-		if (!RECORD_TYPES.contains(recordType)) {
-			throw new InvalidContactLogRequestException();
-		}
-		return RecordRef.of(recordType, recordId);
+		ContactLogResponses.RecordType type = ContactLogResponses.RecordType.find(recordType)
+			.orElseThrow(InvalidContactLogRequestException::new);
+		return RecordRef.of(type.code(), recordId);
 	}
 
 }

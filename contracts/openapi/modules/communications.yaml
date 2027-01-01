@@ -249,8 +249,9 @@
 # shows and picks due times. "Follow-up tomorrow" is an Admin shortcut that fills in a time on the
 # next day in that zone; the server never guesses one. `dueAt` must be later than now when it is
 # set (422 `due_in_past`), at most `followUpMaxDaysAhead` ahead (API limit).
-# OWNER. A staff user who holds `communications.record-contacts` in the market (422
-# `owner_not_eligible` otherwise); the caller when none is given.
+# OWNER. A staff user who holds `communications.record-contacts` and `communications.view-contacts`
+# in the market and may see the task's record (its module's view permission), so the task shows in
+# their own list (422 `owner_not_eligible` otherwise); the caller when none is given.
 #   OPEN-QUESTION (P1.G0-C, Q3): WHETHER A DUE OR OVERDUE TASK NOTIFIES ITS OWNER, and whether an
 #   overdue one escalates to a supervisor. Placeholder: no notification and no escalation; Admin lists
 #   and counts overdue tasks (`overdue=true`). There is no staff recipient yet either (support.yaml,
@@ -270,9 +271,11 @@
 # provider module writes staff text into it (a suspension, reinstatement or offboarding reason, a
 # document rejection reason, `ProviderActionReason`, up to 500 characters). So the timeline shows a
 # reason as `reasonCode` only when it is at most 64 characters and matches the code pattern
-# `^[a-z0-9]+([-:][a-z0-9-]+)*$`; any other reason is left out and the item says `reasonGiven: true`
+# `^[a-z][a-z0-9]*([-:][a-z0-9-]+)*$`; any other reason is left out and the item says `reasonGiven: true`
 # (Follow-ups: provider moves those reasons into an erasable staff note, as booking's staff notes do,
 # and writes a code).
+# The server may be stricter than the pattern: it also leaves out a reason with five or more digits
+# in a row (dashes and colons between them ignored, UUIDs excepted), so a phone number never shows.
 # So no free text, customer or provider name, phone number, address or amount is on a timeline.
 # Items the caller may not see are left out (the owning module's rule, above; for example a SAFETY
 # case's entries without `support.view-safety-cases`), so a page may hold fewer than `limit` items
@@ -598,7 +601,8 @@ paths:
         `followUp`, a follow-up task is created in the same transaction and its ID is returned as
         `followUpTaskId`. 422 codes: `in_future` (`occurredAt`), `participant_required` and
         `direction_required` (every channel but NOTE), `outcome_required` (every channel but NOTE),
-        `not_allowed_for_note` (a participant, direction or outcome on a NOTE), `summary_required`
+        `not_allowed_for_note` (a participant, direction or outcome on a NOTE),
+        `not_allowed_for_other` (a participant `id` with participant type OTHER), `summary_required`
         (a NOTE), `status_change_not_of_record`, and for the follow-up `due_in_past`,
         `due_too_far_ahead` and `owner_not_eligible`. A record that does not exist in the market, or
         that the caller may not see, is answered with 404. A retry with the same Idempotency-Key
@@ -654,7 +658,7 @@ paths:
       description: >-
         The market's follow-up tasks, earliest `dueAt` first (then ID), filtered by owner (Admin's
         "my tasks" passes the signed-in staff user's own ID, identity's `getCurrentPrincipal`), by record (both
-        `recordType` and `recordId`, 422 with only one), by status (OPEN by default), and to overdue
+        `recordType` and `recordId`, 422 `record_type_and_id_required` with only one), by status (OPEN by default), and to overdue
         ones only (`overdue=true`: OPEN and `dueAt` passed). Tasks of records the caller may not see
         are left out; with a record filter, such a record is answered with 404. Staff:
         `communications.view-contacts` in the market named by `X-Market` (400 without the header).
@@ -806,7 +810,7 @@ paths:
       summary: "Give an open follow-up task to another owner (staff)"
       description: >-
         Sets the OPEN task's owner; its status and due time stay. 422 `owner_not_eligible` for a
-        staff user who does not hold `communications.record-contacts` in the market. A task that is
+        staff user who may not own it (file header, OWNER). A task that is
         not OPEN is 409 `follow-up-task-state-conflict`; a stale `lockVersion` is 409
         `concurrent-change`. A task of a record the caller may not see is answered with 404. Staff:
         `communications.record-contacts` and `communications.view-contacts` in the market named by
@@ -1505,7 +1509,7 @@ components:
           description: >-
             StatusHistory's reason, only when it is a code. Any other reason (free text) is left out and
             `reasonGiven` is true (file header, THE TIMELINE).
-          pattern: '^[a-z0-9]+([-:][a-z0-9-]+)*$'
+          pattern: '^[a-z][a-z0-9]*([-:][a-z0-9-]+)*$'
           maxLength: 64
         reasonGiven:
           type: boolean

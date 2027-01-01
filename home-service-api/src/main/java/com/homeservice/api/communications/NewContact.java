@@ -1,6 +1,7 @@
 package com.homeservice.api.communications;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -9,7 +10,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * A contact to log (communications.yaml ContactInput). The participant, direction and outcome are
  * required for every channel but NOTE, and not allowed for NOTE; a NOTE needs a summary. Its
- * {@link #toString} hides the free text.
+ * {@link #toString} hides the free text. {@code occurredAt} is kept to the microsecond, as it is stored.
  *
  * @param participantType null when no participant was given
  * @param participantId the customer's or provider's ID, null for OTHER
@@ -23,7 +24,8 @@ public record NewContact(RecordRef record, ContactChannel channel, @Nullable Con
 	public NewContact {
 		Objects.requireNonNull(record, "record");
 		Objects.requireNonNull(channel, "channel");
-		Objects.requireNonNull(occurredAt, "occurredAt");
+		// Stored as PostgreSQL timestamptz, to the microsecond: a retry is compared with the stored value.
+		occurredAt = Objects.requireNonNull(occurredAt, "occurredAt").truncatedTo(ChronoUnit.MICROS);
 	}
 
 	@Override

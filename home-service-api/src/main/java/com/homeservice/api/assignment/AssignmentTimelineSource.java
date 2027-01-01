@@ -8,7 +8,8 @@ import org.springframework.stereotype.Component;
 
 import com.homeservice.api.communications.RecordRef;
 import com.homeservice.api.communications.TimelineSource;
-import com.homeservice.api.shared.access.StaffAccess;
+import com.homeservice.api.identity.MarketPermissions;
+import com.homeservice.api.identity.Permission;
 import com.homeservice.api.shared.market.MarketScope;
 
 /**
@@ -25,16 +26,16 @@ class AssignmentTimelineSource implements TimelineSource {
 
 	private final JdbcClient jdbc;
 
-	private final StaffAccess access;
+	private final MarketPermissions permissions;
 
-	AssignmentTimelineSource(JdbcClient jdbc, StaffAccess access) {
+	AssignmentTimelineSource(JdbcClient jdbc, MarketPermissions permissions) {
 		this.jdbc = jdbc;
-		this.access = access;
+		this.permissions = permissions;
 	}
 
 	@Override
 	public boolean canView(RecordRef record, UUID staffUserId) {
-		return record.recordType().equals(AssignmentLifecycle.RECORD_TYPE) && this.access.holds(VIEW_ASSIGNMENTS)
+		return record.recordType().equals(AssignmentLifecycle.RECORD_TYPE) && this.permissions.staffUserHas(staffUserId, Permission.of(VIEW_ASSIGNMENTS))
 				&& this.jdbc.sql("select count(*) from assignments where market_id = :marketId and id = :id")
 					.param("marketId", MarketScope.require())
 					.param("id", record.recordId())

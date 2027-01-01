@@ -5,8 +5,9 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Component;
 
+import com.homeservice.api.identity.MarketPermissions;
+import com.homeservice.api.identity.Permission;
 import com.homeservice.api.provider.ProviderDirectory;
-import com.homeservice.api.shared.access.StaffAccess;
 
 /**
  * {@code provider.provider} records, checked through the provider module's published directory
@@ -23,16 +24,16 @@ class ProviderTimelineSource implements TimelineSource {
 
 	private final ProviderDirectory providers;
 
-	private final StaffAccess access;
+	private final MarketPermissions permissions;
 
-	ProviderTimelineSource(ProviderDirectory providers, StaffAccess access) {
+	ProviderTimelineSource(ProviderDirectory providers, MarketPermissions permissions) {
 		this.providers = providers;
-		this.access = access;
+		this.permissions = permissions;
 	}
 
 	@Override
 	public boolean canView(RecordRef record, UUID staffUserId) {
-		return record.recordType().equals(PROVIDER) && this.access.holds(VIEW_PROVIDERS)
+		return record.recordType().equals(PROVIDER) && this.permissions.staffUserHas(staffUserId, Permission.of(VIEW_PROVIDERS))
 				&& this.providers.find(record.recordId()).isPresent();
 	}
 

@@ -35,8 +35,12 @@ import jakarta.validation.constraints.Size;
  * Staff's contact panel, follow-up tasks and record timelines in Admin (communications.yaml
  * {@code logAdminContact}, {@code listAdminContacts}, {@code createAdminFollowUpTask},
  * {@code listAdminFollowUpTasks}, {@code completeAdminFollowUpTask}, {@code reassignAdminFollowUpTask}
- * and {@code getAdminRecordTimeline}), in the market named by {@code X-Market}. The permissions are
- * checked first (403), then the request's shape (400), then the record (404).
+ * and {@code getAdminRecordTimeline}), in the market named by {@code X-Market}. Checks, in order:
+ * Spring binds and validates the body and parameters (400 for a malformed body, an unknown field or a
+ * value out of bounds); the caller must be a signed-in staff user (401, 403), {@code X-Market} must name
+ * a market (400), and the caller must hold the operation's permissions (403); then the Idempotency-Key,
+ * record type and cursor are checked (400), then whether the caller may see the record (404), and last
+ * the input's rules (422).
  */
 @RestController
 class ContactLogController {

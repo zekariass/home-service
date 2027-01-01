@@ -93,6 +93,39 @@ class TimelineRecordsTests {
 			.containsExactly(shown);
 	}
 
+	@Test
+	void visibilityIsAskedOncePerTypeForTheNamedStaffUser() {
+		UUID owner = UuidV7.next();
+		List<RecordRef> invoices = IntStream.range(0, 5).mapToObj(i -> RecordRef.of("billing.invoice", UuidV7.next())).toList();
+		RecordRef assignment = RecordRef.of("assignment.assignment", UuidV7.next());
+		List<RecordRef> all = new ArrayList<>(invoices);
+		all.add(assignment);
+		List<RecordRef> asked = new ArrayList<>();
+		List<UUID> askedFor = new ArrayList<>();
+		TimelineSource source = new TimelineSource() {
+
+			@Override
+			public boolean canView(RecordRef record, UUID staffUserId) {
+				asked.add(record);
+				askedFor.add(staffUserId);
+				return record.recordType().equals("billing.invoice");
+			}
+
+			@Override
+			public List<RecordRef> relatedRecords(RecordRef record, int limit) {
+				return all;
+			}
+
+		};
+
+		List<RecordRef> visible = new TimelineRecords(List.of(source)).visibleRelated(OCCURRENCE, owner).records();
+
+		assertThat(visible).containsExactlyElementsOf(invoices.reversed());
+		assertThat(asked).hasSize(2).extracting(RecordRef::recordType)
+			.containsExactlyInAnyOrder("billing.invoice", "assignment.assignment");
+		assertThat(askedFor).containsOnly(owner);
+	}
+
 	/** A source with a fixed answer, which returns at most the limit it is asked for, as sources must. */
 	static final class FixedSource implements TimelineSource {
 

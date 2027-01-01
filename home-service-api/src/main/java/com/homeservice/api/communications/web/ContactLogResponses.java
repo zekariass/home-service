@@ -2,6 +2,7 @@ package com.homeservice.api.communications.web;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -30,7 +31,10 @@ final class ContactLogResponses {
 	private ContactLogResponses() {
 	}
 
-	/** Contract schema {@code RecordType}: the record types a contact, task or timeline names. */
+	/**
+	 * Contract schema {@code RecordType}: the record types a contact, task or timeline names. The one
+	 * list of them: a request naming any other type is a 400, so every stored contact and task has one.
+	 */
 	enum RecordType {
 
 		BOOKING_REQUEST("booking.request"), SCHEDULING_AGREEMENT("scheduling.agreement"),
@@ -49,13 +53,18 @@ final class ContactLogResponses {
 			return this.code;
 		}
 
-		static RecordType of(String code) {
+		static Optional<RecordType> find(String code) {
 			for (RecordType type : values()) {
 				if (type.code.equals(code)) {
-					return type;
+					return Optional.of(type);
 				}
 			}
-			throw new IllegalStateException("Not a contract record type: " + code);
+			return Optional.empty();
+		}
+
+		/** A stored record's type, which a request checked with {@link #find}. */
+		static RecordType of(String code) {
+			return find(code).orElseThrow(() -> new IllegalStateException("Not a contract record type: " + code));
 		}
 
 	}

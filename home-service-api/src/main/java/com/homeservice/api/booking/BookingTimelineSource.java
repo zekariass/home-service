@@ -9,7 +9,8 @@ import org.springframework.stereotype.Component;
 
 import com.homeservice.api.communications.RecordRef;
 import com.homeservice.api.communications.TimelineSource;
-import com.homeservice.api.shared.access.StaffAccess;
+import com.homeservice.api.identity.MarketPermissions;
+import com.homeservice.api.identity.Permission;
 import com.homeservice.api.shared.market.MarketScope;
 
 /**
@@ -27,11 +28,11 @@ class BookingTimelineSource implements TimelineSource {
 
 	private final JdbcClient jdbc;
 
-	private final StaffAccess access;
+	private final MarketPermissions permissions;
 
-	BookingTimelineSource(JdbcClient jdbc, StaffAccess access) {
+	BookingTimelineSource(JdbcClient jdbc, MarketPermissions permissions) {
 		this.jdbc = jdbc;
-		this.access = access;
+		this.permissions = permissions;
 	}
 
 	@Override
@@ -41,7 +42,7 @@ class BookingTimelineSource implements TimelineSource {
 			case BookingRecords.OFFER_VERSION -> "offer_versions";
 			default -> null;
 		};
-		return table != null && this.access.holds(VIEW_REQUESTS) && exists(table, record.recordId());
+		return table != null && this.permissions.staffUserHas(staffUserId, Permission.of(VIEW_REQUESTS)) && exists(table, record.recordId());
 	}
 
 	@Override

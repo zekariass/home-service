@@ -30,8 +30,8 @@ import com.homeservice.api.shared.statemachine.TransitionResult;
 
 /**
  * Follow-up tasks (communications.yaml FOLLOW-UP TASKS; Design §8.3, §8.4): a next action on a
- * record, due at an instant, owned by a staff user who holds
- * {@link ContactLogPermissions#RECORD_CONTACTS}, OPEN until completed. Works in the caller's market
+ * record, due at an instant, owned by an eligible staff user ({@link #ownerEligible}), OPEN until
+ * completed. Works in the caller's market
  * scope. The record's visibility is checked with its module's {@link TimelineSource} (404 otherwise).
  * The next action and the completion note are free text: they stay on the task, and never go into the
  * status history (whose entries carry no reason), the audit log, events or logs. No deadline timer:
@@ -92,7 +92,7 @@ public class FollowUpTaskService {
 			return view(task, zone());
 		}
 		Instant now = this.clock.instant();
-		List<InvalidContactLogInputException.InputError> errors = validate(input, owner, now, "");
+		List<InvalidContactLogInputException.InputError> errors = validate(record, input, owner, now, "");
 		if (!errors.isEmpty()) {
 			throw new InvalidContactLogInputException(errors);
 		}
@@ -104,8 +104,8 @@ public class FollowUpTaskService {
 	 * The problems of a follow-up to create now, with pointers under {@code prefix} (for example
 	 * {@code /followUp}); empty when it can be created.
 	 */
-	List<InvalidContactLogInputException.InputError> validate(NewFollowUp input, UUID owner, Instant now,
-			String prefix) {
+	List<InvalidContactLogInputException.InputError> validate(RecordRef record, NewFollowUp input, UUID owner,
+			Instant now, String prefix) {
 		List<InvalidContactLogInputException.InputError> errors = new ArrayList<>();
 		if (!input.dueAt().isAfter(now)) {
 			errors.add(new InvalidContactLogInputException.InputError(prefix + "/dueAt", "due_in_past"));
@@ -113,10 +113,22 @@ public class FollowUpTaskService {
 		else if (input.dueAt().isAfter(now.plus(ContactLogLimits.FOLLOW_UP_MAX_AHEAD))) {
 			errors.add(new InvalidContactLogInputException.InputError(prefix + "/dueAt", "due_too_far_ahead"));
 		}
-		if (!this.permissions.staffUserHas(owner, ContactLogPermissions.RECORD_CONTACTS)) {
+		if (!ownerEligible(record, owner)) {
 			errors.add(new InvalidContactLogInputException.InputError(prefix + "/ownerId", "owner_not_eligible"));
 		}
 		return errors;
+	}
+
+	/**
+	 * Whether a staff user may own a task on the record, so that it shows in their own list and they can
+	 * work it (communications.yaml FOLLOW-UP TASKS, OWNER): an active staff user holding
+	 * {@link ContactLogPermissions#RECORD_CONTACTS} and {@link ContactLogPermissions#VIEW_CONTACTS} in the
+	 * market, who may see the record.
+	 */
+	boolean ownerEligible(RecordRef record, UUID owner) {
+		return this.permissions.staffUserHas(owner, ContactLogPermissions.RECORD_CONTACTS)
+				&& this.permissions.staffUserHas(owner, ContactLogPermissions.VIEW_CONTACTS)
+				&& this.records.canView(record, owner);
 	}
 
 	/** The task's owner: the one named, or the caller. */
@@ -232,7 +244,7 @@ public class FollowUpTaskService {
 			throw new FollowUpTaskStateConflictException();
 		}
 		requireVersion(task, lockVersion);
-		if (!this.permissions.staffUserHas(ownerId, ContactLogPermissions.RECORD_CONTACTS)) {
+		if (!ownerEligible(RecordRef.of(task.getRecordType(), task.getRecordId()), ownerId)) {
 			throw new InvalidContactLogInputException("/ownerId", "owner_not_eligible");
 		}
 		task.reassign(ownerId, staffUserId, this.clock.instant());

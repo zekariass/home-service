@@ -2,8 +2,10 @@ package com.homeservice.api.communications;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -67,11 +69,18 @@ class TimelineRecords {
 		return new Related(truncated ? List.copyOf(newest.subList(0, max)) : List.copyOf(newest), truncated);
 	}
 
-	/** {@link #related}, keeping only the records the caller may see. */
+	/**
+	 * {@link #related}, keeping only the records the caller may see. Related records come from the
+	 * sources' market-scoped queries, so they exist in the market: whether the caller may see them
+	 * depends on their type only, and is asked once per type, with the newest record of that type.
+	 */
 	Related visibleRelated(RecordRef record, UUID staffUserId) {
 		Related related = related(record);
-		return new Related(related.records().stream().filter(ref -> canView(ref, staffUserId)).toList(),
-				related.truncated());
+		Map<String, Boolean> visibleTypes = new HashMap<>();
+		return new Related(related.records()
+			.stream()
+			.filter(ref -> visibleTypes.computeIfAbsent(ref.recordType(), type -> canView(ref, staffUserId)))
+			.toList(), related.truncated());
 	}
 
 }

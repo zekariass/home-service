@@ -8,7 +8,8 @@ import org.springframework.stereotype.Component;
 
 import com.homeservice.api.communications.RecordRef;
 import com.homeservice.api.communications.TimelineSource;
-import com.homeservice.api.shared.access.StaffAccess;
+import com.homeservice.api.identity.MarketPermissions;
+import com.homeservice.api.identity.Permission;
 import com.homeservice.api.shared.market.MarketScope;
 
 /**
@@ -28,11 +29,11 @@ class SchedulingTimelineSource implements TimelineSource {
 
 	private final JdbcClient jdbc;
 
-	private final StaffAccess access;
+	private final MarketPermissions permissions;
 
-	SchedulingTimelineSource(JdbcClient jdbc, StaffAccess access) {
+	SchedulingTimelineSource(JdbcClient jdbc, MarketPermissions permissions) {
 		this.jdbc = jdbc;
-		this.access = access;
+		this.permissions = permissions;
 	}
 
 	@Override
@@ -43,7 +44,7 @@ class SchedulingTimelineSource implements TimelineSource {
 			case SchedulingRecords.CHANGE_REQUEST -> "change_requests";
 			default -> null;
 		};
-		return table != null && this.access.holds(VIEW_AGREEMENTS)
+		return table != null && this.permissions.staffUserHas(staffUserId, Permission.of(VIEW_AGREEMENTS))
 				&& this.jdbc.sql("select count(*) from " + table + " where market_id = :marketId and id = :id")
 					.param("marketId", MarketScope.require())
 					.param("id", record.recordId())

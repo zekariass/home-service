@@ -19,10 +19,12 @@ import java.util.UUID;
 public interface TimelineSource {
 
 	/**
-	 * Whether the signed-in staff user may see the record: it exists in the current market, and the
-	 * user holds the owning module's view permission for it there. False for a record type this source
-	 * does not own.
-	 * @param staffUserId the signed-in staff user, whose permissions are checked in the current market
+	 * Whether the staff user may see the record: it exists in the current market, and the user, an
+	 * active staff user, holds the owning module's view permission for it there. False for a record type
+	 * this source does not own. The user is named, not taken from the sign-in: it is the caller for a
+	 * request, and the new owner when a follow-up task is given to someone (identity's
+	 * {@code MarketPermissions.staffUserHas}).
+	 * @param staffUserId the staff user whose permissions are checked in the current market
 	 */
 	boolean canView(RecordRef record, UUID staffUserId);
 

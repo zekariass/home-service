@@ -1,6 +1,7 @@
 package com.homeservice.api.communications;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -17,7 +18,8 @@ public record NewFollowUp(String nextAction, Instant dueAt, @Nullable UUID owner
 
 	public NewFollowUp {
 		Objects.requireNonNull(nextAction, "nextAction");
-		Objects.requireNonNull(dueAt, "dueAt");
+		// Stored as PostgreSQL timestamptz, to the microsecond: a retry is compared with the stored value.
+		dueAt = Objects.requireNonNull(dueAt, "dueAt").truncatedTo(ChronoUnit.MICROS);
 	}
 
 	@Override

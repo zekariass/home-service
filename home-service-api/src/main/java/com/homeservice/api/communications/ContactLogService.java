@@ -175,8 +175,8 @@ public class ContactLogService {
 		}
 		NewFollowUp followUp = input.followUp();
 		if (followUp != null) {
-			errors.addAll(this.followUps.validate(followUp, FollowUpTaskService.ownerOf(followUp, staffUserId), now,
-					"/followUp"));
+			errors.addAll(this.followUps.validate(input.record(), followUp,
+					FollowUpTaskService.ownerOf(followUp, staffUserId), now, "/followUp"));
 		}
 		return errors;
 	}
