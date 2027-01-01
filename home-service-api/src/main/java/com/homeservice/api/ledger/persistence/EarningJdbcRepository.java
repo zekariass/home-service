@@ -335,13 +335,14 @@ public class EarningJdbcRepository {
 	/**
 	 * The calendar months in {@code zone} (their first days, newest first) in which the ledger
 	 * posted at least one line of the provider's pay statement in one currency: an accrual or
-	 * reversal of their earnings ({@link #postings}) or a tip ({@link #tips}), posted before
-	 * {@code before} if given; at most {@code limit}.
+	 * reversal of their earnings ({@link #postings}), a tip ({@link #tips}) or a payout item confirmed
+	 * PAID (recorded at its {@code paid_at}), before {@code before} if given; at most {@code limit}.
 	 * @param zone an IANA time zone (markets store one)
 	 */
 	public List<LocalDate> monthsWithLines(UUID marketId, UUID providerId, String currency, ZoneId zone,
 			@Nullable Instant before, int limit) {
 		String beforeCondition = (before != null) ? " and t.posted_at < :before" : "";
+		String paidBeforeCondition = (before != null) ? " and i.paid_at < :before" : "";
 		Map<String, Object> params = new LinkedHashMap<>();
 		params.put("marketId", marketId);
 		params.put("providerId", providerId);
@@ -365,8 +366,13 @@ public class EarningJdbcRepository {
 				  join ledger_accounts a on a.id = e.account_id and a.market_id = e.market_id
 				  where t.market_id = :marketId and t.posting_rule = 'tip-received' and e.side = 'CREDIT'
 				    and a.account_type = 'TIPS_PAYABLE' and a.holder_id = :providerId and a.currency = :currency%1$s
+				  union
+				  select cast(date_trunc('month', i.paid_at at time zone :zone) as date)
+				  from ledger_payout_items i
+				  where i.market_id = :marketId and i.provider_id = :providerId and i.currency = :currency
+				    and i.status = 'PAID'%2$s
 				) periods
-				order by period_start desc limit :limit""".formatted(beforeCondition))
+				order by period_start desc limit :limit""".formatted(beforeCondition, paidBeforeCondition))
 			.params(params)
 			.query(LocalDate.class)
 			.list();

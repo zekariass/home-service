@@ -205,7 +205,7 @@ final class LedgerResponses {
 	record PayStatementLineResponse(PayStatementLineKind kind, Instant recordedAt, MoneyAmount amount,
 			@Nullable UUID earningId, @Nullable EarningReferenceResponse reference, @Nullable UUID occurrenceId,
 			@Nullable Instant workCompletedAt, @Nullable List<EarningLineResponse> lines, @Nullable MoneyAmount gross,
-			@Nullable MoneyAmount withheld, @Nullable UUID tipShareId) {
+			@Nullable MoneyAmount withheld, @Nullable UUID tipShareId, @Nullable UUID payoutItemId) {
 
 		static PayStatementLineResponse from(PayStatementLineView line, CurrencyDefinitions currencies) {
 			EarningView earning = line.earning();
@@ -217,7 +217,8 @@ final class LedgerResponses {
 					(earning != null) ? earning.workCompletedAt() : null,
 					(accrual && earning != null) ? EarningLineResponse.from(earning, currencies) : null,
 					(accrual && earning != null) ? money(earning.gross(), currencies) : null,
-					(line.withheld() != null) ? money(line.withheld(), currencies) : null, line.tipShareId());
+					(line.withheld() != null) ? money(line.withheld(), currencies) : null, line.tipShareId(),
+					line.payoutItemId());
 		}
 
 	}

@@ -23180,7 +23180,7 @@ export interface components {
          * @enum {string}
          */
         PayStatementStatus: "OPEN" | "CLOSED";
-        /** @description The statement's totals, in its currency. `net = gross - withheld + reversed + tips`, and it is the sum of every line's `amount`. */
+        /** @description The statement's totals, in its currency. `net = gross - withheld + reversed + tips`, and it is the sum of every line's `amount` except PAYOUT lines: a statement's net is what was earned in the period, and a payout pays what was earned before (file header, PAYOUTS, PAY STATEMENT). */
         PayStatementTotals: {
             /** @description The gross pay of the earnings recorded in the period. */
             gross: components["schemas"]["MoneyAmount"];
@@ -23214,10 +23214,10 @@ export interface components {
             /** @description Pass it as `cursor` for the next page. Absent on the last page. */
             nextCursor?: string;
         };
-        /** @description One change to what the provider is owed, recorded in the period (file header, PAY STATEMENTS). EARNING: an earning recorded, with its breakdown; `amount` is its net. EARNING_REVERSED: an earning reversed, possibly from an earlier period; `amount` is minus its net. TIP: a tip share received; TIP_REFUNDED: a tip share refunded before payout, a negative amount. P1.F2 adds PAYOUT: clients skip a `kind` they do not know. */
+        /** @description One change to what the provider is owed, recorded in the period (file header, PAY STATEMENTS). EARNING: an earning recorded, with its breakdown; `amount` is its net. EARNING_REVERSED: an earning reversed, possibly from an earlier period; `amount` is minus its net. TIP: a tip share received; TIP_REFUNDED: a tip share refunded before payout, a negative amount. PAYOUT: a payout item confirmed PAID (file header, PAYOUTS, PAY STATEMENT), recorded at its `paidAt`; `amount` is what it paid, positive, and it is not part of `totals.net`. Clients skip a `kind` they do not know. */
         PayStatementLine: {
             /** @enum {string} */
-            kind: "EARNING" | "EARNING_REVERSED" | "TIP" | "TIP_REFUNDED";
+            kind: "EARNING" | "EARNING_REVERSED" | "TIP" | "TIP_REFUNDED" | "PAYOUT";
             /**
              * Format: date-time
              * @description When the ledger recorded it; this decides its period.
@@ -23251,6 +23251,11 @@ export interface components {
              * @description For TIP and TIP_REFUNDED.
              */
             tipShareId?: string;
+            /**
+             * Format: uuid
+             * @description For PAYOUT, the payout item (MyPayout `id`).
+             */
+            payoutItemId?: string;
         };
         /** @description A pay statement with every line, in the order recorded, and its totals. */
         PayStatement: {

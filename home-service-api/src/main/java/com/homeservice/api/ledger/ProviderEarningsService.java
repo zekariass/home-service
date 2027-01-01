@@ -20,6 +20,8 @@ import org.springframework.transaction.annotation.Transactional;
 import com.homeservice.api.ledger.persistence.EarningJdbcRepository;
 import com.homeservice.api.ledger.persistence.EarningJdbcRepository.EarningPosting;
 import com.homeservice.api.ledger.persistence.EarningJdbcRepository.TipPosting;
+import com.homeservice.api.ledger.persistence.PayoutJdbcRepository;
+import com.homeservice.api.ledger.persistence.PayoutJdbcRepository.PaidItem;
 import com.homeservice.api.markets.MarketService;
 import com.homeservice.api.markets.MarketView;
 import com.homeservice.api.provider.ProviderDirectory;
@@ -35,8 +37,9 @@ import com.homeservice.api.shared.money.Money;
  * and for staff, who read any provider's statements in the market.
  * <p>
  * A pay statement is built from the immutable ledger entries each time it is read: every accrual
- * and reversal of the provider's earnings and every tip credited to them, in the market's currency,
- * in the period in which the ledger recorded it. A CLOSED period's statement therefore never
+ * and reversal of the provider's earnings, every tip credited to them and every payout item of
+ * theirs confirmed PAID (a PAYOUT line, not part of the net), in the market's currency, in the
+ * period in which the ledger recorded it. A CLOSED period's statement therefore never
  * changes.
  * <p>
  * OPEN-QUESTION: (P1.F0-C, ledger.yaml Q6) the statement period. Placeholder: the calendar month in
@@ -54,6 +57,8 @@ public class ProviderEarningsService {
 
 	private final EarningJdbcRepository earnings;
 
+	private final PayoutJdbcRepository payouts;
+
 	private final LedgerService ledger;
 
 	private final ProviderSelfService providers;
@@ -68,10 +73,11 @@ public class ProviderEarningsService {
 
 	private final Clock clock;
 
-	ProviderEarningsService(EarningJdbcRepository earnings, LedgerService ledger, ProviderSelfService providers,
+	ProviderEarningsService(EarningJdbcRepository earnings, PayoutJdbcRepository payouts, LedgerService ledger, ProviderSelfService providers,
 			ProviderDirectory directory, MarketService markets, CurrencyDefinitions currencies,
 			LedgerProperties properties, Clock clock) {
 		this.earnings = earnings;
+		this.payouts = payouts;
 		this.ledger = ledger;
 		this.providers = providers;
 		this.directory = directory;
@@ -158,8 +164,11 @@ public class ProviderEarningsService {
 		List<EarningBalanceView> balances = new ArrayList<>();
 		for (String currency : this.earnings.currenciesOf(marketId, providerId)) {
 			ProviderBalancesView owed = this.ledger.providerBalances(providerId, currency);
-			Money paid = this.earnings.paidNet(marketId, providerId, currency,
-					this.currencies.require(currency).exponent());
+			int exponent = this.currencies.require(currency).exponent();
+			// What has been paid out to date: the PAID earnings' net and the PAID items' tips
+			// (ledger.yaml PROVIDERS, BALANCES).
+			Money paid = this.earnings.paidNet(marketId, providerId, currency, exponent)
+				.plus(this.payouts.paidTips(marketId, providerId, currency, exponent));
 			balances.add(new EarningBalanceView(currency, owed.pending(), owed.available(), owed.inPayout(),
 					owed.tips(), paid));
 		}
@@ -220,6 +229,9 @@ public class ProviderEarningsService {
 				}
 				case EARNING_REVERSED -> reversed = reversed.plus(line.amount());
 				case TIP, TIP_REFUNDED -> tips = tips.plus(line.amount());
+				// Not part of the net: a payout pays what was earned before (ledger.yaml PAY STATEMENT).
+				case PAYOUT -> {
+				}
 			}
 		}
 		LocalDate next = periods.next(periodStart);
@@ -236,13 +248,17 @@ public class ProviderEarningsService {
 			EarningView earning = posting.earning();
 			lines.add(posting.reversal()
 					? new PayStatementLineView(PayStatementLineKind.EARNING_REVERSED, posting.postedAt(),
-							earning.net().negate(), earning, earning.withheld().negate(), null)
+							earning.net().negate(), earning, earning.withheld().negate(), null, null)
 					: new PayStatementLineView(PayStatementLineKind.EARNING, posting.postedAt(), earning.net(), earning,
-							earning.withheld(), null));
+							earning.withheld(), null, null));
 		}
 		for (TipPosting tip : this.earnings.tips(marketId, providerId, currency, exponent, from, to)) {
 			lines.add(new PayStatementLineView(PayStatementLineKind.TIP, tip.postedAt(), tip.amount(), null, null,
-					tip.referenceId()));
+					tip.referenceId(), null));
+		}
+		for (PaidItem paid : this.payouts.paidItems(marketId, providerId, currency, exponent, from, to)) {
+			lines.add(new PayStatementLineView(PayStatementLineKind.PAYOUT, paid.paidAt(), paid.amount(), null, null,
+					null, paid.id()));
 		}
 		lines.sort(java.util.Comparator.comparing(PayStatementLineView::recordedAt));
 		return lines;

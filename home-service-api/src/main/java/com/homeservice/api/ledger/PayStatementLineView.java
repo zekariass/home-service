@@ -19,9 +19,11 @@ import com.homeservice.api.shared.money.Money;
  * @param earning for EARNING and EARNING_REVERSED, the earning
  * @param withheld for EARNING, the tax withheld; for EARNING_REVERSED, minus the tax handed back
  * @param tipShareId for TIP, the tip share
+ * @param payoutItemId for PAYOUT, the payout item paid
  */
 public record PayStatementLineView(PayStatementLineKind kind, Instant recordedAt, Money amount,
-		@Nullable EarningView earning, @Nullable Money withheld, @Nullable UUID tipShareId) {
+		@Nullable EarningView earning, @Nullable Money withheld, @Nullable UUID tipShareId,
+		@Nullable UUID payoutItemId) {
 
 	public PayStatementLineView {
 		Objects.requireNonNull(kind, "kind");
