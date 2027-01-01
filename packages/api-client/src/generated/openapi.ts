@@ -9296,7 +9296,7 @@ export interface paths {
         put?: never;
         /**
          * Start the next version of a settings section as a draft (staff)
-         * @description Starts the next version of the section as a DRAFT with its whole content (usually the version in effect, edited). The content's `section` must be the path's (422 `section_mismatch`). The backend validates it against the market and the platform reference data, a module section against its owning module (422, each problem with its pointer, for example `unknown_currency`, `unknown_language`, `unknown_time_zone`, `unknown_numbering_region`, `unknown_adapter` (no adapter of that code in this cell), `adapter_kind_mismatch`, `unknown_gateway` (a route naming no gateway of the section), `duplicate_code`, `currency_mismatch` (an amount not in the market's currency), `rounding_not_aligned`, `language_not_enabled` (a text in a language the market does not have), `invalid_rule` (a holiday rule naming no day), `overlapping_hours`, `not_supported` (Q11), `fixed_when_live` and `fixed_when_issued` (Q3)). Missing translations and unset secrets are not refused here: the Market Pack shows them. The section has at most one open version: another is 409 `config-version-conflict`. Nothing changes until a version is published. Idempotency-Key required. Staff: `markets.manage-setup` and `markets.view-setup` in the market.
+         * @description Starts the next version of the section as a DRAFT with its whole content (usually the version in effect, edited). The content's `section` must be the path's (422 `section_mismatch`). The backend validates it against the market and the platform reference data, a module section against its owning module (422, each problem with its pointer, for example `unknown_currency`, `unknown_language`, `unknown_time_zone`, `unknown_numbering_region`, `unknown_adapter` (no adapter of that code in this cell), `adapter_kind_mismatch`, `unknown_gateway` (a route naming no gateway of the section), `duplicate_code`, `currency_mismatch` (an amount not in the market's currency), `rounding_not_aligned`, `language_not_enabled` (a text in a language the market does not have), `invalid_rule` (a holiday rule naming no day), `overlapping_hours`, `not_supported` (Q11), `fixed_when_live` and `fixed_when_issued` (Q3)). Missing translations and unset secrets are not refused here: the Market Pack shows them. The section has at most one open version: another is 409 `config-version-conflict`. Nothing changes until a version is published. Idempotency-Key required. Staff: `markets.manage-setup` and `markets.view-setup` in the market. PROVISIONAL (P1.Y1-2a, fail closed): the content of `tax`, `invoice-numbering`, `payments`, `payouts` and `messaging` is not validated yet, so a draft of those sections is refused with 422 `not_supported` at `/content/section` until their validation is built (P1.Y1-2b). A `general` version keeps the market's name, currency, languages, default language and time zone as the market has them (422 `not_supported` at the field otherwise) until the market's record follows the `general` version in effect (Follow-ups); on a LIVE market a different `defaultCurrency` is 422 `fixed_when_live` (Q3, decided: the currency and the code never change).
          */
         post: operations["createAdminMarketSettingsDraft"];
         delete?: never;
@@ -21437,6 +21437,7 @@ export interface components {
             kind: "ADAPTER" | "SECRET";
             /** @description The adapter's code, or the secret's name (and `#keyId` when one is given). */
             name: string;
+            /** @description PROVISIONAL (P1.Y1-2a). OPEN-QUESTION: https://github.com/zekariass/home-service/pull/124. False for every reference until the cell's secrets-manager port and adapter registry can answer (fail closed: nothing is reported present that was not checked). */
             available: boolean;
         };
         /** @description One version of a settings section (AdminMarketSettingsVersionSummary) with its content and the availability of every adapter and secret it names. */
@@ -43900,6 +43901,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
         };
     };
     cancelAdminMarketSettingsVersion: {
@@ -43962,6 +43964,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
         };
     };
     listAdminCities: {
