@@ -394,7 +394,7 @@ public class StaffingService {
 								case PROVIDER_WITHDREW, PROVIDER_OFFBOARDED ->
 									attention.add(StaffingAttention.PROVIDER_WITHDREW);
 								// A revocation left it open: staff see why (support.yaml Q9).
-								case PROVIDER_NOT_ELIGIBLE, SAFEGUARDING_REVOKED ->
+								case PROVIDER_NOT_ELIGIBLE, SAFEGUARDING_REVOKED, FIRST_VISIT_REVIEW_OVERDUE ->
 									attention.add(StaffingAttention.PROVIDER_NOT_ELIGIBLE);
 								case PROVIDER_SUSPENDED -> attention.add(StaffingAttention.PROVIDER_SUSPENDED);
 								case OCCURRENCE_RETIMED -> attention.add(StaffingAttention.OCCURRENCE_RETIMED);

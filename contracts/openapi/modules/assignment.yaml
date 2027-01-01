@@ -3731,12 +3731,21 @@ components:
         RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED. CANCELLED:
         WITHDRAWN_BY_STAFF, OCCURRENCE_ENDED, OCCURRENCE_RETIMED (a plan change moved the visit),
         AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED,
-        SLOT_REMOVED, SAFEGUARDING_REVOKED. RELEASED: RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED,
-        OCCURRENCE_ENDED, PROVIDER_OFFBOARDED, SAFEGUARDING_REVOKED. SAFEGUARDING_REVOKED: the
+        SLOT_REMOVED, SAFEGUARDING_REVOKED, FIRST_VISIT_REVIEW_OVERDUE. RELEASED: RELEASED_BY_STAFF,
+        PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, PROVIDER_OFFBOARDED, SAFEGUARDING_REVOKED,
+        FIRST_VISIT_REVIEW_OVERDUE. SAFEGUARDING_REVOKED: the
         officer revoked the provider's meet-and-greet with the household, and the provider's pending
-        work and accepted work of visits that have not begun with that household ended [system]; the
-        visits stay, for staff to staff again (support.yaml Q9, P1.S1-1; OPEN-QUESTION).
-      enum: [PROVIDER_DECLINED, RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED, WITHDRAWN_BY_STAFF, RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, OCCURRENCE_RETIMED, AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED, SLOT_REMOVED, SAFEGUARDING_REVOKED]
+        work and accepted work of visits that have not begun with that household ended [system]; or
+        the provider's safeguarding clearance lapsed by time (a check or training past its
+        re-verification date), and their pending work and accepted enhanced-tier work of visits
+        from the lapse date on, with every household, ended [system]. The visits stay, for staff to
+        staff again (support.yaml, IMPLEMENTATION STATUS P1.S1-1 and P1.S1-2).
+        FIRST_VISIT_REVIEW_OVERDUE: a first-visit review of the provider with the household was
+        still not done at its block time (support.yaml Q7), and the provider's pending work and
+        accepted work of visits that have not begun with that household in the category ended
+        [system]; the visits stay, for staff to staff again (decided 2027-01-01, following the
+        owner's lapse decision).
+      enum: [PROVIDER_DECLINED, RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED, WITHDRAWN_BY_STAFF, RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, OCCURRENCE_RETIMED, AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED, SLOT_REMOVED, SAFEGUARDING_REVOKED, FIRST_VISIT_REVIEW_OVERDUE]
     StaffEndReasonCode:
       type: string
       description: >-
@@ -3837,7 +3846,8 @@ components:
         open after the provider withdrew or was offboarded. PROVIDER_NOT_ELIGIBLE,
         PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE: the ACCEPTED provider's
         situation changed (Q7, Q16); PROVIDER_NOT_ELIGIBLE also shows on a slot left open by a
-        revoked meet-and-greet (end reason SAFEGUARDING_REVOKED). HOLD_CONVERSION_FAILED: a booking hold could not become an
+        revoked meet-and-greet, a lapsed clearance (end reason SAFEGUARDING_REVOKED) or an overdue
+        first-visit review (FIRST_VISIT_REVIEW_OVERDUE). HOLD_CONVERSION_FAILED: a booking hold could not become an
         offer (Q10). OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED: an enhanced-tier
         override. REPLACEMENT_DECLINED: a replacement offer was declined or expired; the current
         provider stays. OCCURRENCE_RETIMED: a plan change moved the visit and its pending offers

@@ -374,7 +374,7 @@ public class CandidateSearch {
 			return null;
 		}
 		return SafeguardingGate.blocker(this.safeguarding
-			.verdicts(needed.serviceCode(), needed.recordedRiskTierCode(), needed.customerId(), needed.forPlacement(),
+			.verdictsForNewWork(needed.serviceCode(), needed.recordedRiskTierCode(), needed.customerId(), needed.forPlacement(),
 					List.of(assessment.providerId()))
 			.get(assessment.providerId()));
 	}
@@ -809,7 +809,7 @@ public class CandidateSearch {
 		// The safeguarding clearance of every provider, for the household (support.yaml CLEARANCE),
 		// fail-closed: asked in one call for the whole search.
 		Map<UUID, SafeguardingClearanceSource.Verdict> clearance = enhanced
-				? this.safeguarding.verdicts(target.service().code(), target.summary().riskTierCode(),
+				? this.safeguarding.verdictsForNewWork(target.service().code(), target.summary().riskTierCode(),
 						target.customerId(), target.forPlacement(), ids) : Map.of();
 		List<String> languages = query.languageCodes().isEmpty() ? target.recordedLanguages() : query.languageCodes();
 

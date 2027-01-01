@@ -498,7 +498,7 @@ public class MeetAndGreetService {
 	}
 
 	/** A note of only spaces, or with a NUL character, is refused (support.yaml STAFF NOTES). */
-	private static void checkNote(@Nullable String note, String pointer) {
+	static void checkNote(@Nullable String note, String pointer) {
 		if (note != null && (note.isBlank() || note.indexOf('\u0000') >= 0)) {
 			throw invalid("The note is not valid.", pointer, "invalid");
 		}
@@ -671,16 +671,9 @@ public class MeetAndGreetService {
 						new MeetAndGreetView.StaffAction(Objects.requireNonNull(found.getRevokedBy()),
 								Objects.requireNonNull(found.getRevokedAt()),
 								latestNote(recordNotes, SafeguardingStaffNoteKind.REVOCATION)));
-		List<MeetAndGreetView.StatusChange> changes = timeline.stream()
-			.map(entry -> new MeetAndGreetView.StatusChange(entry.previousStatus(), entry.newStatus(),
-					(entry.actor().type() == ActorType.STAFF) ? "STAFF" : "SYSTEM",
-					(entry.actor().type() == ActorType.STAFF) ? UUID.fromString(entry.actor().id()) : null,
-					entry.reason(), entry.occurredAt()))
-			.toList();
-		List<MeetAndGreetView.StaffNote> shown = withNotes ? recordNotes.stream()
-			.map(note -> new MeetAndGreetView.StaffNote(note.id(), SafeguardingStaffNoteKind.valueOf(note.getKind()),
-					note.getText(), note.getStaffId(), note.getWrittenAt()))
-			.toList() : null;
+		List<MeetAndGreetView.StatusChange> changes = timeline.stream().map(MeetAndGreetService::change).toList();
+		List<MeetAndGreetView.StaffNote> shown = withNotes
+				? recordNotes.stream().map(MeetAndGreetService::staffNote).toList() : null;
 		UUID schedulingNote = recordNotes.stream()
 			.filter(note -> note.getKind().equals(SafeguardingStaffNoteKind.SCHEDULING.name()))
 			.map(SafeguardingStaffNoteEntity::id)
@@ -696,7 +689,19 @@ public class MeetAndGreetService {
 				found.getVersion());
 	}
 
-	private static @Nullable UUID latestNote(List<SafeguardingStaffNoteEntity> recordNotes,
+	/** One StatusHistory row as staff see it: codes only, the staff member's ID, or the system. */
+	static MeetAndGreetView.StatusChange change(StatusHistoryEntry entry) {
+		boolean staff = entry.actor().type() == ActorType.STAFF;
+		return new MeetAndGreetView.StatusChange(entry.previousStatus(), entry.newStatus(), staff ? "STAFF" : "SYSTEM",
+				staff ? UUID.fromString(entry.actor().id()) : null, entry.reason(), entry.occurredAt());
+	}
+
+	static MeetAndGreetView.StaffNote staffNote(SafeguardingStaffNoteEntity note) {
+		return new MeetAndGreetView.StaffNote(note.id(), SafeguardingStaffNoteKind.valueOf(note.getKind()),
+				note.getText(), note.getStaffId(), note.getWrittenAt());
+	}
+
+	static @Nullable UUID latestNote(List<SafeguardingStaffNoteEntity> recordNotes,
 			SafeguardingStaffNoteKind kind) {
 		UUID latest = null;
 		for (SafeguardingStaffNoteEntity note : recordNotes) {
