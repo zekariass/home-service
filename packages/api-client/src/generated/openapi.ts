@@ -10710,6 +10710,251 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/provider/payout-channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the payout channels the signed-in provider can be paid through
+         * @description The market's ENABLED payout channels (markets.yaml `payouts` settings), in their configured order, with their names in the market's languages and the institutions (banks or wallet providers) the channel's adapter pays to, for choosing a payout method (file header, PAYOUTS). Adapters and credentials are never shown. A market with none returns an empty list. Providers only (403 for customer and staff tokens).
+         */
+        get: operations["listMyPayoutChannels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/payout-methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in provider's payout methods
+         * @description The signed-in provider's payout methods in the market: the ACTIVE one first, then those it replaced, newest first (file header, PAYOUT METHOD STATES). Account numbers are masked (`accountNumberEnding`). Providers only (403 for customer and staff tokens).
+         */
+        get: operations["listMyPayoutMethods"];
+        put?: never;
+        /**
+         * Add a payout method for the signed-in provider
+         * @description Adds the account the provider wants to be paid to, on one of the market's ENABLED payout channels, and makes it their ACTIVE payout method; the previous ACTIVE one becomes REPLACED in the same transaction (file header, PAYOUT METHOD STATES). Items already in a batch keep their destination. A sensitive action (Design §15.10): without a fresh step-up, 401 `urn:home-service:problem:step-up-required`; verify with identity's step-up and send the same request again. The account number is never returned: the response shows its last four characters (file header, ACCOUNT NUMBERS ARE SENSITIVE). Not verified by staff (P1.F2-C Q6). A retry with the same `Idempotency-Key` returns the first answer. Providers only (403 for customer and staff tokens). 422 codes: `/channelCode` `unknown_channel` (no ENABLED channel has this code); `/institutionCode` `institution_required`, `unknown_institution`; `/accountNumber` `invalid` (the channel's adapter does not accept its format); `/accountName` `required`.
+         */
+        post: operations["addMyPayoutMethod"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/payouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in provider's payouts
+         * @description The signed-in provider's payouts (their payout items) in the market, newest first (by creation, then ID), optionally only those in the given states: what each pays, where it goes (masked), and its progress (file header, PAYOUTS, PROVIDERS). The batch, its maker and checker are not shown. Providers only (403 for customer and staff tokens).
+         */
+        get: operations["listMyPayouts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payout-batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List payout batches in the market (staff)
+         * @description Payout batches in the market named by `X-Market` (400 without the header), newest first (by creation, then ID), optionally only those in the given states or of one channel. Staff: `ledger.view-payouts` in that market.
+         */
+        get: operations["listAdminPayoutBatches"];
+        put?: never;
+        /**
+         * Create a payout batch for a channel and period (maker)
+         * @description The maker's batch: one item per provider whose ACTIVE payout method is on the channel, with their AVAILABLE, unheld earnings whose work was completed on or before `periodEnd` and the tips owed to them by then (file header, CREATING A BATCH). Every earning taken moves AVAILABLE -add-to-payout-> IN_PAYOUT in the same transaction. The batch is PENDING_APPROVAL and is paid only once another staff member approves it (`decideAdminPayoutBatch`; P1.F2-C Q1: every batch, whatever its total). Providers below `minimumPayout` (P1.F2-C Q3) are left out. Audited. A retry with the same `Idempotency-Key` returns the first answer. Staff: `ledger.create-payout-batches` and `ledger.view-payouts` in the market named by `X-Market`. 422 codes: `/channelCode` `unknown_channel` (no ENABLED channel has this code); `/periodEnd` `in_future`, `nothing_to_pay` (no provider has anything to pay on the channel).
+         */
+        post: operations["createAdminPayoutBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payout-batches/{batchId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the payout batch. */
+                batchId: components["parameters"]["PayoutBatchId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a payout batch with its totals (staff)
+         * @description One payout batch in the market named by `X-Market`: its state, channel, period, maker and checker, totals by outcome and `lockVersion` (send it with a change). Its items are `listAdminPayoutBatchItems`. Staff: `ledger.view-payouts` in that market.
+         */
+        get: operations["getAdminPayoutBatch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payout-batches/{batchId}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the payout batch. */
+                batchId: components["parameters"]["PayoutBatchId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a payout batch's items (staff)
+         * @description The batch's items, one per provider, ordered by ID, optionally only those in the given states: each with its amount, the earnings and tip shares it pays, its masked destination and its result (file header, PAYOUT ITEM STATES). Staff: `ledger.view-payouts` in the market named by `X-Market`.
+         */
+        get: operations["listAdminPayoutBatchItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payout-batches/{batchId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the payout batch. */
+                batchId: components["parameters"]["PayoutBatchId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or reject a payout batch (checker)
+         * @description The checker's decision on a PENDING_APPROVAL batch (file header, MAKER-CHECKER). APPROVE: PENDING_APPROVAL -approve-> APPROVED; for a channel paid through its adapter, the transfers are requested after the decision commits (PAYING AN APPROVED BATCH). REJECT, with a note: PENDING_APPROVAL -reject-> REJECTED, every item CANCELLED and every earning in it IN_PAYOUT -payout-failed-> AVAILABLE, in one transaction. Audited. Only this operation decides the batch: identity's `decideApproval` answers 409 for its mirror (ONE DECISION CHANNEL). The checker holds `ledger.approve-payout-batches` and `ledger.view-payouts` in the market named by `X-Market` and did not create the batch (403 otherwise). The `lockVersion` is the one they reviewed, so a change since is a 409 `concurrent-change`; a batch not PENDING_APPROVAL is a 409 `payout-state-conflict`. 422 codes: `/note` `note_required` (a rejection needs a note).
+         */
+        post: operations["decideAdminPayoutBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payout-batches/{batchId}/bank-file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the payout batch. */
+                batchId: components["parameters"]["PayoutBatchId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export an approved batch's bank file (staff)
+         * @description The bank file of an APPROVED or PROCESSING batch on a BANK_FILE channel, in the format the market sets for the channel (file header, THE BANK FILE; P1.F2-C Q5: ILLUSTRATIVE CSV). The first export starts the batch (APPROVED -start-> PROCESSING) and makes every PENDING item SENT, and raises `lockVersion`; a later export, while PROCESSING, returns the same items again and changes nothing. The file holds full account numbers and names: it is answered with `Cache-Control: no-store`, never stored by the API, and every export is audited without its content (EXPORT). A batch on another kind of channel, or in another state, is a 409 `payout-state-conflict`; a stale `lockVersion` a 409 `concurrent-change`. Staff: `ledger.pay-payout-batches` and `ledger.view-payouts` in the market named by `X-Market`.
+         */
+        post: operations["exportAdminPayoutBatchBankFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payout-batches/{batchId}/bank-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the payout batch. */
+                batchId: components["parameters"]["PayoutBatchId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload the bank's result for a batch (staff)
+         * @description The bank's result file for a PROCESSING batch on a BANK_FILE channel, in the result format the market sets (file header, THE BANK FILE, RESULTS; P1.F2-C Q5). Each line names a SENT item by its `reference`: PAID applies SENT -confirm-paid-> PAID (its earnings PAID, its tips paid out); FAILED applies SENT -fail-> FAILED (its earnings AVAILABLE again, its tips owed again). Applied as a whole or not at all; a line for an item already final with the same outcome is skipped, so the same file twice changes nothing. The batch is COMPLETED when its last item is final. Not approved by a second person (P1.F2-C Q7); audited without the file's content. A batch on another kind of channel, or not PROCESSING, is a 409 `payout-state-conflict`. Staff: `ledger.pay-payout-batches` and `ledger.view-payouts` in the market named by `X-Market`. 422 codes, at `/content`: `unreadable_file` (not the market's result format), `unknown_item` (a reference that is not an item of this batch), `duplicate_item`, `item_not_sent` (a PENDING item), `outcome_conflict` (a final item with another outcome), `unknown_failure_code`.
+         */
+        post: operations["uploadAdminPayoutBatchBankResults"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/payout-methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a provider's payout methods (staff)
+         * @description The provider's payout methods in the market named by `X-Market`, as the provider sees them (`listMyPayoutMethods`): the ACTIVE one first, account numbers masked. A provider with none gets an empty list; a provider that does not exist in the market is answered with 404. Staff: `ledger.view-payouts` in that market.
+         */
+        get: operations["listAdminProviderPayoutMethods"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payouts/webhooks/{adapter}/{marketCode}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a payout adapter's webhook
+         * @description Where a payout channel's adapter sends the results of its transfers (file header, RECONCILIATION; Design §10.2, §15.8). Public: the adapter's signature authenticates the request instead of an access token. It follows billing's `receivePaymentWebhook` in every check and answer (its description has them, in order): 415, 404 for a market that does not use the adapter in an ENABLED payout channel, 413, 401 for a bad signature or a replay, 400, and 409 for an event ID used for another market. The body and signature header are the adapter's own; the fake payout adapter (local development and tests only) signs as the fake gateway does (`Fake-Signature`), with the market's payout signing secret. The request is answered 204 once it is stored in the webhook inbox (source `payout:<adapter>`, account fields redacted), and is processed later. An event is only told, never proof: processing asks the adapter, server-side, for the transfer's status before an item becomes PAID or FAILED, and an event for an item already final changes nothing.
+         */
+        post: operations["receivePayoutWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -22907,7 +23152,7 @@ export interface components {
          * @enum {string}
          */
         PayStatementStatus: "OPEN" | "CLOSED";
-        /** @description The statement's totals, in its currency. `net = gross - withheld + reversed + tips`, and it is the sum of every line's `amount`. */
+        /** @description The statement's totals, in its currency. `net = gross - withheld + reversed + tips`, and it is the sum of every line's `amount` except PAYOUT lines: a payout pays what was earned, it is not earned (file header, PAYOUTS, PROVIDERS). */
         PayStatementTotals: {
             /** @description The gross pay of the earnings recorded in the period. */
             gross: components["schemas"]["MoneyAmount"];
@@ -22941,10 +23186,10 @@ export interface components {
             /** @description Pass it as `cursor` for the next page. Absent on the last page. */
             nextCursor?: string;
         };
-        /** @description One change to what the provider is owed, recorded in the period (file header, PAY STATEMENTS). EARNING: an earning recorded, with its breakdown; `amount` is its net. EARNING_REVERSED: an earning reversed, possibly from an earlier period; `amount` is minus its net. TIP: a tip share received; TIP_REFUNDED: a tip share refunded before payout, a negative amount. P1.F2 adds PAYOUT: clients skip a `kind` they do not know. */
+        /** @description One change to what the provider is owed, recorded in the period (file header, PAY STATEMENTS). EARNING: an earning recorded, with its breakdown; `amount` is its net. EARNING_REVERSED: an earning reversed, possibly from an earlier period; `amount` is minus its net. TIP: a tip share received; TIP_REFUNDED: a tip share refunded before payout, a negative amount. PAYOUT (P1.F2): a payout item confirmed PAID, recorded when it was confirmed; `amount` is what was paid, positive, and is not counted in `totals.net`. Clients skip a `kind` they do not know. */
         PayStatementLine: {
             /** @enum {string} */
-            kind: "EARNING" | "EARNING_REVERSED" | "TIP" | "TIP_REFUNDED";
+            kind: "EARNING" | "EARNING_REVERSED" | "TIP" | "TIP_REFUNDED" | "PAYOUT";
             /**
              * Format: date-time
              * @description When the ledger recorded it; this decides its period.
@@ -22978,6 +23223,11 @@ export interface components {
              * @description For TIP and TIP_REFUNDED.
              */
             tipShareId?: string;
+            /**
+             * Format: uuid
+             * @description For PAYOUT, the payout item (`listMyPayouts`).
+             */
+            payoutItemId?: string;
         };
         /** @description A pay statement with every line, in the order recorded, and its totals. */
         PayStatement: {
@@ -23116,6 +23366,271 @@ export interface components {
             decision: "APPROVE" | "REJECT";
             /** @description Required to REJECT. Never contact, health or payment details. */
             note?: string;
+        };
+        /**
+         * @description How a payout channel pays (markets.yaml AdminPayoutChannel `kind`). BANK_FILE: a bank file that finance exports and uploads to the bank; the others: transfers requested through the channel's adapter (file header, PAYING AN APPROVED BATCH).
+         * @enum {string}
+         */
+        PayoutChannelKind: "GATEWAY_TRANSFER" | "MOBILE_MONEY" | "BANK_TRANSFER" | "BANK_FILE";
+        /** @description A bank or wallet provider the channel's adapter pays to, as the adapter lists it. `name` is the institution's own name, not translated. */
+        PayoutInstitution: {
+            /** @example example-bank */
+            code: string;
+            /** @example Example Bank (fake) */
+            name: string;
+        };
+        /** @description One of the market's ENABLED payout channels, as a provider chooses it (markets.yaml `payouts` settings). `institutionRequired`: a payout method on it must name one of `institutions`. Never the adapter or its credentials. */
+        PayoutChannel: {
+            code: components["schemas"]["SettingCode"];
+            kind: components["schemas"]["PayoutChannelKind"];
+            names: components["schemas"]["CatalogueName"][];
+            institutionRequired: boolean;
+            /** @description Empty when the channel needs no institution. */
+            institutions: components["schemas"]["PayoutInstitution"][];
+        };
+        PayoutChannelList: {
+            items: components["schemas"]["PayoutChannel"][];
+        };
+        /**
+         * @description ACTIVE: where the provider's payouts go, at most one per provider in a market. REPLACED: replaced by a newer method; final (file header, PAYOUT METHOD STATES).
+         * @enum {string}
+         */
+        PayoutMethodStatus: "ACTIVE" | "REPLACED";
+        /**
+         * @description The last four characters of the account number (a wallet's phone number or a bank account number); the rest is never returned (file header, ACCOUNT NUMBERS ARE SENSITIVE).
+         * @example 0000
+         */
+        AccountNumberEnding: string;
+        /** @description A provider's payout method, masked. The provider sees their own; staff with `ledger.view-payouts` see the same (and `providerId`). */
+        PayoutMethod: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            providerId: string;
+            status: components["schemas"]["PayoutMethodStatus"];
+            channelCode: components["schemas"]["SettingCode"];
+            channelKind: components["schemas"]["PayoutChannelKind"];
+            /** @description The institution, when the channel needs one. */
+            institutionCode?: string;
+            /** @description The account holder's name as the provider gave it. Personal data: never in the AuditLog, StatusHistory or events. */
+            accountName: string;
+            accountNumberEnding: components["schemas"]["AccountNumberEnding"];
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description Only for REPLACED.
+             */
+            replacedAt?: string;
+        };
+        PayoutMethodList: {
+            items: components["schemas"]["PayoutMethod"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description A new payout method. Never logged; the account number is never returned (file header, ACCOUNT NUMBERS ARE SENSITIVE). */
+        PayoutMethodInput: {
+            channelCode: components["schemas"]["SettingCode"];
+            /** @description Required when the channel's `institutionRequired` is true; one of its `institutions`. */
+            institutionCode?: string;
+            /** @description The account holder's name, as the bank or wallet has it. */
+            accountName: string;
+            /** @description The wallet's phone number or the bank account number, without spaces. The channel's adapter checks its format (422 `invalid`). */
+            accountNumber: string;
+        };
+        /**
+         * @description The payout item's state (file header, PAYOUT ITEM STATES). PENDING: in a batch, not sent. SENT: on its way, waiting for the result. PAID: confirmed paid; final. FAILED: not paid, its earnings AVAILABLE again and its tips owed again; final. CANCELLED: its batch was rejected, likewise; final.
+         * @enum {string}
+         */
+        PayoutItemStatus: "PENDING" | "SENT" | "PAID" | "FAILED" | "CANCELLED";
+        /**
+         * @description A short, readable reference, unique in the market (AGENTS.md: reference codes): `PB-` for a batch, `PO-` for a payout item. An item's reference is what the bank file and the bank's result name it by.
+         * @example PO-7H3C-9K2D
+         */
+        PayoutReference: string;
+        /** @description Where an item pays, copied from the provider's payout method when the item was created, so a later change of method never redirects it. Masked. */
+        PayoutDestination: {
+            /** Format: uuid */
+            payoutMethodId: string;
+            channelCode: components["schemas"]["SettingCode"];
+            institutionCode?: string;
+            accountNumberEnding: components["schemas"]["AccountNumberEnding"];
+        };
+        /**
+         * @description Why an item FAILED, for the client's own text. DESTINATION_INVALID: the account does not exist or cannot receive (the provider should check their payout method). REJECTED: the channel or bank refused it for another reason. OTHER: anything else. Never the channel's own message.
+         * @enum {string}
+         */
+        PayoutFailureCode: "DESTINATION_INVALID" | "REJECTED" | "OTHER";
+        /** @description One of the signed-in provider's payouts (a payout item). `amount = earnings + tips`; no fee is taken (P1.F2-C Q4). */
+        MyPayout: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["PayoutReference"];
+            status: components["schemas"]["PayoutItemStatus"];
+            /** @description What the payout pays. */
+            amount: components["schemas"]["MoneyAmount"];
+            /** @description The net of the earnings it pays. */
+            earnings: components["schemas"]["MoneyAmount"];
+            /** @description The tips it pays. */
+            tips: components["schemas"]["MoneyAmount"];
+            destination: components["schemas"]["PayoutDestination"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            sentAt?: string;
+            /** Format: date-time */
+            paidAt?: string;
+            /** Format: date-time */
+            failedAt?: string;
+            failureCode?: components["schemas"]["PayoutFailureCode"];
+            /** Format: date-time */
+            statusChangedAt: string;
+        };
+        MyPayoutList: {
+            items: components["schemas"]["MyPayout"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /**
+         * @description The batch's state (file header, PAYOUT BATCH STATES). PENDING_APPROVAL: waiting for a checker. APPROVED: approved, not started. PROCESSING: transfers requested or the bank file exported, waiting for results. COMPLETED: every item PAID or FAILED; final. REJECTED: rejected by the checker, every item CANCELLED; final.
+         * @enum {string}
+         */
+        PayoutBatchStatus: "PENDING_APPROVAL" | "APPROVED" | "PROCESSING" | "COMPLETED" | "REJECTED";
+        /** @description A payout batch (file header, PAYOUTS). `total` is the sum of its items' amounts; `paid` and `failed` of those PAID and of those FAILED or CANCELLED. All in the market's currency. */
+        AdminPayoutBatch: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["PayoutReference"];
+            status: components["schemas"]["PayoutBatchStatus"];
+            channelCode: components["schemas"]["SettingCode"];
+            channelKind: components["schemas"]["PayoutChannelKind"];
+            /**
+             * Format: date
+             * @description The last local date, in the market's time zone, of the work the batch pays.
+             */
+            periodEnd: string;
+            currency: string;
+            itemCount: number;
+            total: components["schemas"]["MoneyAmount"];
+            paidItemCount: number;
+            paid: components["schemas"]["MoneyAmount"];
+            /** @description Items FAILED or CANCELLED. */
+            failedItemCount: number;
+            failed: components["schemas"]["MoneyAmount"];
+            /**
+             * Format: uuid
+             * @description The maker.
+             */
+            createdBy: string;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: uuid
+             * @description The batch's entry in identity's approval queue. Absent until the mirror is built (file header, MAKER-CHECKER, ONE DECISION CHANNEL: not built yet).
+             */
+            approvalId?: string;
+            /**
+             * Format: uuid
+             * @description The checker; never the maker.
+             */
+            decidedBy?: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            /** @description The checker's note; required for a rejection. Kept on the batch, never in the AuditLog. */
+            decisionNote?: string;
+            /**
+             * Format: date-time
+             * @description When it became PROCESSING.
+             */
+            startedAt?: string;
+            /** Format: date-time */
+            completedAt?: string;
+            /** @description Rises with every change to the batch or one of its items (file header, RETRIES). */
+            lockVersion: components["schemas"]["LockVersion"];
+            /** Format: date-time */
+            statusChangedAt: string;
+        };
+        AdminPayoutBatchList: {
+            items: components["schemas"]["AdminPayoutBatch"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        AdminPayoutBatchInput: {
+            channelCode: components["schemas"]["SettingCode"];
+            /**
+             * Format: date
+             * @description The last local date, in the market's time zone, of the work to pay; today at the latest (422 `in_future`).
+             */
+            periodEnd: string;
+        };
+        /** @description A payout item as staff see it: the provider's view plus the provider, the batch, the earnings and tip shares it pays, the account holder's name and the channel's reference for the transfer or the bank's reference. */
+        AdminPayoutItem: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["PayoutReference"];
+            /** Format: uuid */
+            batchId: string;
+            /** Format: uuid */
+            providerId: string;
+            status: components["schemas"]["PayoutItemStatus"];
+            amount: components["schemas"]["MoneyAmount"];
+            earnings: components["schemas"]["MoneyAmount"];
+            tips: components["schemas"]["MoneyAmount"];
+            earningIds: string[];
+            tipShareIds: string[];
+            destination: components["schemas"]["PayoutDestination"];
+            /** @description The account holder's name, from the destination. Never in the AuditLog or events. */
+            accountName: string;
+            /** @description The adapter's transfer ID or the bank's reference, once known. */
+            channelReference?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            sentAt?: string;
+            /** Format: date-time */
+            paidAt?: string;
+            /** Format: date-time */
+            failedAt?: string;
+            failureCode?: components["schemas"]["PayoutFailureCode"];
+            /** Format: date-time */
+            statusChangedAt: string;
+        };
+        AdminPayoutItemList: {
+            items: components["schemas"]["AdminPayoutItem"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        AdminPayoutBatchDecisionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            /** @description Required to REJECT. Never contact, health or payment details. */
+            note?: string;
+        };
+        AdminPayoutBatchExportInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminPayoutBankResultsInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description The bank's result file, as text, in the market's result format (file header, THE BANK FILE; P1.F2-C Q5). Never stored whole or logged: the ledger keeps each item's outcome and bank reference. */
+            content: string;
+        };
+        /** @description The fake payout adapter's event (local development and tests only). `data.reference` is the payout item's ID, the idempotency key the transfer was requested with. */
+        FakePayoutWebhookEvent: {
+            id: string;
+            /** @enum {string} */
+            type: "transfer.succeeded" | "transfer.failed";
+            /** Format: date-time */
+            created: string;
+            data: {
+                /** Format: uuid */
+                reference: string;
+                transfer?: string;
+            } & {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
         };
     };
     responses: {
@@ -24683,6 +25198,26 @@ export interface components {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"];
             };
         };
+        /** @description 409, with one of these problem types (file header, PAYOUTS, PROBLEMS): `urn:home-service:problem:payout-state-conflict` (retrying does not help), `urn:home-service:problem:concurrent-change` (reload and retry), `urn:home-service:problem:idempotency-request-in-progress` (a request with this Idempotency-Key is still being handled; retry shortly). */
+        PayoutConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422, one of two bodies: well-formed but not acceptable (booking's InvalidInputProblem, with a pointer and a code per problem; each operation lists its codes), or `urn:home-service:problem:idempotency-key-reused` (a plain Problem, without `errors`). */
+        PayoutInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
     };
     parameters: {
         /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
@@ -25062,6 +25597,14 @@ export interface components {
         OccurrenceIdFilter: string;
         /** @description Only earnings that are held (true) or not held (false). */
         OnHoldFilter: boolean;
+        /** @description Only payout items in one of these states. */
+        PayoutItemStatusFilter: components["schemas"]["PayoutItemStatus"][];
+        /** @description Only batches in one of these states. */
+        PayoutBatchStatusFilter: components["schemas"]["PayoutBatchStatus"][];
+        /** @description Only batches of this payout channel. */
+        PayoutChannelCodeFilter: components["schemas"]["SettingCode"];
+        /** @description ID of the payout batch. */
+        PayoutBatchId: string;
     };
     requestBodies: never;
     headers: {
@@ -47507,6 +48050,533 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listMyPayoutChannels: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The market's payout channels. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayoutChannelList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listMyPayoutMethods: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the provider's payout methods. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayoutMethodList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    addMyPayoutMethod: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "channelCode": "wallet-payouts",
+                 *       "accountName": "Example Provider",
+                 *       "accountNumber": "0900000000"
+                 *     }
+                 */
+                "application/json": components["schemas"]["PayoutMethodInput"];
+            };
+        };
+        responses: {
+            /** @description The provider's new ACTIVE payout method. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayoutMethod"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["PayoutConflict"];
+            422: components["responses"]["PayoutInvalidInput"];
+        };
+    };
+    listMyPayouts: {
+        parameters: {
+            query?: {
+                /** @description Only payout items in one of these states. */
+                status?: components["parameters"]["PayoutItemStatusFilter"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the provider's payouts. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyPayoutList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listAdminPayoutBatches: {
+        parameters: {
+            query?: {
+                /** @description Only batches in one of these states. */
+                status?: components["parameters"]["PayoutBatchStatusFilter"];
+                /** @description Only batches of this payout channel. */
+                channelCode?: components["parameters"]["PayoutChannelCodeFilter"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of payout batches. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPayoutBatchList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createAdminPayoutBatch: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "channelCode": "wallet-payouts",
+                 *       "periodEnd": "2026-12-31"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminPayoutBatchInput"];
+            };
+        };
+        responses: {
+            /** @description The batch, waiting for a checker. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPayoutBatch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["PayoutConflict"];
+            422: components["responses"]["PayoutInvalidInput"];
+        };
+    };
+    getAdminPayoutBatch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the payout batch. */
+                batchId: components["parameters"]["PayoutBatchId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The batch. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPayoutBatch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminPayoutBatchItems: {
+        parameters: {
+            query?: {
+                /** @description Only payout items in one of these states. */
+                status?: components["parameters"]["PayoutItemStatusFilter"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the payout batch. */
+                batchId: components["parameters"]["PayoutBatchId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the batch's items. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPayoutItemList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    decideAdminPayoutBatch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the payout batch. */
+                batchId: components["parameters"]["PayoutBatchId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminPayoutBatchDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description The batch after the decision. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPayoutBatch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PayoutConflict"];
+            422: components["responses"]["PayoutInvalidInput"];
+        };
+    };
+    exportAdminPayoutBatchBankFile: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the payout batch. */
+                batchId: components["parameters"]["PayoutBatchId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 1
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminPayoutBatchExportInput"];
+            };
+        };
+        responses: {
+            /** @description The bank file. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    /** @description Always `no-store`. */
+                    "Cache-Control"?: "no-store";
+                    /** @description An attachment named after the batch's reference, for example `attachment; filename="PB-9T3W-5X1Z.csv"`. */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example reference,account_name,account_number,institution_code,amount,currency
+                     *     PO-6J4L-8P0S,Example Provider Three,000000000000,example-bank,530.00,XTS
+                     */
+                    "text/csv": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PayoutConflict"];
+        };
+    };
+    uploadAdminPayoutBatchBankResults: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the payout batch. */
+                batchId: components["parameters"]["PayoutBatchId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2,
+                 *       "content": "reference,outcome,bank_reference,failure_code\nPO-6J4L-8P0S,PAID,BANK-REF-0001,\n"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminPayoutBankResultsInput"];
+            };
+        };
+        responses: {
+            /** @description The batch after the results were applied. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPayoutBatch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PayoutConflict"];
+            422: components["responses"]["PayoutInvalidInput"];
+        };
+    };
+    listAdminProviderPayoutMethods: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the provider's payout methods. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayoutMethodList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    receivePayoutWebhook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path: {
+                /** @description The payout adapter's code. `fake` is the fake payout adapter, configured in local development and tests only. */
+                adapter: "fake";
+                /**
+                 * @description Code of the market the webhook is for (ISO 3166-1 alpha-2), whose payout signing secret verifies it.
+                 * @example XA
+                 */
+                marketCode: string;
+            };
+            cookie?: never;
+        };
+        /** @description The adapter's event, exactly as it sent it. Its signature is over these bytes. */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "id": "evt_0194a1b2-0000-7c00-8d00-00000000ee01",
+                 *       "type": "transfer.succeeded",
+                 *       "created": "2027-01-05T09:00:00Z",
+                 *       "data": {
+                 *         "reference": "0194a1b2-0000-7c00-8d00-00000000bb01",
+                 *         "transfer": "fake_tr_0194a1b2-0000-7c00-8d00-00000000ff01"
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["FakePayoutWebhookEvent"];
+            };
+        };
+        responses: {
+            /** @description Stored for processing, or a redelivery of an event already stored. */
+            204: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["WebhookRejected"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["WebhookConflict"];
+            413: components["responses"]["WebhookTooLarge"];
+            415: components["responses"]["WebhookUnsupportedMediaType"];
         };
     };
 }

@@ -15,7 +15,7 @@
 openapi: 3.1.1
 info:
   title: home-service API
-  version: 0.7.0
+  version: 0.9.0
   summary: REST API of the home-service platform, versioned under /api/v1.
   description: |
     Errors are RFC 9457 problem details (`application/problem+json`) and carry the request's
@@ -60,7 +60,7 @@ tags:
   - name: promotions
     description: Promotion codes and their maker-checker approval, discounts at checkout, the referral programme and service credits (promotions module)
   - name: ledger
-    description: Provider earnings with their states and dispute window, holds, reversals with a second approver, balances and pay statements (ledger and payouts module)
+    description: Provider earnings with their states and dispute window, holds, reversals with a second approver, balances and pay statements; payout methods, payout batches with a second approver, bank files and payout reconciliation (ledger and payouts module)
 paths:
   /api/v1/markets:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets'
@@ -970,6 +970,28 @@ paths:
     $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1providers~1%7BproviderId%7D~1pay-statements'
   /api/v1/admin/providers/{providerId}/pay-statements/{periodStart}:
     $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1providers~1%7BproviderId%7D~1pay-statements~1%7BperiodStart%7D'
+  /api/v1/provider/payout-channels:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1provider~1payout-channels'
+  /api/v1/provider/payout-methods:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1provider~1payout-methods'
+  /api/v1/provider/payouts:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1provider~1payouts'
+  /api/v1/admin/payout-batches:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1payout-batches'
+  /api/v1/admin/payout-batches/{batchId}:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1payout-batches~1%7BbatchId%7D'
+  /api/v1/admin/payout-batches/{batchId}/items:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1payout-batches~1%7BbatchId%7D~1items'
+  /api/v1/admin/payout-batches/{batchId}/decision:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1payout-batches~1%7BbatchId%7D~1decision'
+  /api/v1/admin/payout-batches/{batchId}/bank-file:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1payout-batches~1%7BbatchId%7D~1bank-file'
+  /api/v1/admin/payout-batches/{batchId}/bank-results:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1payout-batches~1%7BbatchId%7D~1bank-results'
+  /api/v1/admin/providers/{providerId}/payout-methods:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1providers~1%7BproviderId%7D~1payout-methods'
+  /api/v1/payouts/webhooks/{adapter}/{marketCode}:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1payouts~1webhooks~1%7Badapter%7D~1%7BmarketCode%7D'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:
