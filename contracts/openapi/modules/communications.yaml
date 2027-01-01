@@ -24,9 +24,11 @@
 # MODULE. Communications owns templates, channel adapters, reminders, dispatch and delivery
 # records (Design §15.2), so it owns what decides where a message goes: the preferences and the
 # devices. It calls customer (language, email and whether it is verified), identity (the account's
-# verified phone number, and whether a session is still active), provider, markets and shared;
-# it listens to other modules' events to send messages. The calls go one way: no module that it
-# calls calls it back. Main's port `RecipientDirectory` (the address of a recipient on a channel)
+# verified phone number, and whether a session is still active), provider, markets and shared. A
+# module with something to tell someone calls its `NotificationService` from its own listener
+# (package-info on main); communications does not listen to other modules' events, and never to
+# those of a module that implements its `TimelineSource` (CONTACT LOG ... below), which would be a
+# cycle. The calls go one way: no module that it calls calls it back. Main's port `RecipientDirectory` (the address of a recipient on a channel)
 # is implemented INSIDE communications, as an adapter over customer's, identity's and provider's
 # published services and communications' own push registrations; the owning modules do not
 # implement it (its Javadoc on main says they do and is out of date: Follow-ups), because that would
@@ -146,6 +148,187 @@
 # Reused rather than redeclared: LockVersion, InputError and InvalidInputProblem from booking; the
 # NoStore header from provider; the RetryAfter header, Unauthorized and Forbidden from identity. Every
 # token and ID in the examples is fake.
+#
+# ==================================================================================================
+# CONTACT LOG, FOLLOW-UP TASKS AND RECORD TIMELINES (Plan P1.G0-C, for P1.G1; Design §8.3, §8.4,
+# §8.5, §9.1, §9.2, §12.2, §15.2, §15.5). P1.G1 implements these operations, and Admin builds
+# against the mock server meanwhile. Every operation here is `x-implementation: planned`, and every
+# call and SPI named below is planned work of P1.G1 unless it says it exists on main. In-app
+# messaging (P1.G6) joins this module later with the same record references (below).
+#
+# MODULE (proposed by P1.G0-C, for the owner to confirm in review). Design §15.2 gives "contact
+# logging, follow-up tasks" to this module, so the contact log and the tasks are its records. The
+# timeline is here too: it merges them with other modules' status history, and stores nothing of its
+# own. Dependencies (Spring Modulith's `ModularityTests` rejects a cycle): communications is to call
+# customer, identity, provider, markets (MODULE above) and administration. Booking, scheduling,
+# billing, assignment, fulfilment and support send their notifications through communications (most
+# of them in work still planned; promotions already does), so communications never calls them and
+# never listens to their events. Instead:
+#   - Communications publishes an SPI in its base package, proposed `TimelineSource`, which those
+#     modules implement (like assignment's `SafeguardingClearanceSource`). It has TWO methods:
+#     `canView(staffUser, record)`, for the record types the module owns: whether the staff user may
+#     see the record, and, when the record holds sensitive household details (a SAFEGUARDING case,
+#     support.yaml), the household's customer ID, so communications records its reads of that
+#     record's contacts and tasks through the shared `SensitiveDetailsAccessRecorder` (on main);
+#     and `relatedRecords(record, limit)`, for any record type: the related records whose status
+#     changes belong on its timeline (an invoice's payments for billing, an occurrence's assignments
+#     for assignment, the cases that name a record for support), newest first, at most `limit`.
+#     Entries of a related record are shown only if `canView` allows that record too.
+#   - BOUND. Communications asks each source for at most `timelineMaxRelatedRecords` related records
+#     (API limit 200), the newest first, so a long placement (a shift a day for a year) stays one
+#     small read. Older related records are left out, the page says so (`relatedRecordsTruncated:
+#     true`), and each of them still has its own timeline.
+#   - Every status change is read from administration's `StatusHistory`, for the record itself and
+#     for each related record (Follow-ups: StatusHistory gains a read over several records, newest
+#     first, with a cursor). No module writes timeline rows, and nothing is copied.
+#   - `customer.customer` and `provider.provider` are checked through customer's and provider's
+#     published services (MODULE above); neither implements the SPI.
+#
+# RECORDS (RecordRef). A contact, a task and a timeline each name one record by `recordType` and
+# `recordId`, named as StatusHistory names record types. Six of them are in StatusHistory on main
+# already; `customer.customer` has no status history (its timeline holds only related records,
+# contacts and tasks), and `support.case` is planned (support.yaml, CASES):
+#   booking.request         a customer's request (booking)
+#   scheduling.agreement    a one-time order, recurring plan or placement (scheduling)
+#   scheduling.occurrence   a visit or placement shift (scheduling)
+#   assignment.assignment   a provider assignment (assignment; Design §8.4 names assignments)
+#   billing.invoice         an invoice (billing)
+#   provider.provider       a provider record (provider)
+#   customer.customer       a customer (customer)
+#   support.case            a case (support)
+# A record that does not exist in the market, or that the caller may not see by its owning module's
+# rule (for example `booking.view-requests` for a request, `assignment.view-assignments` for an
+# assignment, `billing.view-invoices` for an invoice, `provider.view-providers`,
+# `customer.view-customers`, support's case permissions for a case), is answered with 404, never
+# 403, so its existence is not revealed. Scheduling has no staff view permission for agreements and
+# occurrences yet: this contract proposes `scheduling.view-agreements` for both (Follow-ups:
+# scheduling adds it; until then its source refuses them, fail closed). Other record types may be
+# added; clients tolerate a `recordType` they do not know. SOS alerts are on no timeline
+# (support.yaml, PROVIDER SOS).
+#
+# CONTACT LOG (Design §8.4). Staff record a contact after it happened (`logAdminContact`,
+# Idempotency-Key): the record, the CHANNEL (PHONE, SMS, WHATSAPP, TELEGRAM, EMAIL, IN_PERSON, or
+# NOTE for an internal note with nobody contacted), the DIRECTION (INBOUND or OUTBOUND; none for a
+# NOTE), the PARTICIPANT (a customer or a provider by ID, or OTHER without an ID, for example a
+# household member; none for a NOTE), when it happened (`occurredAt`, not in the future), the
+# OUTCOME, a SUMMARY, and optionally a FOLLOW-UP, which creates a task in the same transaction
+# ("follow-up tomorrow", Plan P1.G1). The staff member responsible is the caller (`recordedBy`).
+# Outcomes are Design §8.4's: REACHED, NO_ANSWER, BUSY, CALL_BACK_REQUESTED, PROVIDER_ACCEPTED,
+# PROVIDER_DECLINED, CLARIFICATION_NEEDED, ESCALATED, and §8.5's RESOLVED. §8.5's "attempted" is
+# NO_ANSWER or BUSY, and its "follow-up required" is a contact with a follow-up. A NOTE has no
+# outcome. A contact may name the status change it led to (`statusHistoryEntryId`, Design §8.4: "any
+# resulting status change, linked to its timeline event"): a StatusHistory entry of the record itself
+# or of one of its related records (the records of its timeline), 422 otherwise.
+# A logged contact NEVER changes a status: "A phone call is never treated as proof that a customer
+# accepted a price or paid" (§8.4). PROVIDER_ACCEPTED records what the provider said; the assignment
+# changes only through assignment's own operations (assignment.yaml). Calls are not recorded (no
+# audio, §8.4). A contact is never edited: a correction is a new contact. Phone numbers are never
+# typed or stored here: the participant's number stays on their own record (Q2). Messages the
+# platform sends itself (notifications, payment links) are in the delivery log, not in the contact
+# log (Follow-ups: showing them on the timeline comes with the channel adapters, P1.G2, G4, G5).
+#
+# FOLLOW-UP TASKS (Design §8.3, §8.4, §9.1). A task names its record, the next action, a due time
+# (`dueAt`) and an owner, and is OPEN or COMPLETED. `overdue` is a fact, not a status: OPEN and
+# `dueAt` has passed. Staff create a task on its own (`createAdminFollowUpTask`, Idempotency-Key)
+# or with a contact; other modules may create one through a published service as SYSTEM (Follow-ups:
+# Design §8.3's "follow-up task at the due date plus the grace period" for overdue cycle and
+# placement payments, billing's). A task is completed with an optional note, or reassigned to
+# another owner, with the `lockVersion` it read. A task that is no longer needed is completed with a
+# note that says so; there is no other ending.
+#   Lifecycle (communications' transition table; StatusHistory record type
+#   `communications.follow-up-task`): (create) -> OPEN [staff, system]; OPEN -complete-> COMPLETED
+#   [staff with `communications.record-contacts`]. COMPLETED is final. A reassignment is not a
+#   status change: the task keeps who reassigned it and when.
+# TIME. `dueAt` is an instant (RFC 3339 with an offset), stored in UTC. Every task response also
+# gives `timeZone`, the market's IANA time zone (markets.yaml `general.timeZone`), in which Admin
+# shows and picks due times. "Follow-up tomorrow" is an Admin shortcut that fills in a time on the
+# next day in that zone; the server never guesses one. `dueAt` must be later than now when it is
+# set (422 `due_in_past`), at most `followUpMaxDaysAhead` ahead (API limit).
+# OWNER. A staff user who holds `communications.record-contacts` in the market (422
+# `owner_not_eligible` otherwise); the caller when none is given.
+#   OPEN-QUESTION (P1.G0-C, Q3): WHETHER A DUE OR OVERDUE TASK NOTIFIES ITS OWNER, and whether an
+#   overdue one escalates to a supervisor. Placeholder: no notification and no escalation; Admin lists
+#   and counts overdue tasks (`overdue=true`). There is no staff recipient yet either (support.yaml,
+#   Q13).
+#
+# THE TIMELINE (Design §8.5: "a chronological timeline for every request, order, plan and placement,
+# with the related assignment, offer, payment, communication and visit events. Each event shows the
+# status, timestamp, actor (customer, provider, staff, system or gateway), source or channel, and
+# reason"). `getAdminRecordTimeline` is read-only and paginated, newest first (by `occurredAt`, then
+# item ID, so a cursor never skips or repeats an item). Each item has a `kind`, taken from the record
+# it belongs to: STATUS (the record's own status), OFFER, ASSIGNMENT, VISIT, CHANGE_REQUEST, INVOICE,
+# PAYMENT, CASE, FOLLOW_UP_TASK, CONTACT, or OTHER; P1.G6 adds MESSAGE, so clients tolerate a `kind`
+# they do not know. A status item carries StatusHistory's event, from and to status, actor type and
+# source; a contact item its channel, direction and outcome, never its summary (read it with
+# `listAdminContacts`). The actor is a type only, with the staff user's ID for STAFF.
+# REASONS ARE NOT ALWAYS CODES. StatusHistory's reason is free text on main (`StatusChange`), and the
+# provider module writes staff text into it (a suspension, reinstatement or offboarding reason, a
+# document rejection reason, `ProviderActionReason`, up to 500 characters). So the timeline shows a
+# reason as `reasonCode` only when it is at most 64 characters and matches the code pattern
+# `^[a-z0-9]+([-:][a-z0-9-]+)*$`; any other reason is left out and the item says `reasonGiven: true`
+# (Follow-ups: provider moves those reasons into an erasable staff note, as booking's staff notes do,
+# and writes a code).
+# So no free text, customer or provider name, phone number, address or amount is on a timeline.
+# Items the caller may not see are left out (the owning module's rule, above; for example a SAFETY
+# case's entries without `support.view-safety-cases`), so a page may hold fewer than `limit` items
+# while `nextCursor` is set.
+# What each record's timeline includes (placeholder; each module's source, Follow-ups):
+#   every record            its own status changes, its contacts and follow-up tasks, and the
+#                           cases that name it
+#   booking.request         its offers and the agreement it became
+#   scheduling.agreement    its occurrences, change requests, invoices and their payments
+#   scheduling.occurrence   its assignments and change requests
+#   billing.invoice         its payment intents, attempts, payments and payment links
+#   the others              nothing more
+#
+# PERMISSIONS (Design §9.2, limited to a market). Staff act in the market named by `X-Market`
+# (required: 400 without it), with the permission each operation names (403 without it, with the
+# same generic body for every refusal). Customer and provider tokens are answered with 403.
+#   OPEN-QUESTION (P1.G0-C, Q1): which roles hold these permissions (identity seeds no roles; Design
+#   §9.2 is illustrative: "Operations agent: requests, offers, contact, assignment"; "Support:
+#   complaints, customer communication"). Placeholder: nobody holds them until identity's roles are
+#   seeded. Proposed codes, none granted by a migration:
+#     communications.view-contacts     contacts with their summaries, and follow-up tasks
+#     communications.record-contacts   log a contact; create, complete and reassign follow-up tasks
+#                                      (with view-contacts)
+#     communications.view-timelines    a record's timeline; its CONTACT and FOLLOW_UP_TASK items also
+#                                      need view-contacts
+#   Every operation also needs the record's own view rule (RECORDS, above).
+#
+# FREE TEXT AND PERSONAL DATA (Design §12.2, §16). A contact's summary, a task's next action and its
+# completion note are free text kept on their own record, where they can be erased (for example on a
+# data-subject request, customer.yaml); they are never logged, never in an event, and never written
+# by this module into StatusHistory (its reasons here are codes) or the AuditLog. Each input tells
+# staff not to type phone numbers, health details, ID numbers or payment details. Contacts and tasks
+# are not audited in the AuditLog: they are themselves the record of what staff did, and no action
+# here is high-impact (Design §15.5). Reads of the contacts and tasks of a record that holds
+# sensitive household details are recorded in the access log (MODULE above).
+#   OPEN-QUESTION (P1.G0-C, Q2): THE PHONE NUMBER OR CONVERSATION REFERENCE (Design §8.4: "the
+#   participant, and the phone number or conversation reference"). Placeholder: the participant is
+#   named by ID only; no phone number and no conversation reference is stored, since no call-centre or
+#   messaging integration exists to refer to. Whether the number called should be kept (for example
+#   when a customer called from another number) is a privacy question.
+#   OPEN-QUESTION (P1.G0-C, Q4): HOW LONG CONTACTS AND TASKS ARE KEPT (Design §16 "retention
+#   schedules", §19 item 7). Placeholder: kept with their record, and erased only on a data-subject
+#   request; a retention period is for data-protection counsel.
+#
+# RETRIES. `logAdminContact` and `createAdminFollowUpTask` create a record without a natural key, so
+# they carry fulfilment's `Idempotency-Key` header (fulfilment.yaml IdempotencyKey and its rules).
+# Completing and reassigning a task send the `lockVersion` read; a stale one is 409
+# `concurrent-change`. Contacts and tasks publish no event yet.
+#
+# PROBLEMS. 409: `urn:home-service:problem:follow-up-task-state-conflict` (the task is not OPEN;
+# retrying does not help), `concurrent-change` (shared.yaml ConcurrentChange) and
+# `idempotency-request-in-progress` (fulfilment). 422: booking's InvalidInputProblem with one code
+# per problem (each operation lists its codes), or fulfilment's `idempotency-key-reused`.
+#
+# CONFIGURATION (API limits, not business rules): a page holds at most 100 items, 50 by default;
+# `timelineMaxRelatedRecords` 200; `followUpMaxDaysAhead` 366; a summary at most 1000 characters, a
+# next action 200, a note 500.
+#
+# Reused rather than redeclared: LockVersion, InputError, InvalidInputProblem, Limit and Cursor from
+# booking; IdempotencyKey and its problems from fulfilment. Every ID in the examples is fake, and the
+# examples hold no personal data: records name people only by ID.
 openapi: 3.1.1
 info:
   title: home-service communications module
@@ -357,7 +540,448 @@ paths:
           $ref: './identity.yaml#/components/responses/Unauthorized'
         '403':
           $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/contacts:
+    get:
+      operationId: listAdminContacts
+      x-implementation: planned
+      tags: [communications]
+      summary: "List the contacts logged on a record (staff)"
+      description: >-
+        The contact panel of one record (Design §8.4): its logged contacts and notes, newest first
+        (by `occurredAt`, then ID), with their summaries. A record that does not exist in the market,
+        or that the caller may not see, is answered with 404 (file header, RECORDS). Staff:
+        `communications.view-contacts` in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/RecordTypeQuery'
+        - $ref: '#/components/parameters/RecordIdQuery'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of the record's contacts.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContactPage'
+              examples:
+                contacts:
+                  $ref: '#/components/examples/ContactPageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+    post:
+      operationId: logAdminContact
+      x-implementation: planned
+      tags: [communications]
+      summary: "Log a call, message, visit or note on a record (staff)"
+      description: >-
+        Records a contact that happened (file header, CONTACT LOG). It changes no status. With
+        `followUp`, a follow-up task is created in the same transaction and its ID is returned as
+        `followUpTaskId`. 422 codes: `in_future` (`occurredAt`), `participant_required` and
+        `direction_required` (every channel but NOTE), `outcome_required` (every channel but NOTE),
+        `not_allowed_for_note` (a participant, direction or outcome on a NOTE), `summary_required`
+        (a NOTE), `status_change_not_of_record`, and for the follow-up `due_in_past`,
+        `due_too_far_ahead` and `owner_not_eligible`. A record that does not exist in the market, or
+        that the caller may not see, is answered with 404. A retry with the same Idempotency-Key
+        returns the first answer. Staff: `communications.record-contacts` and
+        `communications.view-contacts` in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContactInput'
+            examples:
+              callWithFollowUp:
+                $ref: '#/components/examples/ContactInputCallWithFollowUp'
+              note:
+                $ref: '#/components/examples/ContactInputNote'
+      responses:
+        '201':
+          description: The contact, and the follow-up task's ID when one was asked for.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Contact'
+              examples:
+                callWithFollowUp:
+                  $ref: '#/components/examples/ContactCallWithFollowUp'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ContactLogConflict'
+        '422':
+          $ref: '#/components/responses/ContactLogInvalidInput'
+  /api/v1/admin/follow-up-tasks:
+    get:
+      operationId: listAdminFollowUpTasks
+      x-implementation: planned
+      tags: [communications]
+      summary: "List follow-up tasks: mine, a record's, or overdue (staff)"
+      description: >-
+        The market's follow-up tasks, earliest `dueAt` first (then ID), filtered by owner (Admin's
+        "my tasks" passes the signed-in staff user's own ID, identity's `getCurrentPrincipal`), by record (both
+        `recordType` and `recordId`, 422 with only one), by status (OPEN by default), and to overdue
+        ones only (`overdue=true`: OPEN and `dueAt` passed). Tasks of records the caller may not see
+        are left out; with a record filter, such a record is answered with 404. Staff:
+        `communications.view-contacts` in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/FollowUpTaskOwnerFilter'
+        - $ref: '#/components/parameters/RecordTypeFilter'
+        - $ref: '#/components/parameters/RecordIdFilter'
+        - $ref: '#/components/parameters/FollowUpTaskStatusFilter'
+        - $ref: '#/components/parameters/FollowUpTaskOverdueFilter'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of tasks.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowUpTaskPage'
+              examples:
+                mine:
+                  $ref: '#/components/examples/FollowUpTaskPageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ContactLogInvalidInput'
+    post:
+      operationId: createAdminFollowUpTask
+      x-implementation: planned
+      tags: [communications]
+      summary: "Create a follow-up task on a record (staff)"
+      description: >-
+        Creates an OPEN task with its next action, due time and owner (the caller when `ownerId` is
+        absent). 422 codes: `due_in_past`, `due_too_far_ahead`, `owner_not_eligible`. A record that
+        does not exist in the market, or that the caller may not see, is answered with 404. A retry
+        with the same Idempotency-Key returns the first answer. Staff:
+        `communications.record-contacts` and `communications.view-contacts` in the market named by
+        `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FollowUpTaskInput'
+            examples:
+              callBack:
+                $ref: '#/components/examples/FollowUpTaskInputExample'
+      responses:
+        '201':
+          description: The task, OPEN.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowUpTask'
+              examples:
+                open:
+                  $ref: '#/components/examples/FollowUpTaskOpen'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ContactLogConflict'
+        '422':
+          $ref: '#/components/responses/ContactLogInvalidInput'
+  /api/v1/admin/follow-up-tasks/{taskId}/completion:
+    parameters:
+      - $ref: '#/components/parameters/FollowUpTaskId'
+    post:
+      operationId: completeAdminFollowUpTask
+      x-implementation: planned
+      tags: [communications]
+      summary: "Complete a follow-up task (staff)"
+      description: >-
+        OPEN to COMPLETED, with an optional note (kept on the task, erasable). Any staff user with
+        the permissions may complete it, not only its owner. A task that is not OPEN is 409
+        `follow-up-task-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. A task
+        of a record the caller may not see is answered with 404. Staff:
+        `communications.record-contacts` and `communications.view-contacts` in the market named by
+        `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FollowUpTaskCompletionInput'
+            example:
+              lockVersion: 0
+              note: Customer confirmed the new visit time.
+      responses:
+        '200':
+          description: The task, COMPLETED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowUpTask'
+              examples:
+                completed:
+                  $ref: '#/components/examples/FollowUpTaskCompleted'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ContactLogConflict'
+        '422':
+          $ref: '#/components/responses/ContactLogInvalidInput'
+  /api/v1/admin/follow-up-tasks/{taskId}/owner:
+    parameters:
+      - $ref: '#/components/parameters/FollowUpTaskId'
+    post:
+      operationId: reassignAdminFollowUpTask
+      x-implementation: planned
+      tags: [communications]
+      summary: "Give an open follow-up task to another owner (staff)"
+      description: >-
+        Sets the OPEN task's owner; its status and due time stay. 422 `owner_not_eligible` for a
+        staff user who does not hold `communications.record-contacts` in the market. A task that is
+        not OPEN is 409 `follow-up-task-state-conflict`; a stale `lockVersion` is 409
+        `concurrent-change`. A task of a record the caller may not see is answered with 404. Staff:
+        `communications.record-contacts` and `communications.view-contacts` in the market named by
+        `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FollowUpTaskReassignmentInput'
+            example:
+              lockVersion: 0
+              ownerId: 0195c0de-0000-7000-8000-00000000a002
+      responses:
+        '200':
+          description: The task with its new owner.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowUpTask'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/ContactLogConflict'
+        '422':
+          $ref: '#/components/responses/ContactLogInvalidInput'
+  /api/v1/admin/timelines/{recordType}/{recordId}:
+    parameters:
+      - $ref: '#/components/parameters/RecordTypePath'
+      - $ref: '#/components/parameters/RecordIdPath'
+    get:
+      operationId: getAdminRecordTimeline
+      x-implementation: planned
+      tags: [communications]
+      summary: "Get one record's timeline: status, payment, assignment, contact and task events (staff)"
+      description: >-
+        One read-only timeline for the record, newest first, merging its own status changes, its
+        related records' status changes (offers, assignments, visits, change requests, invoices,
+        payments, cases, follow-up tasks) and its contacts (file header, THE TIMELINE). Only codes,
+        times and actor types: no summaries, names, contact details, amounts or other free text.
+        Items the caller may not see are left out. Optionally only some kinds. A record that does
+        not exist in the market, or that the caller may not see, is answered with 404. Staff:
+        `communications.view-timelines` in the market named by `X-Market` (400 without the header);
+        CONTACT and FOLLOW_UP_TASK items also need `communications.view-contacts`, and are left out
+        without it.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/TimelineKindFilter'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of the timeline.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimelinePage'
+              examples:
+                occurrence:
+                  $ref: '#/components/examples/TimelinePageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
 components:
+  parameters:
+    RecordTypeQuery:
+      name: recordType
+      in: query
+      required: true
+      description: The type of the record (file header, RECORDS).
+      schema:
+        $ref: '#/components/schemas/RecordType'
+    RecordIdQuery:
+      name: recordId
+      in: query
+      required: true
+      description: The record's ID.
+      schema:
+        type: string
+        format: uuid
+    RecordTypeFilter:
+      name: recordType
+      in: query
+      required: false
+      description: Only items of this record, with `recordId` (422 without it).
+      schema:
+        $ref: '#/components/schemas/RecordType'
+    RecordIdFilter:
+      name: recordId
+      in: query
+      required: false
+      description: Only items of this record, with `recordType` (422 without it).
+      schema:
+        type: string
+        format: uuid
+    RecordTypePath:
+      name: recordType
+      in: path
+      required: true
+      description: The type of the record (file header, RECORDS).
+      schema:
+        $ref: '#/components/schemas/RecordType'
+    RecordIdPath:
+      name: recordId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    FollowUpTaskId:
+      name: taskId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    FollowUpTaskOwnerFilter:
+      name: ownerId
+      in: query
+      required: false
+      description: Only tasks owned by this staff user (the caller's own ID for "my tasks").
+      schema:
+        type: string
+        format: uuid
+    FollowUpTaskStatusFilter:
+      name: status
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only tasks in one of these statuses (OPEN when absent).
+      schema:
+        type: array
+        items:
+          $ref: '#/components/schemas/FollowUpTaskStatus'
+    FollowUpTaskOverdueFilter:
+      name: overdue
+      in: query
+      required: false
+      description: "`true`: only OPEN tasks whose `dueAt` has passed."
+      schema:
+        type: boolean
+    TimelineKindFilter:
+      name: kind
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only items of these kinds (every kind when absent).
+      schema:
+        type: array
+        items:
+          $ref: '#/components/schemas/TimelineItemKind'
   schemas:
     NotificationChannel:
       type: string
@@ -505,6 +1129,410 @@ components:
           type: string
           format: date-time
           description: When the token or the app version last changed.
+    # --- Contact log, follow-up tasks and timelines (P1.G0-C) ---
+    RecordType:
+      type: string
+      description: >-
+        A record type, as StatusHistory names it (file header, RECORDS). More may be added; clients
+        tolerate a value they do not know.
+      enum:
+        - booking.request
+        - scheduling.agreement
+        - scheduling.occurrence
+        - assignment.assignment
+        - billing.invoice
+        - provider.provider
+        - customer.customer
+        - support.case
+    RecordRef:
+      type: object
+      description: One record, by type and ID.
+      required: [recordType, recordId]
+      additionalProperties: false
+      properties:
+        recordType:
+          $ref: '#/components/schemas/RecordType'
+        recordId:
+          type: string
+          format: uuid
+    ContactChannel:
+      type: string
+      description: >-
+        How the contact happened. NOTE: an internal note, nobody was contacted. P1.G6 adds in-app
+        messages as their own records, not as a channel here; clients tolerate a value they do not
+        know.
+      enum: [PHONE, SMS, WHATSAPP, TELEGRAM, EMAIL, IN_PERSON, NOTE]
+    ContactDirection:
+      type: string
+      description: "INBOUND: the participant contacted us. OUTBOUND: staff contacted them."
+      enum: [INBOUND, OUTBOUND]
+    ContactOutcome:
+      type: string
+      description: >-
+        Design §8.4's outcomes and §8.5's RESOLVED. None of them changes a status (file header,
+        CONTACT LOG): PROVIDER_ACCEPTED records what the provider said, nothing more.
+      enum:
+        - REACHED
+        - NO_ANSWER
+        - BUSY
+        - CALL_BACK_REQUESTED
+        - PROVIDER_ACCEPTED
+        - PROVIDER_DECLINED
+        - CLARIFICATION_NEEDED
+        - ESCALATED
+        - RESOLVED
+    ContactParticipantType:
+      type: string
+      description: "OTHER: someone without a record here, for example a household member; no ID, and no name or number is typed."
+      enum: [CUSTOMER, PROVIDER, OTHER]
+    ContactParticipant:
+      type: object
+      description: Who was contacted, or who contacted us. `id` is the customer's or provider's ID, and is absent for OTHER.
+      required: [type]
+      additionalProperties: false
+      properties:
+        type:
+          $ref: '#/components/schemas/ContactParticipantType'
+        id:
+          type: string
+          format: uuid
+    ContactSummary:
+      type: string
+      minLength: 1
+      maxLength: 1000
+      description: >-
+        What was said or agreed. Free text, kept on the contact, where it can be erased; never logged,
+        never in events, StatusHistory or the AuditLog, and never on a timeline. No phone numbers,
+        health details, ID numbers or payment details.
+    FollowUpNextAction:
+      type: string
+      minLength: 1
+      maxLength: 200
+      description: >-
+        What to do next, for example "Call back to confirm the new time". Free text, kept on the task,
+        where it can be erased; never logged. No phone numbers, health details, ID numbers or payment
+        details.
+    ContactFollowUpInput:
+      type: object
+      description: A follow-up task to create with the contact (file header, FOLLOW-UP TASKS).
+      required: [nextAction, dueAt]
+      additionalProperties: false
+      properties:
+        nextAction:
+          $ref: '#/components/schemas/FollowUpNextAction'
+        dueAt:
+          type: string
+          format: date-time
+          description: When it is due, with an offset; later than now and at most `followUpMaxDaysAhead` ahead.
+        ownerId:
+          type: string
+          format: uuid
+          description: The staff user who owns it; the caller when absent.
+    ContactInput:
+      type: object
+      description: >-
+        A contact to log. `participant`, `direction` and `outcome` are required for every channel
+        but NOTE, and not allowed for NOTE; a NOTE needs a `summary`.
+      required: [record, channel, occurredAt]
+      additionalProperties: false
+      properties:
+        record:
+          $ref: '#/components/schemas/RecordRef'
+        channel:
+          $ref: '#/components/schemas/ContactChannel'
+        direction:
+          $ref: '#/components/schemas/ContactDirection'
+        participant:
+          $ref: '#/components/schemas/ContactParticipant'
+        outcome:
+          $ref: '#/components/schemas/ContactOutcome'
+        occurredAt:
+          type: string
+          format: date-time
+          description: When the contact happened; not in the future.
+        summary:
+          $ref: '#/components/schemas/ContactSummary'
+        statusHistoryEntryId:
+          type: string
+          format: uuid
+          description: >-
+            The StatusHistory entry of a status change the contact led to: of this record or of one of
+            its related records (the records of its timeline).
+        followUp:
+          $ref: '#/components/schemas/ContactFollowUpInput'
+    Contact:
+      type: object
+      description: A logged contact. It is never changed after it is logged, except that its summary may be erased (then absent).
+      required: [id, record, channel, occurredAt, recordedAt, recordedBy]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        record:
+          $ref: '#/components/schemas/RecordRef'
+        channel:
+          $ref: '#/components/schemas/ContactChannel'
+        direction:
+          $ref: '#/components/schemas/ContactDirection'
+        participant:
+          $ref: '#/components/schemas/ContactParticipant'
+        outcome:
+          $ref: '#/components/schemas/ContactOutcome'
+        occurredAt:
+          type: string
+          format: date-time
+        recordedAt:
+          type: string
+          format: date-time
+        recordedBy:
+          type: string
+          format: uuid
+          description: The staff user responsible.
+        summary:
+          $ref: '#/components/schemas/ContactSummary'
+        statusHistoryEntryId:
+          type: string
+          format: uuid
+        followUpTaskId:
+          type: string
+          format: uuid
+          description: The task created with this contact, if one was.
+    ContactPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Contact'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    FollowUpTaskStatus:
+      type: string
+      description: "OPEN until someone completes it. COMPLETED is final. Overdue is a fact (`overdue`), not a status."
+      enum: [OPEN, COMPLETED]
+    FollowUpTaskInput:
+      type: object
+      required: [record, nextAction, dueAt]
+      additionalProperties: false
+      properties:
+        record:
+          $ref: '#/components/schemas/RecordRef'
+        nextAction:
+          $ref: '#/components/schemas/FollowUpNextAction'
+        dueAt:
+          type: string
+          format: date-time
+          description: When it is due, with an offset; later than now and at most `followUpMaxDaysAhead` ahead.
+        ownerId:
+          type: string
+          format: uuid
+          description: The staff user who owns it; the caller when absent.
+    FollowUpTask:
+      type: object
+      description: A follow-up task. Its next action and completion note are absent once erased.
+      required: [id, record, dueAt, timeZone, ownerId, status, overdue, createdAt, createdByType, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        record:
+          $ref: '#/components/schemas/RecordRef'
+        nextAction:
+          $ref: '#/components/schemas/FollowUpNextAction'
+        dueAt:
+          type: string
+          format: date-time
+        timeZone:
+          type: string
+          description: The market's IANA time zone, in which Admin shows `dueAt`.
+          example: Etc/GMT-3
+        ownerId:
+          type: string
+          format: uuid
+          description: The staff user who owns it.
+        status:
+          $ref: '#/components/schemas/FollowUpTaskStatus'
+        overdue:
+          type: boolean
+          description: OPEN and `dueAt` has passed.
+        sourceContactId:
+          type: string
+          format: uuid
+          description: The contact it was created with, if any.
+        createdAt:
+          type: string
+          format: date-time
+        createdByType:
+          type: string
+          description: "STAFF, or SYSTEM for a task another module created (for example an overdue payment)."
+          enum: [STAFF, SYSTEM]
+        createdBy:
+          type: string
+          format: uuid
+          description: The staff user who created it; absent for SYSTEM.
+        reassignedAt:
+          type: string
+          format: date-time
+          description: When it was last given to another owner.
+        reassignedBy:
+          type: string
+          format: uuid
+        completedAt:
+          type: string
+          format: date-time
+        completedBy:
+          type: string
+          format: uuid
+        completionNote:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Free text, kept on the task, where it can be erased; never logged.
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    FollowUpTaskPage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FollowUpTask'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    FollowUpTaskCompletionInput:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: >-
+            What was done, or why the task is no longer needed. Free text, kept on the task, where it
+            can be erased; never logged. No phone numbers, health details, ID numbers or payment details.
+    FollowUpTaskReassignmentInput:
+      type: object
+      required: [lockVersion, ownerId]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        ownerId:
+          type: string
+          format: uuid
+          description: The new owner, a staff user with `communications.record-contacts` in the market.
+    TimelineItemKind:
+      type: string
+      description: >-
+        What the item is about, from the record it belongs to: STATUS the record's own status;
+        OFFER, ASSIGNMENT, VISIT, CHANGE_REQUEST, INVOICE, PAYMENT, CASE and FOLLOW_UP_TASK a related
+        record's status; CONTACT a logged contact; OTHER any other related record. P1.G6 adds
+        MESSAGE; clients tolerate a value they do not know.
+      enum: [STATUS, OFFER, ASSIGNMENT, VISIT, CHANGE_REQUEST, INVOICE, PAYMENT, CASE, FOLLOW_UP_TASK, CONTACT, OTHER]
+    TimelineActorType:
+      type: string
+      description: Who caused it (Design §8.5), as StatusHistory's actor type.
+      enum: [CUSTOMER, PROVIDER, STAFF, SYSTEM, GATEWAY]
+    TimelineItem:
+      type: object
+      description: >-
+        One event on a record's timeline. Status items (every kind but CONTACT) carry `event`,
+        `fromStatus` (absent for a record's creation), `toStatus`, `source`, and `reasonCode` or
+        `reasonGiven` from StatusHistory; CONTACT items carry `channel`, `direction` and `outcome`. Codes only: no free
+        text, names, contact details or amounts.
+      required: [id, kind, occurredAt, record, actorType]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The StatusHistory entry's ID, or the contact's.
+        kind:
+          $ref: '#/components/schemas/TimelineItemKind'
+        occurredAt:
+          type: string
+          format: date-time
+        record:
+          type: object
+          description: >-
+            The record the event belongs to: the timeline's record, or a related one. Its type may be
+            any StatusHistory record type (for example `billing.payment`, `assignment.assignment`,
+            `communications.follow-up-task`), so it is a plain string here.
+          required: [recordType, recordId]
+          additionalProperties: false
+          properties:
+            recordType:
+              type: string
+              pattern: '^[a-z]+\.[a-z-]+$'
+            recordId:
+              type: string
+              format: uuid
+        actorType:
+          $ref: '#/components/schemas/TimelineActorType'
+        staffUserId:
+          type: string
+          format: uuid
+          description: The staff user, for STAFF only.
+        event:
+          type: string
+          description: The transition's event code, for example `confirm`.
+          maxLength: 64
+        fromStatus:
+          type: string
+          maxLength: 64
+        toStatus:
+          type: string
+          maxLength: 64
+        source:
+          type: string
+          description: StatusHistory's source or channel code, for example `admin` or `webhook`.
+          maxLength: 64
+        reasonCode:
+          type: string
+          description: >-
+            StatusHistory's reason, only when it is a code. Any other reason (free text) is left out and
+            `reasonGiven` is true (file header, THE TIMELINE).
+          pattern: '^[a-z0-9]+([-:][a-z0-9-]+)*$'
+          maxLength: 64
+        reasonGiven:
+          type: boolean
+          description: "`true` when the entry has a reason that is not shown because it is not a code."
+        channel:
+          $ref: '#/components/schemas/ContactChannel'
+        direction:
+          $ref: '#/components/schemas/ContactDirection'
+        outcome:
+          $ref: '#/components/schemas/ContactOutcome'
+    TimelinePage:
+      type: object
+      required: [record, items]
+      additionalProperties: false
+      properties:
+        record:
+          $ref: '#/components/schemas/RecordRef'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TimelineItem'
+        relatedRecordsTruncated:
+          type: boolean
+          description: >-
+            `true` when the record has more related records than `timelineMaxRelatedRecords`: the
+            oldest are left out, and each has its own timeline.
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next (older) page. Absent on the last page.
   responses:
     CommunicationsTooManyRequests:
       description: >-
@@ -558,6 +1586,54 @@ components:
             errors:
               - pointer: /changes/0
                 code: preference_locked
+    ContactLogConflict:
+      description: >-
+        409, with one of three problem types. `urn:home-service:problem:follow-up-task-state-conflict`:
+        the task is not OPEN; retrying does not help. `urn:home-service:problem:concurrent-change`: a
+        stale `lockVersion`; reload and retry. `urn:home-service:problem:idempotency-request-in-progress`:
+        the same Idempotency-Key is still being handled.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: '#/components/examples/FollowUpTaskStateConflictProblem'
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+            inProgress:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+    ContactLogInvalidInput:
+      description: >-
+        422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong
+        (booking's InvalidInputProblem, with `errors`; each operation lists its codes). Or
+        `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without
+        `errors`).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+              - $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
+          examples:
+            dueInPast:
+              summary: A follow-up due in the past
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The input is not acceptable.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /followUp/dueAt
+                    code: due_in_past
+            idempotencyKeyReused:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
   examples:
     NotificationPreferencesDefaults:
       summary: The ILLUSTRATIVE defaults in Ethiopia, without a verified email (Q5, Q6)
@@ -711,3 +1787,191 @@ components:
         status: ACTIVE
         registeredAt: '2027-01-05T07:01:00Z'
         updatedAt: '2027-01-05T07:01:00Z'
+    ContactInputCallWithFollowUp:
+      summary: An outbound call that was not answered, with a follow-up tomorrow
+      value:
+        record:
+          recordType: scheduling.occurrence
+          recordId: 0194a1b2-3c00-7d00-8e00-000000000101
+        channel: PHONE
+        direction: OUTBOUND
+        participant:
+          type: CUSTOMER
+          id: 0195c0de-0000-7000-8000-0000000000c1
+        outcome: NO_ANSWER
+        occurredAt: '2027-01-12T07:05:00Z'
+        summary: Called to confirm the visit time; no answer.
+        followUp:
+          nextAction: Call back to confirm the visit time.
+          dueAt: '2027-01-13T09:00:00+03:00'
+    ContactInputNote:
+      summary: An internal note
+      value:
+        record:
+          recordType: booking.request
+          recordId: 0195c0de-0000-7000-8000-0000000000b1
+        channel: NOTE
+        occurredAt: '2027-01-12T07:10:00Z'
+        summary: Customer prefers morning visits; see the request notes.
+    ContactCallWithFollowUp:
+      summary: The logged call and its follow-up task
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000d1
+        record:
+          recordType: scheduling.occurrence
+          recordId: 0194a1b2-3c00-7d00-8e00-000000000101
+        channel: PHONE
+        direction: OUTBOUND
+        participant:
+          type: CUSTOMER
+          id: 0195c0de-0000-7000-8000-0000000000c1
+        outcome: NO_ANSWER
+        occurredAt: '2027-01-12T07:05:00Z'
+        recordedAt: '2027-01-12T07:06:10Z'
+        recordedBy: 0195c0de-0000-7000-8000-00000000a001
+        summary: Called to confirm the visit time; no answer.
+        followUpTaskId: 0195c0de-0000-7000-8000-0000000000e2
+    ContactPageExample:
+      summary: One page of a visit's contacts
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-0000000000d1
+            record:
+              recordType: scheduling.occurrence
+              recordId: 0194a1b2-3c00-7d00-8e00-000000000101
+            channel: PHONE
+            direction: OUTBOUND
+            participant:
+              type: CUSTOMER
+              id: 0195c0de-0000-7000-8000-0000000000c1
+            outcome: NO_ANSWER
+            occurredAt: '2027-01-12T07:05:00Z'
+            recordedAt: '2027-01-12T07:06:10Z'
+            recordedBy: 0195c0de-0000-7000-8000-00000000a001
+            summary: Called to confirm the visit time; no answer.
+            followUpTaskId: 0195c0de-0000-7000-8000-0000000000e2
+    FollowUpTaskInputExample:
+      summary: A call-back tomorrow morning
+      value:
+        record:
+          recordType: billing.invoice
+          recordId: 0195c0de-0000-7000-8000-0000000000f1
+        nextAction: Call the customer about the failed payment.
+        dueAt: '2027-01-13T09:00:00+03:00'
+    FollowUpTaskOpen:
+      summary: An open task created with a logged call
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000e2
+        record:
+          recordType: scheduling.occurrence
+          recordId: 0194a1b2-3c00-7d00-8e00-000000000101
+        nextAction: Call back to confirm the visit time.
+        dueAt: '2027-01-13T06:00:00Z'
+        timeZone: Etc/GMT-3
+        ownerId: 0195c0de-0000-7000-8000-00000000a001
+        status: OPEN
+        overdue: false
+        sourceContactId: 0195c0de-0000-7000-8000-0000000000d1
+        createdAt: '2027-01-12T07:06:10Z'
+        createdByType: STAFF
+        createdBy: 0195c0de-0000-7000-8000-00000000a001
+        lockVersion: 0
+    FollowUpTaskCompleted:
+      summary: The task, completed
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000e2
+        record:
+          recordType: scheduling.occurrence
+          recordId: 0194a1b2-3c00-7d00-8e00-000000000101
+        nextAction: Call back to confirm the visit time.
+        dueAt: '2027-01-13T06:00:00Z'
+        timeZone: Etc/GMT-3
+        ownerId: 0195c0de-0000-7000-8000-00000000a001
+        status: COMPLETED
+        overdue: false
+        sourceContactId: 0195c0de-0000-7000-8000-0000000000d1
+        createdAt: '2027-01-12T07:06:10Z'
+        createdByType: STAFF
+        createdBy: 0195c0de-0000-7000-8000-00000000a001
+        completedAt: '2027-01-13T06:20:00Z'
+        completedBy: 0195c0de-0000-7000-8000-00000000a001
+        completionNote: Customer confirmed the new visit time.
+        lockVersion: 1
+    FollowUpTaskPageExample:
+      summary: The caller's open tasks
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-0000000000e2
+            record:
+              recordType: scheduling.occurrence
+              recordId: 0194a1b2-3c00-7d00-8e00-000000000101
+            nextAction: Call back to confirm the visit time.
+            dueAt: '2027-01-13T06:00:00Z'
+            timeZone: Etc/GMT-3
+            ownerId: 0195c0de-0000-7000-8000-00000000a001
+            status: OPEN
+            overdue: false
+            sourceContactId: 0195c0de-0000-7000-8000-0000000000d1
+            createdAt: '2027-01-12T07:06:10Z'
+            createdByType: STAFF
+            createdBy: 0195c0de-0000-7000-8000-00000000a001
+            lockVersion: 0
+    TimelinePageExample:
+      summary: A visit's timeline, newest first
+      value:
+        record:
+          recordType: scheduling.occurrence
+          recordId: 0194a1b2-3c00-7d00-8e00-000000000101
+        items:
+          - id: 0195c0de-0000-7000-8000-0000000000d1
+            kind: CONTACT
+            occurredAt: '2027-01-12T07:05:00Z'
+            record:
+              recordType: communications.contact
+              recordId: 0195c0de-0000-7000-8000-0000000000d1
+            actorType: STAFF
+            staffUserId: 0195c0de-0000-7000-8000-00000000a001
+            channel: PHONE
+            direction: OUTBOUND
+            outcome: NO_ANSWER
+          - id: 0195c0de-0000-7000-8000-000000000a11
+            kind: FOLLOW_UP_TASK
+            occurredAt: '2027-01-12T07:06:10Z'
+            record:
+              recordType: communications.follow-up-task
+              recordId: 0195c0de-0000-7000-8000-0000000000e2
+            actorType: STAFF
+            staffUserId: 0195c0de-0000-7000-8000-00000000a001
+            event: create
+            toStatus: OPEN
+            source: admin
+          - id: 0195c0de-0000-7000-8000-000000000a10
+            kind: ASSIGNMENT
+            occurredAt: '2027-01-11T15:30:00Z'
+            record:
+              recordType: assignment.assignment
+              recordId: 0195c0de-0000-7000-8000-000000000a20
+            actorType: PROVIDER
+            event: accept
+            fromStatus: AWAITING_RESPONSE
+            toStatus: ACCEPTED
+            source: provider-app
+          - id: 0195c0de-0000-7000-8000-000000000a09
+            kind: STATUS
+            occurredAt: '2027-01-10T08:00:00Z'
+            record:
+              recordType: scheduling.occurrence
+              recordId: 0194a1b2-3c00-7d00-8e00-000000000101
+            actorType: SYSTEM
+            event: create
+            toStatus: SCHEDULED
+            source: system
+        nextCursor: eyJhZnRlciI6IjAxOTVjMGRlIn0
+    FollowUpTaskStateConflictProblem:
+      summary: The task is already completed
+      value:
+        type: urn:home-service:problem:follow-up-task-state-conflict
+        title: Task not open
+        status: 409
+        detail: This follow-up task is already completed.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e

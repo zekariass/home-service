@@ -52,11 +52,11 @@ tags:
   - name: scheduling
     description: The customer's agreements, the orders and plans they bought, and their change requests (scheduling and agreements module)
   - name: communications
-    description: Notification preferences and push-device registration (notifications and communications module)
+    description: Notification preferences and push-device registration, the contact log, follow-up tasks and record timelines (notifications and communications module)
   - name: training
     description: Training academy modules, offline downloads, server-graded quizzes, practical sign-offs, certification paths and awards (training module)
   - name: support
-    description: Safeguarding requirements and clearances, meet-and-greets, first-visit reviews, the safeguarding queue and the access log of sensitive household details (reviews, support and safety module)
+    description: Safeguarding requirements and clearances, meet-and-greets, first-visit reviews, the safeguarding queue, the access log of sensitive household details, guarantee claims, cases and provider SOS alerts (reviews, support and safety module)
   - name: promotions
     description: Promotion codes and their maker-checker approval, discounts at checkout, the referral programme and service credits (promotions module)
   - name: ledger
@@ -606,6 +606,16 @@ paths:
     $ref: './modules/communications.yaml#/paths/~1api~1v1~1notification-preferences'
   /api/v1/push-devices/current:
     $ref: './modules/communications.yaml#/paths/~1api~1v1~1push-devices~1current'
+  /api/v1/admin/contacts:
+    $ref: './modules/communications.yaml#/paths/~1api~1v1~1admin~1contacts'
+  /api/v1/admin/follow-up-tasks:
+    $ref: './modules/communications.yaml#/paths/~1api~1v1~1admin~1follow-up-tasks'
+  /api/v1/admin/follow-up-tasks/{taskId}/completion:
+    $ref: './modules/communications.yaml#/paths/~1api~1v1~1admin~1follow-up-tasks~1%7BtaskId%7D~1completion'
+  /api/v1/admin/follow-up-tasks/{taskId}/owner:
+    $ref: './modules/communications.yaml#/paths/~1api~1v1~1admin~1follow-up-tasks~1%7BtaskId%7D~1owner'
+  /api/v1/admin/timelines/{recordType}/{recordId}:
+    $ref: './modules/communications.yaml#/paths/~1api~1v1~1admin~1timelines~1%7BrecordType%7D~1%7BrecordId%7D'
   /api/v1/provider/training/modules:
     $ref: './modules/training.yaml#/paths/~1api~1v1~1provider~1training~1modules'
   /api/v1/provider/training/modules/{moduleId}:
@@ -712,6 +722,28 @@ paths:
     $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1guarantee-claims~1%7BclaimId%7D'
   /api/v1/admin/guarantee-claims/{claimId}/decision:
     $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1guarantee-claims~1%7BclaimId%7D~1decision'
+  /api/v1/admin/cases:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1cases'
+  /api/v1/admin/cases/{caseId}:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1cases~1%7BcaseId%7D'
+  /api/v1/admin/cases/{caseId}/status-change:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1cases~1%7BcaseId%7D~1status-change'
+  /api/v1/admin/cases/{caseId}/owner:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1cases~1%7BcaseId%7D~1owner'
+  /api/v1/admin/cases/{caseId}/severity:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1cases~1%7BcaseId%7D~1severity'
+  /api/v1/admin/cases/{caseId}/notes:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1cases~1%7BcaseId%7D~1notes'
+  /api/v1/provider/sos-alerts:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1provider~1sos-alerts'
+  /api/v1/provider/sos-alerts/{alertId}:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1provider~1sos-alerts~1%7BalertId%7D'
+  /api/v1/admin/sos-alerts:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1sos-alerts'
+  /api/v1/admin/sos-alerts/{alertId}/acknowledgement:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1sos-alerts~1%7BalertId%7D~1acknowledgement'
+  /api/v1/admin/sos-alerts/{alertId}/resolution:
+    $ref: './modules/support.yaml#/paths/~1api~1v1~1admin~1sos-alerts~1%7BalertId%7D~1resolution'
   /api/v1/invoices/{invoiceId}/discounts:
     $ref: './modules/promotions.yaml#/paths/~1api~1v1~1invoices~1%7BinvoiceId%7D~1discounts'
   /api/v1/invoices/{invoiceId}/discounts/promotion-code:

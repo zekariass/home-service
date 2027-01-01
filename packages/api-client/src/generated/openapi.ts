@@ -6421,6 +6421,122 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the contacts logged on a record (staff)
+         * @description The contact panel of one record (Design §8.4): its logged contacts and notes, newest first (by `occurredAt`, then ID), with their summaries. A record that does not exist in the market, or that the caller may not see, is answered with 404 (file header, RECORDS). Staff: `communications.view-contacts` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["listAdminContacts"];
+        put?: never;
+        /**
+         * Log a call, message, visit or note on a record (staff)
+         * @description Records a contact that happened (file header, CONTACT LOG). It changes no status. With `followUp`, a follow-up task is created in the same transaction and its ID is returned as `followUpTaskId`. 422 codes: `in_future` (`occurredAt`), `participant_required` and `direction_required` (every channel but NOTE), `outcome_required` (every channel but NOTE), `not_allowed_for_note` (a participant, direction or outcome on a NOTE), `summary_required` (a NOTE), `status_change_not_of_record`, and for the follow-up `due_in_past`, `due_too_far_ahead` and `owner_not_eligible`. A record that does not exist in the market, or that the caller may not see, is answered with 404. A retry with the same Idempotency-Key returns the first answer. Staff: `communications.record-contacts` and `communications.view-contacts` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["logAdminContact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/follow-up-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List follow-up tasks: mine, a record's, or overdue (staff)
+         * @description The market's follow-up tasks, earliest `dueAt` first (then ID), filtered by owner (Admin's "my tasks" passes the signed-in staff user's own ID, identity's `getCurrentPrincipal`), by record (both `recordType` and `recordId`, 422 with only one), by status (OPEN by default), and to overdue ones only (`overdue=true`: OPEN and `dueAt` passed). Tasks of records the caller may not see are left out; with a record filter, such a record is answered with 404. Staff: `communications.view-contacts` in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["listAdminFollowUpTasks"];
+        put?: never;
+        /**
+         * Create a follow-up task on a record (staff)
+         * @description Creates an OPEN task with its next action, due time and owner (the caller when `ownerId` is absent). 422 codes: `due_in_past`, `due_too_far_ahead`, `owner_not_eligible`. A record that does not exist in the market, or that the caller may not see, is answered with 404. A retry with the same Idempotency-Key returns the first answer. Staff: `communications.record-contacts` and `communications.view-contacts` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["createAdminFollowUpTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/follow-up-tasks/{taskId}/completion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                taskId: components["parameters"]["FollowUpTaskId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete a follow-up task (staff)
+         * @description OPEN to COMPLETED, with an optional note (kept on the task, erasable). Any staff user with the permissions may complete it, not only its owner. A task that is not OPEN is 409 `follow-up-task-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. A task of a record the caller may not see is answered with 404. Staff: `communications.record-contacts` and `communications.view-contacts` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["completeAdminFollowUpTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/follow-up-tasks/{taskId}/owner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                taskId: components["parameters"]["FollowUpTaskId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give an open follow-up task to another owner (staff)
+         * @description Sets the OPEN task's owner; its status and due time stay. 422 `owner_not_eligible` for a staff user who does not hold `communications.record-contacts` in the market. A task that is not OPEN is 409 `follow-up-task-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. A task of a record the caller may not see is answered with 404. Staff: `communications.record-contacts` and `communications.view-contacts` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["reassignAdminFollowUpTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/timelines/{recordType}/{recordId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The type of the record (file header, RECORDS). */
+                recordType: components["parameters"]["RecordTypePath"];
+                recordId: components["parameters"]["RecordIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one record's timeline: status, payment, assignment, contact and task events (staff)
+         * @description One read-only timeline for the record, newest first, merging its own status changes, its related records' status changes (offers, assignments, visits, change requests, invoices, payments, cases, follow-up tasks) and its contacts (file header, THE TIMELINE). Only codes, times and actor types: no summaries, names, contact details, amounts or other free text. Items the caller may not see are left out. Optionally only some kinds. A record that does not exist in the market, or that the caller may not see, is answered with 404. Staff: `communications.view-timelines` in the market named by `X-Market` (400 without the header); CONTACT and FOLLOW_UP_TASK items also need `communications.view-contacts`, and are left out without it.
+         */
+        get: operations["getAdminRecordTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/provider/training/modules": {
         parameters: {
             query?: never;
@@ -7572,6 +7688,246 @@ export interface paths {
          * @description Approves the SUBMITTED claim with ONE of the remedies stored on it (422 for any other), or rejects it with a reason. No amount is sent: an approved REFUND or SERVICE_CREDIT is the stored amount, after support has checked that the visit is still charged at least that much (409 `guarantee-claim-stale` otherwise, and the claim is evaluated again). Then the remedy is carried out through its module (scheduling for REDO, billing for REFUND, with billing's refund approval, promotions for SERVICE_CREDIT), and the claim becomes FULFILLED when it is done. A decided claim is 409 `guarantee-claim-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. The note is kept as an erasable staff note. Recorded in the AuditLog. Staff: `support.decide-guarantee-claims` and `support.view-guarantee-claims` in the market named by `X-Market` (400 without the header).
          */
         post: operations["decideAdminGuaranteeClaim"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List cases: complaints, incidents, safety, safeguarding and disputes (staff)
+         * @description The market's cases without their notes, the most urgent first: by the next due time that is still open (`responseDueAt` while OPEN, then `resolutionDueAt` until RESOLVED), then ID; RESOLVED and CLOSED cases after them, newest first. Filters: status (every status but CLOSED by default), type, severity, owner (the caller's own staff user ID for "my cases"), a related record (both `recordType` and `recordId`, 422 with only one) and breached only. A severity change moves a case in this order, so a cursor may then skip or repeat it. Cases of a restricted type (SAFETY, SAFEGUARDING) are left out without `support.view-safety-cases`. Staff: `support.view-cases` or `support.view-safety-cases` in the market named by `X-Market` (400 without the header); with only one of them, only the cases it covers.
+         */
+        get: operations["listAdminCases"];
+        put?: never;
+        /**
+         * Open a case (staff)
+         * @description Opens a case in OPEN with its type, severity, summary, related records and, optionally, its owner; its SLA due times are computed from the market's configuration (file header, SLA). 422 codes: `record_not_found` (a related record that does not exist in the market), `too_many_records`, `owner_not_eligible`, `household_required` (a SAFEGUARDING case without a `customer.customer` related record, Q12). A retry with the same Idempotency-Key returns the first answer. Staff: `support.manage-cases` and `support.view-cases` for COMPLAINT, INCIDENT and DISPUTE; `support.manage-safety-cases` and `support.view-safety-cases` for SAFETY and SAFEGUARDING; in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["createAdminCase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/cases/{caseId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                caseId: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one case with its notes (staff)
+         * @description The case with its SLA due times and breaches, its related records, its notes and its `lockVersion`. Its status history and contacts are on its timeline (communications.yaml `getAdminRecordTimeline`, record type `support.case`). A case of a restricted type is answered with 404 without `support.view-safety-cases`. A SAFEGUARDING case's summary and notes are absent without `support.view-safeguarding-notes`, and every read of them is recorded in the access log of sensitive household details. Staff: the view permission of the case's type in the market named by `X-Market` (400 without the header).
+         */
+        get: operations["getAdminCase"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/cases/{caseId}/status-change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                caseId: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move a case to its next status (staff)
+         * @description Applies one event of the case's transition table (file header, CASES): `investigate`, `await-response` (with `awaitingParty`), `resume`, `resolve` (with `resolution`), `reopen` or `close`, with an optional note kept on the case. An event the case's status does not allow is 409 `case-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. 422 codes: `awaiting_party_required`, `resolution_required`, `not_allowed_for_event` (an `awaitingParty` or `resolution` with another event). A case of a restricted type is answered with 404 without `support.view-safety-cases`. Staff: the manage and view permissions of the case's type in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["changeAdminCaseStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/cases/{caseId}/owner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                caseId: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give a case to an owner (staff)
+         * @description Sets the case's owner, a staff user who holds the manage permission of its type in the market (and `support.approve-safeguarding` for a SAFEGUARDING case), or the caller's own ID to take it; 422 `owner_not_eligible` otherwise. Its status and due times stay. A CLOSED case is 409 `case-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. Recorded as a note of kind OWNER_CHANGED. A case of a restricted type is answered with 404 without `support.view-safety-cases`. Staff: the manage and view permissions of the case's type in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["assignAdminCaseOwner"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/cases/{caseId}/severity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                caseId: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change a case's severity, and so its SLA due times (staff)
+         * @description Sets the severity and computes the due times again from the time of the change (file header, SLA); a breach already recorded stays. A RESOLVED or CLOSED case is 409 `case-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. Recorded as a note of kind SEVERITY_CHANGED. A case of a restricted type is answered with 404 without `support.view-safety-cases`. Staff: the manage and view permissions of the case's type in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["changeAdminCaseSeverity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/cases/{caseId}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                caseId: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a note to a case (staff)
+         * @description Adds a staff note to a case that is not CLOSED (409 `case-state-conflict` otherwise). Notes are never changed; they can be erased. It does not change the case's `lockVersion`. A retry with the same Idempotency-Key returns the first answer. A case of a restricted type is answered with 404 without `support.view-safety-cases`. Staff: the manage and view permissions of the case's type in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["addAdminCaseNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/sos-alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Raise an SOS alert (provider)
+         * @description Alerts operations at once (file header, PROVIDER SOS). NEVER REFUSED to a signed-in provider: the only refusals are 401 and 403 (not a provider token). The body is optional and every field is optional; a malformed or out-of-range fix, or an `occurrenceId` that is not one of the provider's current visits, is dropped. The provider's status (for example SUSPENDED in the middle of a visit) never blocks it. The market is the token's; an `X-Market` header is ignored. No Idempotency-Key: while the provider has an alert that is not RESOLVED, the same alert is returned with 200 and the fix is added (it replaces the stored location only if it is newer); otherwise a new alert is raised (201). A retry after the alert is RESOLVED raises a new one. The response never echoes the location. Providers only.
+         */
+        post: operations["raiseMySosAlert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/sos-alerts/{alertId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alertId: components["parameters"]["SosAlertId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get the status of the signed-in provider's SOS alert
+         * @description Whether operations have seen the alert (ACKNOWLEDGED) and when it was resolved, so the app can show that help is on the way. Never the location, the outcome note or who handled it. Another provider's alert is answered with 404. Providers only (403 for customer and staff tokens), in the market of their token.
+         */
+        get: operations["getMySosAlert"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sos-alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List SOS alerts with their location, for the live board (staff)
+         * @description The market's SOS alerts, OPEN and ACKNOWLEDGED by default, escalated ones first, then oldest first (by `raisedAt`, then ID); with a status filter that includes RESOLVED, RESOLVED ones come after them, newest first. The Admin live board polls it every `pollAfterSeconds` and shows these alerts above the visits (file header, THE LIVE BOARD). Each alert carries the provider's latest location while it is kept, with `Cache-Control: no-store`; the read is recorded in the AuditLog (file header, LOCATION). Staff: `support.view-sos-alerts` in the market named by `X-Market` (400 without the header). Staff with `fulfilment.view-visits` but without `support.view-sos-alerts` get the same list without `location` and `resolutionNote`, the board's "SOS active" indicator, and nothing is audited for them.
+         */
+        get: operations["listAdminSosAlerts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sos-alerts/{alertId}/acknowledgement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alertId: components["parameters"]["SosAlertId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take an SOS alert (staff)
+         * @description OPEN to ACKNOWLEDGED: the caller takes the alert, so other staff see someone is on it, and the provider's app shows that operations have seen it. The alert stays on the board until it is resolved with an outcome. An alert that is not OPEN is 409 `sos-alert-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. Staff: `support.respond-to-sos` and `support.view-sos-alerts` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["acknowledgeAdminSosAlert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sos-alerts/{alertId}/resolution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alertId: components["parameters"]["SosAlertId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve an SOS alert with its outcome (staff)
+         * @description OPEN or ACKNOWLEDGED to RESOLVED, with the outcome (required: a 422 without it), an optional note kept on the alert, and optionally the case opened for it (`caseId`, 422 `case_not_found` for a case that does not exist in the market). This is the only way an alert leaves the live board. A RESOLVED alert is 409 `sos-alert-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. Recorded in the AuditLog (the note stays on the alert). The location's deletion timer starts (file header, LOCATION). Staff: `support.respond-to-sos` and `support.view-sos-alerts` in the market named by `X-Market` (400 without the header).
+         */
+        post: operations["resolveAdminSosAlert"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17791,6 +18147,257 @@ export interface components {
             appVersion: components["schemas"]["AppVersion"];
         };
         /**
+         * @description A record type, as StatusHistory names it (file header, RECORDS). More may be added; clients tolerate a value they do not know.
+         * @enum {string}
+         */
+        RecordType: "booking.request" | "scheduling.agreement" | "scheduling.occurrence" | "assignment.assignment" | "billing.invoice" | "provider.provider" | "customer.customer" | "support.case";
+        /** @description One record, by type and ID. */
+        RecordRef: {
+            recordType: components["schemas"]["RecordType"];
+            /** Format: uuid */
+            recordId: string;
+        };
+        /**
+         * @description How the contact happened. NOTE: an internal note, nobody was contacted. P1.G6 adds in-app messages as their own records, not as a channel here; clients tolerate a value they do not know.
+         * @enum {string}
+         */
+        ContactChannel: "PHONE" | "SMS" | "WHATSAPP" | "TELEGRAM" | "EMAIL" | "IN_PERSON" | "NOTE";
+        /**
+         * @description INBOUND: the participant contacted us. OUTBOUND: staff contacted them.
+         * @enum {string}
+         */
+        ContactDirection: "INBOUND" | "OUTBOUND";
+        /**
+         * @description OTHER: someone without a record here, for example a household member; no ID, and no name or number is typed.
+         * @enum {string}
+         */
+        ContactParticipantType: "CUSTOMER" | "PROVIDER" | "OTHER";
+        /** @description Who was contacted, or who contacted us. `id` is the customer's or provider's ID, and is absent for OTHER. */
+        ContactParticipant: {
+            type: components["schemas"]["ContactParticipantType"];
+            /** Format: uuid */
+            id?: string;
+        };
+        /**
+         * @description Design §8.4's outcomes and §8.5's RESOLVED. None of them changes a status (file header, CONTACT LOG): PROVIDER_ACCEPTED records what the provider said, nothing more.
+         * @enum {string}
+         */
+        ContactOutcome: "REACHED" | "NO_ANSWER" | "BUSY" | "CALL_BACK_REQUESTED" | "PROVIDER_ACCEPTED" | "PROVIDER_DECLINED" | "CLARIFICATION_NEEDED" | "ESCALATED" | "RESOLVED";
+        /** @description What was said or agreed. Free text, kept on the contact, where it can be erased; never logged, never in events, StatusHistory or the AuditLog, and never on a timeline. No phone numbers, health details, ID numbers or payment details. */
+        ContactSummary: string;
+        /** @description A logged contact. It is never changed after it is logged, except that its summary may be erased (then absent). */
+        Contact: {
+            /** Format: uuid */
+            id: string;
+            record: components["schemas"]["RecordRef"];
+            channel: components["schemas"]["ContactChannel"];
+            direction?: components["schemas"]["ContactDirection"];
+            participant?: components["schemas"]["ContactParticipant"];
+            outcome?: components["schemas"]["ContactOutcome"];
+            /** Format: date-time */
+            occurredAt: string;
+            /** Format: date-time */
+            recordedAt: string;
+            /**
+             * Format: uuid
+             * @description The staff user responsible.
+             */
+            recordedBy: string;
+            summary?: components["schemas"]["ContactSummary"];
+            /** Format: uuid */
+            statusHistoryEntryId?: string;
+            /**
+             * Format: uuid
+             * @description The task created with this contact, if one was.
+             */
+            followUpTaskId?: string;
+        };
+        ContactPage: {
+            items: components["schemas"]["Contact"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description What to do next, for example "Call back to confirm the new time". Free text, kept on the task, where it can be erased; never logged. No phone numbers, health details, ID numbers or payment details. */
+        FollowUpNextAction: string;
+        /** @description A follow-up task to create with the contact (file header, FOLLOW-UP TASKS). */
+        ContactFollowUpInput: {
+            nextAction: components["schemas"]["FollowUpNextAction"];
+            /**
+             * Format: date-time
+             * @description When it is due, with an offset; later than now and at most `followUpMaxDaysAhead` ahead.
+             */
+            dueAt: string;
+            /**
+             * Format: uuid
+             * @description The staff user who owns it; the caller when absent.
+             */
+            ownerId?: string;
+        };
+        /** @description A contact to log. `participant`, `direction` and `outcome` are required for every channel but NOTE, and not allowed for NOTE; a NOTE needs a `summary`. */
+        ContactInput: {
+            record: components["schemas"]["RecordRef"];
+            channel: components["schemas"]["ContactChannel"];
+            direction?: components["schemas"]["ContactDirection"];
+            participant?: components["schemas"]["ContactParticipant"];
+            outcome?: components["schemas"]["ContactOutcome"];
+            /**
+             * Format: date-time
+             * @description When the contact happened; not in the future.
+             */
+            occurredAt: string;
+            summary?: components["schemas"]["ContactSummary"];
+            /**
+             * Format: uuid
+             * @description The StatusHistory entry of a status change the contact led to: of this record or of one of its related records (the records of its timeline).
+             */
+            statusHistoryEntryId?: string;
+            followUp?: components["schemas"]["ContactFollowUpInput"];
+        };
+        /**
+         * @description OPEN until someone completes it. COMPLETED is final. Overdue is a fact (`overdue`), not a status.
+         * @enum {string}
+         */
+        FollowUpTaskStatus: "OPEN" | "COMPLETED";
+        /** @description A follow-up task. Its next action and completion note are absent once erased. */
+        FollowUpTask: {
+            /** Format: uuid */
+            id: string;
+            record: components["schemas"]["RecordRef"];
+            nextAction?: components["schemas"]["FollowUpNextAction"];
+            /** Format: date-time */
+            dueAt: string;
+            /**
+             * @description The market's IANA time zone, in which Admin shows `dueAt`.
+             * @example Etc/GMT-3
+             */
+            timeZone: string;
+            /**
+             * Format: uuid
+             * @description The staff user who owns it.
+             */
+            ownerId: string;
+            status: components["schemas"]["FollowUpTaskStatus"];
+            /** @description OPEN and `dueAt` has passed. */
+            overdue: boolean;
+            /**
+             * Format: uuid
+             * @description The contact it was created with, if any.
+             */
+            sourceContactId?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * @description STAFF, or SYSTEM for a task another module created (for example an overdue payment).
+             * @enum {string}
+             */
+            createdByType: "STAFF" | "SYSTEM";
+            /**
+             * Format: uuid
+             * @description The staff user who created it; absent for SYSTEM.
+             */
+            createdBy?: string;
+            /**
+             * Format: date-time
+             * @description When it was last given to another owner.
+             */
+            reassignedAt?: string;
+            /** Format: uuid */
+            reassignedBy?: string;
+            /** Format: date-time */
+            completedAt?: string;
+            /** Format: uuid */
+            completedBy?: string;
+            /** @description Free text, kept on the task, where it can be erased; never logged. */
+            completionNote?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        FollowUpTaskPage: {
+            items: components["schemas"]["FollowUpTask"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        FollowUpTaskInput: {
+            record: components["schemas"]["RecordRef"];
+            nextAction: components["schemas"]["FollowUpNextAction"];
+            /**
+             * Format: date-time
+             * @description When it is due, with an offset; later than now and at most `followUpMaxDaysAhead` ahead.
+             */
+            dueAt: string;
+            /**
+             * Format: uuid
+             * @description The staff user who owns it; the caller when absent.
+             */
+            ownerId?: string;
+        };
+        FollowUpTaskCompletionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description What was done, or why the task is no longer needed. Free text, kept on the task, where it can be erased; never logged. No phone numbers, health details, ID numbers or payment details. */
+            note?: string;
+        };
+        FollowUpTaskReassignmentInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /**
+             * Format: uuid
+             * @description The new owner, a staff user with `communications.record-contacts` in the market.
+             */
+            ownerId: string;
+        };
+        /**
+         * @description What the item is about, from the record it belongs to: STATUS the record's own status; OFFER, ASSIGNMENT, VISIT, CHANGE_REQUEST, INVOICE, PAYMENT, CASE and FOLLOW_UP_TASK a related record's status; CONTACT a logged contact; OTHER any other related record. P1.G6 adds MESSAGE; clients tolerate a value they do not know.
+         * @enum {string}
+         */
+        TimelineItemKind: "STATUS" | "OFFER" | "ASSIGNMENT" | "VISIT" | "CHANGE_REQUEST" | "INVOICE" | "PAYMENT" | "CASE" | "FOLLOW_UP_TASK" | "CONTACT" | "OTHER";
+        /**
+         * @description Who caused it (Design §8.5), as StatusHistory's actor type.
+         * @enum {string}
+         */
+        TimelineActorType: "CUSTOMER" | "PROVIDER" | "STAFF" | "SYSTEM" | "GATEWAY";
+        /** @description One event on a record's timeline. Status items (every kind but CONTACT) carry `event`, `fromStatus` (absent for a record's creation), `toStatus`, `source`, and `reasonCode` or `reasonGiven` from StatusHistory; CONTACT items carry `channel`, `direction` and `outcome`. Codes only: no free text, names, contact details or amounts. */
+        TimelineItem: {
+            /**
+             * Format: uuid
+             * @description The StatusHistory entry's ID, or the contact's.
+             */
+            id: string;
+            kind: components["schemas"]["TimelineItemKind"];
+            /** Format: date-time */
+            occurredAt: string;
+            /** @description The record the event belongs to: the timeline's record, or a related one. Its type may be any StatusHistory record type (for example `billing.payment`, `assignment.assignment`, `communications.follow-up-task`), so it is a plain string here. */
+            record: {
+                recordType: string;
+                /** Format: uuid */
+                recordId: string;
+            };
+            actorType: components["schemas"]["TimelineActorType"];
+            /**
+             * Format: uuid
+             * @description The staff user, for STAFF only.
+             */
+            staffUserId?: string;
+            /** @description The transition's event code, for example `confirm`. */
+            event?: string;
+            fromStatus?: string;
+            toStatus?: string;
+            /** @description StatusHistory's source or channel code, for example `admin` or `webhook`. */
+            source?: string;
+            /** @description StatusHistory's reason, only when it is a code. Any other reason (free text) is left out and `reasonGiven` is true (file header, THE TIMELINE). */
+            reasonCode?: string;
+            /** @description `true` when the entry has a reason that is not shown because it is not a code. */
+            reasonGiven?: boolean;
+            channel?: components["schemas"]["ContactChannel"];
+            direction?: components["schemas"]["ContactDirection"];
+            outcome?: components["schemas"]["ContactOutcome"];
+        };
+        TimelinePage: {
+            record: components["schemas"]["RecordRef"];
+            items: components["schemas"]["TimelineItem"][];
+            /** @description `true` when the record has more related records than `timelineMaxRelatedRecords`: the oldest are left out, and each has its own timeline. */
+            relatedRecordsTruncated?: boolean;
+            /** @description Pass it as `cursor` for the next (older) page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /**
          * @description The module's stable code in the market, chosen by staff when it is created; it never changes. Lower case letters and digits in words joined by hyphens.
          * @example cleaning-standards
          */
@@ -19402,6 +20009,272 @@ export interface components {
             remedy?: components["schemas"]["GuaranteeRemedy"];
             rejectionReason?: components["schemas"]["GuaranteeRejectionReason"];
             note: components["schemas"]["StaffNote"];
+        };
+        /**
+         * @description Design §8.5's case statuses; AWAITING_RESPONSE is "awaiting customer or provider", with `awaitingParty`. CLOSED is final.
+         * @enum {string}
+         */
+        CaseStatus: "OPEN" | "INVESTIGATING" | "AWAITING_RESPONSE" | "RESOLVED" | "CLOSED";
+        /**
+         * @description Design §8.5's case types, with SAFEGUARDING for §12.4's safeguarding cases. SAFETY and SAFEGUARDING are restricted (file header, PERMISSIONS).
+         * @enum {string}
+         */
+        CaseType: "COMPLAINT" | "INCIDENT" | "SAFETY" | "SAFEGUARDING" | "DISPUTE";
+        /**
+         * @description The case's severity; with its type, it sets the SLA due times (file header, SLA).
+         * @enum {string}
+         */
+        CaseSeverity: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+        /** @enum {string} */
+        CaseAwaitingParty: "CUSTOMER" | "PROVIDER";
+        /**
+         * @description How a RESOLVED case ended (ILLUSTRATIVE codes, part of Q8). ACTION_TAKEN: staff acted on the related records; NO_ACTION_NEEDED; REFERRED: handed to a guarantee claim, the provider module's suspension or an outside authority; DUPLICATE of another case; WITHDRAWN by the person who raised it.
+         * @enum {string}
+         */
+        CaseResolution: "ACTION_TAKEN" | "NO_ACTION_NEEDED" | "REFERRED" | "DUPLICATE" | "WITHDRAWN";
+        /**
+         * @description Who raised the matter. OTHER is someone without a record here.
+         * @enum {string}
+         */
+        CaseReportedBy: "CUSTOMER" | "PROVIDER" | "STAFF" | "OTHER";
+        /** @description The records the case is about, one to ten (file header, CASES). */
+        CaseRelatedRecords: components["schemas"]["RecordRef"][];
+        /** @description What happened, as reported. Free text, kept on the case, where it can be erased; never logged, never in events, StatusHistory or the AuditLog. No phone numbers, health details, ID numbers or payment details; a child's or an elderly person's details stay in the booking answers. */
+        CaseSummary: string;
+        /** @description A staff note. Free text, kept on the case, where it can be erased; never logged, never in events, StatusHistory or the AuditLog. No phone numbers, health details, ID numbers or payment details. */
+        CaseNoteText: string;
+        /** @description An entry in a case's notes. STAFF: a staff note, whose text is absent once erased (and, on a SAFEGUARDING case, without `support.view-safeguarding-notes`). OWNER_CHANGED and SEVERITY_CHANGED: a change, with `fromValue` and `toValue` (a staff user ID, or a severity) and no text. */
+        CaseNote: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "STAFF" | "OWNER_CHANGED" | "SEVERITY_CHANGED";
+            /** @description The old owner's staff user ID or the old severity; absent when there was no owner. */
+            fromValue?: string;
+            toValue?: string;
+            /** Format: date-time */
+            writtenAt: string;
+            /**
+             * Format: uuid
+             * @description The staff user.
+             */
+            writtenBy: string;
+            text?: components["schemas"]["CaseNoteText"];
+        };
+        /** @description A case. Lists leave out its summary and notes; the single-case reads and changes include them (notes oldest first). The summary is absent once erased, and on a SAFEGUARDING case without `support.view-safeguarding-notes`. */
+        AdminCase: {
+            /** Format: uuid */
+            id: string;
+            /** @description A short, readable reference, unique in the market, to read out instead of the ID. */
+            reference: string;
+            type: components["schemas"]["CaseType"];
+            severity: components["schemas"]["CaseSeverity"];
+            status: components["schemas"]["CaseStatus"];
+            awaitingParty?: components["schemas"]["CaseAwaitingParty"];
+            resolution?: components["schemas"]["CaseResolution"];
+            reportedBy: components["schemas"]["CaseReportedBy"];
+            relatedRecords: components["schemas"]["CaseRelatedRecords"];
+            /**
+             * Format: uuid
+             * @description The staff user who owns it; absent while nobody does.
+             */
+            ownerId?: string;
+            /** Format: date-time */
+            openedAt: string;
+            /**
+             * Format: uuid
+             * @description The staff user who opened it.
+             */
+            openedBy: string;
+            /**
+             * Format: date-time
+             * @description By when it must leave OPEN.
+             */
+            responseDueAt: string;
+            /**
+             * Format: date-time
+             * @description By when it must be RESOLVED.
+             */
+            resolutionDueAt: string;
+            responseBreached: boolean;
+            resolutionBreached: boolean;
+            /** @description `true` while the market's SLA values are ILLUSTRATIVE placeholders (Q5). */
+            slaIllustrative: boolean;
+            /** Format: date-time */
+            resolvedAt?: string;
+            /** Format: date-time */
+            closedAt?: string;
+            summary?: components["schemas"]["CaseSummary"];
+            notes?: components["schemas"]["CaseNote"][];
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminCasePage: {
+            items: components["schemas"]["AdminCase"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        AdminCaseInput: {
+            type: components["schemas"]["CaseType"];
+            severity: components["schemas"]["CaseSeverity"];
+            reportedBy: components["schemas"]["CaseReportedBy"];
+            summary: components["schemas"]["CaseSummary"];
+            relatedRecords: components["schemas"]["CaseRelatedRecords"];
+            /**
+             * Format: uuid
+             * @description The staff user who owns it; none when absent.
+             */
+            ownerId?: string;
+        };
+        /**
+         * @description An event of the case's transition table (file header, CASES).
+         * @enum {string}
+         */
+        CaseEvent: "investigate" | "await-response" | "resume" | "resolve" | "reopen" | "close";
+        /** @description `awaitingParty` only with `await-response`, `resolution` only with `resolve` (and required there). */
+        AdminCaseStatusChangeInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            event: components["schemas"]["CaseEvent"];
+            awaitingParty?: components["schemas"]["CaseAwaitingParty"];
+            resolution?: components["schemas"]["CaseResolution"];
+            note?: components["schemas"]["CaseNoteText"];
+        };
+        AdminCaseOwnerInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /**
+             * Format: uuid
+             * @description The new owner (the caller's own ID to take the case).
+             */
+            ownerId: string;
+        };
+        AdminCaseSeverityInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            severity: components["schemas"]["CaseSeverity"];
+        };
+        AdminCaseNoteInput: {
+            text: components["schemas"]["CaseNoteText"];
+        };
+        /** @description The phone's location fix. Stored rounded (file header, LOCATION); never logged. Not range-checked by the schema, so an SOS is never refused for it: a fix with a coordinate out of range, or a negative accuracy, or without a latitude or longitude, is dropped and the alert is raised without a location. Every field is optional. */
+        SosLocationInput: {
+            latitude?: number;
+            longitude?: number;
+            /** @description The device's accuracy estimate. */
+            accuracyMetres?: number;
+            /**
+             * Format: date-time
+             * @description When the device took the fix; the time of receipt when absent.
+             */
+            fixedAt?: string;
+        };
+        /** @description Everything is optional, and unknown properties are ignored, so an SOS is never refused for what it holds or lacks. */
+        SosAlertInput: {
+            location?: components["schemas"]["SosLocationInput"];
+            /**
+             * Format: uuid
+             * @description The visit the provider is at, if any; dropped if it is not one of theirs.
+             */
+            occurrenceId?: string;
+        };
+        /**
+         * @description OPEN: raised, nobody has taken it yet. ACKNOWLEDGED: a staff member is on it. RESOLVED: closed with an outcome; final.
+         * @enum {string}
+         */
+        SosAlertStatus: "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
+        /** @description The provider's view of their alert. Never the location, outcome, note or who handled it. */
+        MySosAlert: {
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["SosAlertStatus"];
+            /** Format: date-time */
+            raisedAt: string;
+            /** Format: date-time */
+            acknowledgedAt?: string;
+            /** Format: date-time */
+            resolvedAt?: string;
+        };
+        /** @description The alert's latest location, rounded (file header, LOCATION). */
+        SosLocation: {
+            latitude: number;
+            longitude: number;
+            accuracyMetres?: number;
+            /** Format: date-time */
+            fixedAt: string;
+            /** Format: date-time */
+            receivedAt: string;
+            /** @description The fix was taken more than `sosFixStaleAfterMinutes` before it was received. */
+            stale: boolean;
+        };
+        /**
+         * @description How an alert was resolved (ILLUSTRATIVE codes, Q9).
+         * @enum {string}
+         */
+        SosOutcome: "PROVIDER_SAFE" | "HELP_SENT" | "EMERGENCY_SERVICES_CALLED" | "FALSE_ALARM";
+        /** @description An SOS alert for staff. `location` is absent when the provider's phone sent none, once it is deleted (`locationDeletedAt`), and for staff without `support.view-sos-alerts` (the location-free indicator), who also get no `resolutionNote`. The provider's name and phone number are on the provider record (provider.yaml), not here. */
+        AdminSosAlert: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            providerId: string;
+            /**
+             * Format: uuid
+             * @description The visit the provider said they were at, if it is one of theirs.
+             */
+            occurrenceId?: string;
+            status: components["schemas"]["SosAlertStatus"];
+            /** Format: date-time */
+            raisedAt: string;
+            /**
+             * Format: date-time
+             * @description When the provider last pressed the button again.
+             */
+            lastRaisedAt?: string;
+            /** @description Still OPEN `sosEscalateAfterMinutes` after the raise (file header, ESCALATION). */
+            escalated: boolean;
+            location?: components["schemas"]["SosLocation"];
+            /**
+             * Format: date-time
+             * @description When the location will be deleted; set once the alert is RESOLVED.
+             */
+            locationRetainedUntil?: string;
+            /** Format: date-time */
+            locationDeletedAt?: string;
+            /** Format: date-time */
+            acknowledgedAt?: string;
+            /**
+             * Format: uuid
+             * @description The staff user who took it.
+             */
+            acknowledgedBy?: string;
+            /** Format: date-time */
+            resolvedAt?: string;
+            /** Format: uuid */
+            resolvedBy?: string;
+            outcome?: components["schemas"]["SosOutcome"];
+            /** @description Free text, kept on the alert, where it can be erased; never logged. */
+            resolutionNote?: string;
+            /**
+             * Format: uuid
+             * @description The case opened for it, if any.
+             */
+            caseId?: string;
+            lockVersion: components["schemas"]["LockVersion"];
+        };
+        AdminSosAlertPage: {
+            items: components["schemas"]["AdminSosAlert"][];
+            /** @description How long the live board waits before it asks again (API limit). */
+            pollAfterSeconds: number;
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        AdminSosResolutionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            outcome: components["schemas"]["SosOutcome"];
+            /** @description What happened. Free text, kept on the alert, where it can be erased; never logged. No phone numbers, health details, ID numbers or payment details. */
+            note?: string;
+            /**
+             * Format: uuid
+             * @description A case opened for this alert.
+             */
+            caseId?: string;
         };
         /**
          * @description `PROMOTION_CODE` or `SERVICE_CREDIT`.
@@ -23476,6 +24349,26 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description 409, with one of three problem types. `urn:home-service:problem:follow-up-task-state-conflict`: the task is not OPEN; retrying does not help. `urn:home-service:problem:concurrent-change`: a stale `lockVersion`; reload and retry. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled. */
+        ContactLogConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors`; each operation lists its codes). Or `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without `errors`). */
+        ContactLogInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
         /** @description 422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors` and a stable code per item): for example `unknown_language`, `language_not_offered`, `unknown_category`, `unknown_file`, `translation_missing`, `answer_missing`, `unknown_option`, `unknown_certification_level`, `module_not_published` or `in_future`. Or `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without `errors`). */
         TrainingInvalidInput: {
             headers: {
@@ -23544,6 +24437,46 @@ export interface components {
             };
             content: {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors`; each operation lists its codes). Or `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without `errors`). */
+        CaseInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 409, with one of three problem types. `urn:home-service:problem:case-state-conflict`: the case's status does not allow this; retrying does not help. `urn:home-service:problem:concurrent-change`: a stale `lockVersion`; reload and retry. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled. */
+        CaseConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 409, with one of two problem types. `urn:home-service:problem:sos-alert-state-conflict`: the alert's status does not allow this (for example it is already RESOLVED); retrying does not help. `urn:home-service:problem:concurrent-change`: a stale `lockVersion`; reload and retry. A raise never gets either. */
+        SosConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422 for a resolution only, with the list of what is wrong (booking's InvalidInputProblem, with `errors`): a missing `outcome`, or `case_not_found`. A raise never gets it. */
+        SosInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"];
             };
         };
         /** @description 409, with one of these problem types (file header, Problems): `urn:home-service:problem:promotion-checkout-locked` (reload the checkout), `urn:home-service:problem:promotion-state-conflict` (retrying does not help), `urn:home-service:problem:referral-programme-inactive`, `urn:home-service:problem:concurrent-change` (reload and retry), `urn:home-service:problem:idempotency-request-in-progress` (retry shortly with the same key). */
@@ -23958,6 +24891,26 @@ export interface components {
         BusinessAccountFilter: string;
         /** @description The recorded bank transfer's ID. */
         BankTransferId: string;
+        /** @description The type of the record (file header, RECORDS). */
+        RecordTypeQuery: components["schemas"]["RecordType"];
+        /** @description The record's ID. */
+        RecordIdQuery: string;
+        /** @description Only tasks owned by this staff user (the caller's own ID for "my tasks"). */
+        FollowUpTaskOwnerFilter: string;
+        /** @description Only items of this record, with `recordId` (422 without it). */
+        RecordTypeFilter: components["schemas"]["RecordType"];
+        /** @description Only items of this record, with `recordType` (422 without it). */
+        RecordIdFilter: string;
+        /** @description Only tasks in one of these statuses (OPEN when absent). */
+        FollowUpTaskStatusFilter: components["schemas"]["FollowUpTaskStatus"][];
+        /** @description `true`: only OPEN tasks whose `dueAt` has passed. */
+        FollowUpTaskOverdueFilter: boolean;
+        FollowUpTaskId: string;
+        /** @description The type of the record (file header, RECORDS). */
+        RecordTypePath: components["schemas"]["RecordType"];
+        RecordIdPath: string;
+        /** @description Only items of these kinds (every kind when absent). */
+        TimelineKindFilter: components["schemas"]["TimelineItemKind"][];
         TrainingModuleId: string;
         /** @description The language to show the module in, one of the module's `languages` (422 `language_not_offered` otherwise). Absent: the first of the provider's languages that the module offers, otherwise the module's first language. */
         TrainingLanguage: components["schemas"]["LanguageCode"];
@@ -24007,6 +24960,20 @@ export interface components {
         GuaranteeClaimId: string;
         /** @description Only claims in one of these statuses (default SUBMITTED). */
         GuaranteeClaimStatusFilter: components["schemas"]["GuaranteeClaimStatus"][];
+        /** @description Only cases in one of these statuses (every status but CLOSED when absent). */
+        CaseStatusFilter: components["schemas"]["CaseStatus"][];
+        /** @description Only cases of these types. */
+        CaseTypeFilter: components["schemas"]["CaseType"][];
+        /** @description Only cases of these severities. */
+        CaseSeverityFilter: components["schemas"]["CaseSeverity"][];
+        /** @description Only cases owned by this staff user (the caller's own ID for "my cases"). */
+        CaseOwnerFilter: string;
+        /** @description `true`: only cases with a breached response or resolution due time. */
+        CaseBreachedFilter: boolean;
+        CaseId: string;
+        SosAlertId: string;
+        /** @description Only alerts in one of these statuses (OPEN and ACKNOWLEDGED when absent). */
+        SosAlertStatusFilter: components["schemas"]["SosAlertStatus"][];
         /** @description ID of a discount on the invoice. */
         DiscountId: string;
         /** @description ID of the promotion. */
@@ -38419,6 +39386,302 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    listAdminContacts: {
+        parameters: {
+            query: {
+                /** @description The type of the record (file header, RECORDS). */
+                recordType: components["parameters"]["RecordTypeQuery"];
+                /** @description The record's ID. */
+                recordId: components["parameters"]["RecordIdQuery"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the record's contacts. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    logAdminContact: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactInput"];
+            };
+        };
+        responses: {
+            /** @description The contact, and the follow-up task's ID when one was asked for. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contact"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ContactLogConflict"];
+            422: components["responses"]["ContactLogInvalidInput"];
+        };
+    };
+    listAdminFollowUpTasks: {
+        parameters: {
+            query?: {
+                /** @description Only tasks owned by this staff user (the caller's own ID for "my tasks"). */
+                ownerId?: components["parameters"]["FollowUpTaskOwnerFilter"];
+                /** @description Only items of this record, with `recordId` (422 without it). */
+                recordType?: components["parameters"]["RecordTypeFilter"];
+                /** @description Only items of this record, with `recordType` (422 without it). */
+                recordId?: components["parameters"]["RecordIdFilter"];
+                /** @description Only tasks in one of these statuses (OPEN when absent). */
+                status?: components["parameters"]["FollowUpTaskStatusFilter"];
+                /** @description `true`: only OPEN tasks whose `dueAt` has passed. */
+                overdue?: components["parameters"]["FollowUpTaskOverdueFilter"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of tasks. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpTaskPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ContactLogInvalidInput"];
+        };
+    };
+    createAdminFollowUpTask: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowUpTaskInput"];
+            };
+        };
+        responses: {
+            /** @description The task, OPEN. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpTask"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ContactLogConflict"];
+            422: components["responses"]["ContactLogInvalidInput"];
+        };
+    };
+    completeAdminFollowUpTask: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                taskId: components["parameters"]["FollowUpTaskId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "note": "Customer confirmed the new visit time."
+                 *     }
+                 */
+                "application/json": components["schemas"]["FollowUpTaskCompletionInput"];
+            };
+        };
+        responses: {
+            /** @description The task, COMPLETED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpTask"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ContactLogConflict"];
+            422: components["responses"]["ContactLogInvalidInput"];
+        };
+    };
+    reassignAdminFollowUpTask: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                taskId: components["parameters"]["FollowUpTaskId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "ownerId": "0195c0de-0000-7000-8000-00000000a002"
+                 *     }
+                 */
+                "application/json": components["schemas"]["FollowUpTaskReassignmentInput"];
+            };
+        };
+        responses: {
+            /** @description The task with its new owner. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowUpTask"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ContactLogConflict"];
+            422: components["responses"]["ContactLogInvalidInput"];
+        };
+    };
+    getAdminRecordTimeline: {
+        parameters: {
+            query?: {
+                /** @description Only items of these kinds (every kind when absent). */
+                kind?: components["parameters"]["TimelineKindFilter"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description The type of the record (file header, RECORDS). */
+                recordType: components["parameters"]["RecordTypePath"];
+                recordId: components["parameters"]["RecordIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the timeline. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelinePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listMyTrainingModules: {
         parameters: {
             query?: {
@@ -40443,6 +41706,492 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["GuaranteeConflict"];
             422: components["responses"]["GuaranteeInvalidInput"];
+        };
+    };
+    listAdminCases: {
+        parameters: {
+            query?: {
+                /** @description Only cases in one of these statuses (every status but CLOSED when absent). */
+                status?: components["parameters"]["CaseStatusFilter"];
+                /** @description Only cases of these types. */
+                type?: components["parameters"]["CaseTypeFilter"];
+                /** @description Only cases of these severities. */
+                severity?: components["parameters"]["CaseSeverityFilter"];
+                /** @description Only cases owned by this staff user (the caller's own ID for "my cases"). */
+                ownerId?: components["parameters"]["CaseOwnerFilter"];
+                /** @description Only items of this record, with `recordId` (422 without it). */
+                recordType?: components["parameters"]["RecordTypeFilter"];
+                /** @description Only items of this record, with `recordType` (422 without it). */
+                recordId?: components["parameters"]["RecordIdFilter"];
+                /** @description `true`: only cases with a breached response or resolution due time. */
+                breached?: components["parameters"]["CaseBreachedFilter"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of cases. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCasePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["CaseInvalidInput"];
+        };
+    };
+    createAdminCase: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminCaseInput"];
+            };
+        };
+        responses: {
+            /** @description The case, OPEN. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCase"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["CaseConflict"];
+            422: components["responses"]["CaseInvalidInput"];
+        };
+    };
+    getAdminCase: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                caseId: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The case. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCase"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    changeAdminCaseStatus: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                caseId: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminCaseStatusChangeInput"];
+            };
+        };
+        responses: {
+            /** @description The case in its new status. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCase"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CaseConflict"];
+            422: components["responses"]["CaseInvalidInput"];
+        };
+    };
+    assignAdminCaseOwner: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                caseId: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0,
+                 *       "ownerId": "0195c0de-0000-7000-8000-00000000a002"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminCaseOwnerInput"];
+            };
+        };
+        responses: {
+            /** @description The case with its new owner. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCase"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CaseConflict"];
+            422: components["responses"]["CaseInvalidInput"];
+        };
+    };
+    changeAdminCaseSeverity: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                caseId: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 1,
+                 *       "severity": "HIGH"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminCaseSeverityInput"];
+            };
+        };
+        responses: {
+            /** @description The case with its new severity and due times. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCase"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CaseConflict"];
+            422: components["responses"]["CaseInvalidInput"];
+        };
+    };
+    addAdminCaseNote: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+                /**
+                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
+                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                caseId: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "text": "Asked the provider for their account of the visit."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminCaseNoteInput"];
+            };
+        };
+        responses: {
+            /** @description The note. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaseNote"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["CaseConflict"];
+            422: components["responses"]["CaseInvalidInput"];
+        };
+    };
+    raiseMySosAlert: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SosAlertInput"];
+            };
+        };
+        responses: {
+            /** @description The provider's alert that was already open, with the fix added. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MySosAlert"];
+                };
+            };
+            /** @description A new alert, OPEN. */
+            201: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MySosAlert"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getMySosAlert: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                alertId: components["parameters"]["SosAlertId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alert. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MySosAlert"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminSosAlerts: {
+        parameters: {
+            query?: {
+                /** @description Only alerts in one of these statuses (OPEN and ACKNOWLEDGED when absent). */
+                status?: components["parameters"]["SosAlertStatusFilter"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of alerts. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSosAlertPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    acknowledgeAdminSosAlert: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                alertId: components["parameters"]["SosAlertId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 0
+                 *     }
+                 */
+                "application/json": components["schemas"]["LockVersionInput"];
+            };
+        };
+        responses: {
+            /** @description The alert, ACKNOWLEDGED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSosAlert"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["SosConflict"];
+        };
+    };
+    resolveAdminSosAlert: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                alertId: components["parameters"]["SosAlertId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminSosResolutionInput"];
+            };
+        };
+        responses: {
+            /** @description The alert, RESOLVED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSosAlert"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["SosConflict"];
+            422: components["responses"]["SosInvalidInput"];
         };
     };
     listMyInvoiceDiscounts: {
