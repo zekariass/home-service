@@ -5,9 +5,12 @@ import org.jspecify.annotations.Nullable;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
- * The market's quiz settings (training.yaml TrainingSettings), seeded by migration; every value is
- * ILLUSTRATIVE until the owner decides (Q2, Q3, Q4), and {@code illustrative} says so.
- * @param quizRetakeLimit retakes allowed after the first submitted attempt; null: no limit
+ * The market's quiz settings (training.yaml TrainingSettings), seeded by migration per market; every
+ * value is ILLUSTRATIVE, and {@code illustrative} says so: Q3's follow the owner's decision (3
+ * retakes, then a 24-hour wait), Q2's and Q4's are placeholders.
+ * @param quizRetakeLimit retakes after the first attempt before the wait, counted in FAILED attempts
+ * since the latest pass; null: no limit
+ * @param quizRetakeWaitHours the wait after a round of attempts that all FAILED; 0: no wait
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record TrainingSettingsView(int quizPassMarkPercent, @Nullable Integer quizRetakeLimit, int quizRetakeWaitHours,

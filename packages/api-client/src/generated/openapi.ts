@@ -6520,7 +6520,7 @@ export interface paths {
         put?: never;
         /**
          * Get a new quiz attempt, to take now or offline (provider)
-         * @description Issues an attempt of the module's quiz to the provider, ISSUED and bound to `version`, which must be the module's current version (409 `training-state-conflict` otherwise, and for a module without a quiz, a RETIRED module, or a provider who already has a counted, not VOIDED, PASSED attempt of it; a PASSED attempt that does not count, Q4, blocks nothing). The app calls it while online, for example together with the download, and can then take the quiz offline and submit it later with `submitMyQuizAttempt`, until `expiresAt` (Q4). At most one ISSUED attempt per module: another is answered with 409 `quiz-attempt-open`, whose `openAttemptId` names it. The retake rules (Q3) answer 409 `quiz-retake-not-allowed`, with `availableAt` when waiting helps. A retry with the same Idempotency-Key returns the same attempt. Providers only (403 for customer and staff tokens); 404 without an open provider record, or for a module that was never published.
+         * @description Issues an attempt of the module's quiz to the provider, ISSUED and bound to `version`, which must be the module's current version (409 `training-state-conflict` otherwise, and for a module without a quiz, a RETIRED module, or a provider who already has a counted, not VOIDED, PASSED attempt of it, unless the module is due for a refresher, Q6; a PASSED attempt that does not count, Q4, blocks nothing). The app calls it while online, for example together with the download, and can then take the quiz offline and submit it later with `submitMyQuizAttempt`, until `expiresAt` (Q4). At most one ISSUED attempt per module: another is answered with 409 `quiz-attempt-open`, whose `openAttemptId` names it. The retake rules (Q3: the limit, then the wait) answer 409 `quiz-retake-not-allowed`, with `availableAt`, when the wait ends. A retry with the same Idempotency-Key returns the same attempt. Providers only (403 for customer and staff tokens); 404 without an open provider record, or for a module that was never published.
          */
         post: operations["issueMyQuizAttempt"];
         delete?: never;
@@ -6653,7 +6653,7 @@ export interface paths {
         get?: never;
         /**
          * Replace a module's draft: names, languages, lessons and quiz (staff)
-         * @description Replaces the draft (TrainingModuleDraftInput); published versions do not change. Accepted incomplete, so staff can save as they go; `publishAdminTrainingModule` checks completeness. Checked here (422 at the pointer): languages and categories are the market's (`unknown_language`, `unknown_category`), every `fileId` is one of the module's content files that is not REJECTED (`unknown_file`), and lesson, question and option IDs are unique where they must be (`duplicate_id`). Not allowed for a RETIRED module (409 `training-state-conflict`); `lockVersion` must be the module's current one (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.manage-modules` and `training.view-modules`.
+         * @description Replaces the draft (TrainingModuleDraftInput); published versions do not change. Accepted incomplete, so staff can save as they go; `publishAdminTrainingModule` checks completeness. Checked here (422 at the pointer): languages and categories are the market's (`unknown_language`, `unknown_category`), every `fileId` is one of the module's content files that is not REJECTED (`unknown_file`), lesson, question and option IDs are unique where they must be (`duplicate_id`), and a question's `lessonId` names a lesson of the draft (`unknown_lesson`). Not allowed for a RETIRED module (409 `training-state-conflict`); `lockVersion` must be the module's current one (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.manage-modules` and `training.view-modules`.
          */
         put: operations["replaceAdminTrainingModuleDraft"];
         post?: never;
@@ -6746,7 +6746,7 @@ export interface paths {
         put?: never;
         /**
          * Publish a module's draft as its next version (staff)
-         * @description Publishes the draft as version `currentVersion + 1` (1 for the first), which never changes afterwards; the module becomes PUBLISHED and the draft stays, as a copy of the new version, for the next edit. The draft must be complete (422 at the pointer otherwise): at least one language (`languages_required`); every text translated in each of its languages (`translation_missing`); at least one lesson (`lessons_required`); a quiz or `practicalSignOffRequired` (`assessment_required`); each question with options and exactly one correct option for SINGLE_CHOICE, at least one for MULTIPLE_CHOICE (`correct_option_required`, `too_many_correct_options`); every file AVAILABLE (`file_not_available`). Attempts already issued keep their version (file header). Recorded in the AuditLog. Not allowed for a RETIRED module (409); `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.publish-modules` and `training.view-modules`.
+         * @description Publishes the draft as version `currentVersion + 1` (1 for the first), which never changes afterwards; the module becomes PUBLISHED and the draft stays, as a copy of the new version, for the next edit. The draft must be complete (422 at the pointer otherwise): at least one language (`languages_required`); every text translated in each of its languages (`translation_missing`); at least one lesson (`lessons_required`); a quiz or `practicalSignOffRequired` (`assessment_required`); each question with options and exactly one correct option for SINGLE_CHOICE, at least one for MULTIPLE_CHOICE (`correct_option_required`, `too_many_correct_options`); each lesson a question names named by at least two questions (`lesson_needs_more_questions`, Q9); every file AVAILABLE (`file_not_available`). Attempts already issued keep their version (file header). Recorded in the AuditLog. Not allowed for a RETIRED module (409); `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.publish-modules` and `training.view-modules`.
          */
         post: operations["publishAdminTrainingModule"];
         delete?: never;
@@ -17473,11 +17473,11 @@ export interface components {
             attemptsSubmitted: number;
             latestOutcome?: components["schemas"]["QuizOutcome"];
             openAttempt?: components["schemas"]["MyOpenQuizAttempt"];
-            /** @description Attempts the retake limit still allows (Q3). Absent while there is no limit. */
+            /** @description Attempts left before the retake wait (Q3): 0 while waiting. Absent while there is no limit. */
             attemptsRemaining?: number;
             /**
              * Format: date-time
-             * @description When a new attempt can be issued, while the retake wait applies (Q3).
+             * @description When the retake wait ends, while it applies (Q3).
              */
             nextAttemptAvailableAt?: string;
         };
@@ -17504,6 +17504,8 @@ export interface components {
              * @description When the module was completed. Absent unless COMPLETED.
              */
             completedAt?: string;
+            /** @description True when a level this completion earned has EXPIRED and the module can be taken again as a refresher (Q6, file header "CERTIFICATION EXPIRY AND REFRESHERS": the level comes back once every module it rests on is refreshed, a placeholder). Absent otherwise. */
+            refresherDue?: boolean;
         };
         /** @description A module in the provider app's academy list. */
         MyTrainingModuleSummary: {
@@ -17650,7 +17652,7 @@ export interface components {
          * @enum {string}
          */
         QuizAttemptStatus: "ISSUED" | "SUBMITTED" | "EXPIRED" | "VOIDED";
-        /** @description The server's grade, as the provider is told it: the outcome only, never how many answers were correct nor which (Q9). `countsTowardCompletion` is false only for an attempt the market's offline rule does not count (Q4). */
+        /** @description The server's grade, as the provider is told it: the outcome and the lessons to review, never how many answers were correct nor which (Q9). `countsTowardCompletion` is false only for an attempt the market's offline rule does not count (Q4). */
         MyQuizResult: {
             /**
              * Format: date-time
@@ -17662,6 +17664,8 @@ export interface components {
             questionCount: number;
             passMarkPercent: number;
             countsTowardCompletion: boolean;
+            /** @description The lessons of the questions answered wrongly, each once, in question order; only questions that name a lesson count (Q9). Empty when there is none. */
+            missedLessonIds: components["schemas"]["TrainingItemId"][];
         };
         /** @description One of the provider's quiz attempts. `result` once SUBMITTED. */
         MyQuizAttempt: {
@@ -17824,6 +17828,8 @@ export interface components {
             prompts: components["schemas"]["TrainingTexts"];
             media?: components["schemas"]["TrainingMediaRef"][];
             options: components["schemas"]["QuizOption"][];
+            /** @description The lesson the question is about. When it is answered wrongly, the provider is told to review that lesson (`MyQuizResult.missedLessonIds`, Q9). Optional; to be published, a lesson named here is named by at least two questions (`lesson_needs_more_questions`). */
+            lessonId?: components["schemas"]["TrainingItemId"];
         };
         /** @description The quiz as staff edit it, a fixed list of questions graded by the server (file header "QUIZZES"). */
         TrainingQuiz: {
@@ -17986,13 +17992,13 @@ export interface components {
             levels: components["schemas"]["CertificationPathLevelInput"][];
             note?: components["schemas"]["TrainingStaffNote"];
         };
-        /** @description The market's quiz settings, seeded by migration (AGENTS.md, seed data). Every value is an ILLUSTRATIVE placeholder until the owner decides (Q2, Q3, Q4). */
+        /** @description The market's quiz settings, seeded by migration per market (AGENTS.md, seed data). Every value is ILLUSTRATIVE (Design §5.2): Q3's follow the owner's decision (3 retakes, then a 24-hour wait), Q2's and Q4's are placeholders until the owner decides. */
         TrainingSettings: {
             /** @description The pass mark of a module that sets none (Q2). */
             quizPassMarkPercent: number;
-            /** @description Retakes allowed after the first submitted attempt of a module (Q3). Absent: no limit. */
+            /** @description Retakes after the first attempt before the wait applies, counted in FAILED attempts since the latest pass (Q3). Absent: no limit. */
             quizRetakeLimit?: number;
-            /** @description Hours after a FAILED attempt before the next can be issued (Q3). */
+            /** @description Hours to wait, after the last FAILED attempt of a used-up limit, before the next attempt can be issued; then the count starts again (Q3). 0: no wait, so the retake limit refuses nothing. */
             quizRetakeWaitHours: number;
             /** @description How long an issued attempt stays open for its answers (Q4). */
             quizAttemptExpiryHours: number;

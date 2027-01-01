@@ -119,14 +119,14 @@ class GradingTests {
 	private static TrainingQuiz quiz(boolean q1a, boolean q1b, boolean q2a, boolean q2b, boolean q2c) {
 		return new TrainingQuiz(List.of(
 				new QuizQuestion("q-1", QuizQuestionType.SINGLE_CHOICE, texts("Test question one"), null,
-						List.of(option("a", q1a), option("b", q1b))),
+						List.of(option("a", q1a), option("b", q1b)), null),
 				new QuizQuestion("q-2", QuizQuestionType.MULTIPLE_CHOICE, texts("Test question two"), null,
-						List.of(option("a", q2a), option("b", q2b), option("c", q2c)))));
+						List.of(option("a", q2a), option("b", q2b), option("c", q2c)), null)));
 	}
 
 	private static QuizQuestion single(String id) {
 		return new QuizQuestion(id, QuizQuestionType.SINGLE_CHOICE, texts("Test question"), null,
-				List.of(option("a", true), option("b", false)));
+				List.of(option("a", true), option("b", false)), null);
 	}
 
 }

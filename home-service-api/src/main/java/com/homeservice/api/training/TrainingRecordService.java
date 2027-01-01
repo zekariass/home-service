@@ -158,8 +158,12 @@ public class TrainingRecordService {
 		List<QuizAttemptEntity> attempted = this.attempts.findByProviderIdOrderByIssuedAtDesc(providerId);
 		List<TrainingCompletionEntity> completed = this.completions.findByProviderIdOrderByCompletedAtDescIdDesc(providerId);
 		List<PracticalSignOffEntity> signedOff = this.signOffs.findByProviderIdOrderByRecordedAtDescIdDesc(providerId);
-		ProviderTrainingState state = new ProviderTrainingState(viewed, attempted,
-				completed.stream().filter(c -> c.getStatus() == TrainingCompletionStatus.COMPLETED).toList(), signedOff,
+		List<TrainingCompletionEntity> current = completed.stream()
+			.filter(c -> c.getStatus() == TrainingCompletionStatus.COMPLETED)
+			.toList();
+		ProviderTrainingState state = new ProviderTrainingState(viewed, attempted, current, signedOff,
+				TrainingCompletionRecorder.refresherDueModules(current,
+						this.awards.findByProviderIdOrderByAwardedAtDescIdDesc(providerId)),
 				this.records.settings(), this.records.now());
 		Set<UUID> started = new LinkedHashSet<>();
 		viewed.forEach(view -> started.add(view.getModuleId()));

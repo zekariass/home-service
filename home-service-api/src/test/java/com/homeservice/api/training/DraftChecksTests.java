@@ -34,7 +34,7 @@ class DraftChecksTests {
 			"yes", "ok", "b-false", "no", "Correct2", "a_right" })
 	void anOptionIdMustNotRevealWhetherItIsCorrect(String id) {
 		TrainingModuleContent revealing = withQuestion(new QuizQuestion("q-1", QuizQuestionType.SINGLE_CHOICE,
-				texts("Test question"), null, List.of(option(id, true), option("b", false))));
+				texts("Test question"), null, List.of(option(id, true), option("b", false)), null));
 
 		assertThatThrownBy(() -> draft(revealing)).isInstanceOf(InvalidTrainingRequestException.class);
 	}
@@ -43,7 +43,7 @@ class DraftChecksTests {
 	void neutralOptionIdsAreAccepted() {
 		TrainingModuleContent neutral = withQuestion(new QuizQuestion("q-1", QuizQuestionType.SINGLE_CHOICE,
 				texts("Test question"), null, List.of(option("a", true), option("bright", false), option("okra", false),
-						option("note-2", false))));
+						option("note-2", false)), null));
 
 		assertThat(draft(neutral)).isEmpty();
 	}
@@ -63,10 +63,38 @@ class DraftChecksTests {
 		TrainingModuleContent content = new TrainingModuleContent(base.names(), null, base.categoryCodes(),
 				base.languages(), false, null, List.of(base.lessons().get(0), base.lessons().get(0)),
 				new TrainingQuiz(List.of(new QuizQuestion("q-1", QuizQuestionType.MULTIPLE_CHOICE, texts("Test"), null,
-						List.of(option("a", true), option("a", false))))));
+						List.of(option("a", true), option("a", false)), null))));
 
 		assertThat(draft(content)).containsExactly(new InputError("/content/lessons/1/id", "duplicate_id"),
 				new InputError("/content/quiz/questions/0/options/1/id", "duplicate_id"));
+	}
+
+	/** Q9: a question's lesson, which a provider who misses it is told to review, is one of the draft's. */
+	@Test
+	void aQuestionsLessonIsOneOfTheDrafts() {
+		TrainingModuleContent known = withQuestion(new QuizQuestion("q-1", QuizQuestionType.SINGLE_CHOICE,
+				texts("Test question"), null, List.of(option("a", true), option("b", false)), "lesson-1"));
+		TrainingModuleContent unknown = withQuestion(new QuizQuestion("q-1", QuizQuestionType.SINGLE_CHOICE,
+				texts("Test question"), null, List.of(option("a", true), option("b", false)), "lesson-9"));
+
+		assertThat(draft(known)).isEmpty();
+		assertThat(draft(unknown))
+			.containsExactly(new InputError("/content/quiz/questions/0/lessonId", "unknown_lesson"));
+	}
+
+	/**
+	 * Q9: a published lesson is named by at least two questions, so the lessons a provider is told
+	 * to review never say which question was wrong. A draft may have fewer.
+	 */
+	@Test
+	void aLessonNamedByOneQuestionOnlyIsNotPublished() {
+		TrainingModuleContent one = withQuestion(new QuizQuestion("q-1", QuizQuestionType.SINGLE_CHOICE,
+				texts("Test question"), null, List.of(option("a", true), option("b", false)), "lesson-1"));
+
+		assertThat(draft(one)).isEmpty();
+		assertThat(publication(one))
+			.containsExactly(new InputError("/content/quiz/questions/0/lessonId", "lesson_needs_more_questions"));
+		assertThat(publication(content(true, false))).isEmpty();
 	}
 
 	@Test
@@ -118,11 +146,11 @@ class DraftChecksTests {
 	@Test
 	void eachQuestionHasItsCorrectOptions() {
 		TrainingModuleContent none = withQuestion(new QuizQuestion("q-1", QuizQuestionType.MULTIPLE_CHOICE,
-				texts("Test"), null, List.of(option("a", false), option("b", false))));
+				texts("Test"), null, List.of(option("a", false), option("b", false)), null));
 		TrainingModuleContent twoForSingle = withQuestion(new QuizQuestion("q-1", QuizQuestionType.SINGLE_CHOICE,
-				texts("Test"), null, List.of(option("a", true), option("b", true))));
+				texts("Test"), null, List.of(option("a", true), option("b", true)), null));
 		TrainingModuleContent twoForMultiple = withQuestion(new QuizQuestion("q-1", QuizQuestionType.MULTIPLE_CHOICE,
-				texts("Test"), null, List.of(option("a", true), option("b", true))));
+				texts("Test"), null, List.of(option("a", true), option("b", true)), null));
 
 		assertThat(publication(none))
 			.containsExactly(new InputError("/content/quiz/questions/0/options", "correct_option_required"));

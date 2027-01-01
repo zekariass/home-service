@@ -4,8 +4,11 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import com.homeservice.api.training.TrainingInvalidInputException.InputError;
 
@@ -34,6 +37,17 @@ final class DraftChecks {
 
 	/** Beginnings of a word that would say so too ({@code correcta}, {@code correctly}). */
 	private static final List<String> REVEALING_STEMS = List.of("correct", "incorrect");
+
+	/**
+	 * The fewest questions of a published quiz that may name one lesson (Q9 with Q3). The provider
+	 * is told the lessons of the questions they missed, so a lesson named by one question alone
+	 * would say which question was wrong, and a single-choice quiz could be solved within the
+	 * retakes. ILLUSTRATIVE.
+	 * <p>
+	 * OPEN-QUESTION (Q9; https://github.com/zekariass/home-service/pull/94): the owner may want a
+	 * different minimum per lesson.
+	 */
+	static final int MIN_QUESTIONS_PER_LESSON = 2;
 
 	private DraftChecks() {
 	}
@@ -83,6 +97,9 @@ final class DraftChecks {
 				String pointer = "/content/quiz/questions/" + i;
 				if (!questionIds.add(question.id())) {
 					errors.add(new InputError(pointer + "/id", "duplicate_id"));
+				}
+				if (question.lessonId() != null && !lessonIds.contains(question.lessonId())) {
+					errors.add(new InputError(pointer + "/lessonId", "unknown_lesson"));
 				}
 				texts(question.prompts(), pointer + "/prompts", marketLanguages, errors);
 				if (question.media() != null) {
@@ -136,9 +153,18 @@ final class DraftChecks {
 			errors.add(new InputError("/content/quiz", "assessment_required"));
 		}
 		if (quiz != null) {
+			Map<String, Long> questionsPerLesson = quiz.questions()
+				.stream()
+				.map(QuizQuestion::lessonId)
+				.filter(Objects::nonNull)
+				.collect(Collectors.groupingBy(lessonId -> lessonId, Collectors.counting()));
 			for (int i = 0; i < quiz.questions().size(); i++) {
 				QuizQuestion question = quiz.questions().get(i);
 				String pointer = "/content/quiz/questions/" + i;
+				String lessonId = question.lessonId();
+				if (lessonId != null && questionsPerLesson.getOrDefault(lessonId, 0L) < MIN_QUESTIONS_PER_LESSON) {
+					errors.add(new InputError(pointer + "/lessonId", "lesson_needs_more_questions"));
+				}
 				translated(question.prompts(), true, pointer + "/prompts", languages, errors);
 				if (question.media() != null) {
 					available(question.media(), pointer + "/media", usableFiles, availableFiles, errors);

@@ -2,6 +2,8 @@ package com.homeservice.api.training;
 
 import java.util.List;
 
+import org.jspecify.annotations.Nullable;
+
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 import tools.jackson.core.type.TypeReference;
@@ -40,9 +42,10 @@ final class ContentCodec {
 
 	/**
 	 * An answer as kept on a submitted attempt, with whether the server graded it correct: staff
-	 * only (training.yaml AdminQuizAnswer), never sent to the provider.
+	 * only (training.yaml AdminQuizAnswer), never sent to the provider. {@code lessonId} is the
+	 * question's lesson when graded (Q9), absent on attempts graded before questions named one.
 	 */
-	record StoredAnswer(String questionId, List<String> optionIds, boolean correct) {
+	record StoredAnswer(String questionId, List<String> optionIds, boolean correct, @Nullable String lessonId) {
 
 		StoredAnswer {
 			optionIds = List.copyOf(optionIds);
