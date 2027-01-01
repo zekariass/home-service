@@ -20,6 +20,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.administration.StatusChange;
 import com.homeservice.api.administration.StatusHistory;
+import com.homeservice.api.billing.ListenerCompletion;
 import com.homeservice.api.scheduling.agreement.AgreementEvent;
 import com.homeservice.api.scheduling.agreement.AgreementKind;
 import com.homeservice.api.scheduling.agreement.AgreementService;
@@ -61,6 +62,8 @@ public final class FulfilmentTestData {
 	private static final String ASSIGNMENT = "assignment.assignment";
 
 	static final Actor STAFF = Actor.staff("01a2b000-0000-7000-8000-0000000e1a01");
+
+	private static final Duration LISTENERS_TIMEOUT = Duration.ofSeconds(30);
 
 	private static final AtomicInteger SEQUENCE = new AtomicInteger((int) (System.nanoTime() % 1_000_000));
 
@@ -431,7 +434,28 @@ public final class FulfilmentTestData {
 		return this.jdbc;
 	}
 
+	/**
+	 * Waits until the asynchronous event listeners about the test's agreements and occurrences have
+	 * finished ({@link ListenerCompletion}), then deletes the rows, also when the wait failed. Without
+	 * the wait a listener that commits after the test, such as the one recording a confirmed
+	 * no-access visit's late cancellation and its shares, could insert rows between two deletes.
+	 */
 	public void deleteAll() {
+		ListenerCompletion.thenCleanUp(this::awaitListeners, this::deleteRows);
+	}
+
+	private void awaitListeners() {
+		ListenerCompletion.awaitFinished(this.jdbc, LISTENERS_TIMEOUT, this::agreementsAndOccurrences, () -> true);
+	}
+
+	/** The test's agreements and occurrences, which the events their listeners react to name. */
+	private List<UUID> agreementsAndOccurrences() {
+		List<UUID> ids = new ArrayList<>(this.agreementIds);
+		ids.addAll(this.occurrenceIds);
+		return ids;
+	}
+
+	private void deleteRows() {
 		if (!this.occurrenceIds.isEmpty()) {
 			Map<String, Object> ids = Map.of("ids", this.occurrenceIds);
 			String visits = "(SELECT id FROM fulfilment_visits WHERE occurrence_id IN (:ids))";
