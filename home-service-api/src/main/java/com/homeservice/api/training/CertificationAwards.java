@@ -152,8 +152,15 @@ class CertificationAwards {
 	}
 
 	/**
-	 * Whether a level may be awarded on this evidence: it has no ended award, or one of the
-	 * completions is newer than the latest end of its ended awards.
+	 * Whether a level may be awarded on this evidence: it has no ended award, or the evidence is
+	 * newer than the latest end of its ended awards. When that latest end is an expiry, every
+	 * completion the level rests on (its cumulative modules) must be newer; after a revocation, one
+	 * newer completion is enough.
+	 * <p>
+	 * OPEN-QUESTION (Q6; https://github.com/zekariass/home-service/pull/94): what a refresher must
+	 * cover to give back an expired level is not settled: (a) any one of its modules, (b) every
+	 * module the level rests on, or (c) a dedicated refresher module. Fail-closed placeholder (b),
+	 * so one refresher never gives back the levels above it, nor a level of several modules.
 	 * <p>
 	 * OPEN-QUESTION (P1.T0-C, Q1 and Q14; https://github.com/zekariass/home-service/pull/94): how a
 	 * revocation is lifted, and what a path change does to a level that was taken away, are not
@@ -163,22 +170,28 @@ class CertificationAwards {
 	 */
 	private static boolean newerThanEveryEnd(List<CertificationAwardEntity> existing, String levelCode,
 			List<TrainingCompletionEntity> evidence) {
-		Optional<Instant> lastEnd = existing.stream()
+		Optional<CertificationAwardEntity> lastEnded = existing.stream()
 			.filter(award -> award.getLevelCode().equals(levelCode))
 			.filter(award -> award.getStatus() != CertificationAwardStatus.ACTIVE)
-			.map(award -> Objects.requireNonNull(award.getEndedAt(), "endedAt"))
-			.max(Comparator.naturalOrder());
-		return lastEnd.isEmpty()
-				|| evidence.stream().anyMatch(completion -> completion.getCompletedAt().isAfter(lastEnd.get()));
+			.max(Comparator.comparing(award -> Objects.requireNonNull(award.getEndedAt(), "endedAt")));
+		if (lastEnded.isEmpty()) {
+			return true;
+		}
+		Instant lastEnd = Objects.requireNonNull(lastEnded.get().getEndedAt(), "endedAt");
+		if (lastEnded.get().getStatus() == CertificationAwardStatus.EXPIRED) {
+			return evidence.stream().allMatch(completion -> completion.getCompletedAt().isAfter(lastEnd));
+		}
+		return evidence.stream().anyMatch(completion -> completion.getCompletedAt().isAfter(lastEnd));
 	}
 
 	/** Stores the award; its history, AuditLog entry, timer and event follow the provider's row. */
 	private CertificationAwardEntity insert(UUID providerId, Path path, Level level, Set<UUID> evidence) {
 		Instant now = this.records.now();
 		ZoneId zone = this.records.timeZone();
-		// OPEN-QUESTION (P1.T0-C, Q6; https://github.com/zekariass/home-service/pull/94): certification
-		// expiry is not settled. ILLUSTRATIVE placeholder: the path level's validForMonths (absent, no
-		// expiry); the award is valid to the day before the same day of the month that many months on.
+		// Q6, decided: which skills need a refresher is configuration, the path level's validForMonths
+		// (12 for an annual refresher; absent, no expiry). The award is valid to the day before the same
+		// day of the month that many months on; an expired level is earned again by refreshers
+		// (TrainingCompletionRecorder.refresherDue).
 		LocalDate expiresOn = (level.validForMonths() == null) ? null
 				: LocalDate.ofInstant(now, zone).plusMonths(level.validForMonths()).minusDays(1);
 		return this.awards.saveAndFlush(new CertificationAwardEntity(providerId, path.skill().code(),

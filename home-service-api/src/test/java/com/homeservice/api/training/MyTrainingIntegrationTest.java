@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
@@ -392,27 +393,48 @@ class MyTrainingIntegrationTest {
 		assertThat(inTime.result().countsTowardCompletion()).isTrue();
 	}
 
+	/** Q3, decided, with the seeded settings: 3 retakes, then a 24-hour wait, then a new round. */
 	@Test
-	void theRetakeLimitCountsSubmittedAttempts() {
-		this.fixtures.settings(1, 0, true);
+	void afterThreeFailedRetakesTheNextAttemptWaitsADay() {
 		TrainingModuleView module = this.fixtures.published(true, false);
-		this.fixtures.submit(this.provider, this.fixtures.issue(this.provider, module.id(), 1).attemptId(), FAILING);
-		MyQuizAttemptView retake = this.fixtures.issue(this.provider, module.id(), 1);
-		assertThat(progress(module.id()).quiz().attemptsRemaining()).isEqualTo(1);
-		this.fixtures.submit(this.provider, retake.attemptId(), FAILING);
+		for (int attempt = 1; attempt <= 4; attempt++) {
+			assertThat(progress(module.id()).quiz().attemptsRemaining()).isEqualTo(5 - attempt);
+			this.fixtures.submit(this.provider, this.fixtures.issue(this.provider, module.id(), 1).attemptId(), FAILING);
+		}
+		Instant availableAt = NOW.plus(Duration.ofHours(24));
 
 		QuizConflictException refusal = catchThrowableOfType(QuizConflictException.class,
 				() -> this.fixtures.issue(this.provider, module.id(), 1));
 
 		assertThat(refusal.kind()).isEqualTo(QuizConflictException.Kind.RETAKE_NOT_ALLOWED);
-		assertThat(java.util.Objects.requireNonNullElse(refusal.getBody().getProperties(), Map.of()))
-			.doesNotContainKey("availableAt");
+		assertThat(refusal.getBody().getProperties()).containsEntry("availableAt", availableAt.toString());
 		assertThat(progress(module.id()).quiz().attemptsRemaining()).isZero();
+		assertThat(progress(module.id()).quiz().nextAttemptAvailableAt()).isEqualTo(availableAt);
+
+		// After the wait a new round of four starts; a pass ends the counting.
+		this.clock.fixAt(availableAt);
+		assertThat(progress(module.id()).quiz().attemptsRemaining()).isEqualTo(4);
+		MyQuizAttemptView fifth = this.fixtures.issue(this.provider, module.id(), 1);
+		this.fixtures.submit(this.provider, fifth.attemptId(), FAILING);
+		assertThat(progress(module.id()).quiz().attemptsRemaining()).isEqualTo(3);
+		assertThat(progress(module.id()).quiz().nextAttemptAvailableAt()).isNull();
+	}
+
+	@Test
+	void withoutALimitOrWithoutAWaitNothingIsRefused() {
+		this.fixtures.settings(null, 24, true);
+		TrainingModuleView module = this.fixtures.published(true, false);
+		for (int attempt = 1; attempt <= 5; attempt++) {
+			this.fixtures.submit(this.provider, this.fixtures.issue(this.provider, module.id(), 1).attemptId(), FAILING);
+		}
+		assertThat(progress(module.id()).quiz().attemptsRemaining()).isNull();
+		this.fixtures.settings(1, 0, true);
+		assertThat(this.fixtures.issue(this.provider, module.id(), 1).status()).isEqualTo(QuizAttemptStatus.ISSUED);
 	}
 
 	@Test
 	void theRetakeWaitRunsFromAFailedAttemptsArrival() {
-		this.fixtures.settings(null, 24, true);
+		this.fixtures.settings(0, 24, true);
 		TrainingModuleView module = this.fixtures.published(true, false);
 		MyQuizAttemptView failed = this.fixtures.issue(this.provider, module.id(), 1);
 		this.clock.fixAt(NOW.plus(Duration.ofHours(1)));
@@ -448,6 +470,47 @@ class MyTrainingIntegrationTest {
 		assertThat(graded.result().passMarkPercent()).isEqualTo(80);
 		assertThat(graded.result().receivedAt()).isEqualTo(NOW);
 		assertThat(this.fixtures.timersOf(attempt.attemptId()).getFirst().status()).isEqualTo(TimerStatus.CANCELLED);
+	}
+
+	/** Q9, decided: the lessons of the missed questions, never the score or which answers. */
+	@Test
+	void theProviderIsToldTheLessonsOfTheQuestionsTheyMissed() {
+		TrainingModuleView module = this.fixtures.published(true, false);
+
+		// Both questions are about lesson-1. q-1 wrong, q-2 right.
+		MyQuizAttemptView first = this.fixtures.submit(this.provider,
+				this.fixtures.issue(this.provider, module.id(), 1).attemptId(), FAILING);
+		assertThat(first.result().missedLessonIds()).containsExactly("lesson-1");
+		// Both wrong: lesson-1 is listed once.
+		MyQuizAttemptView second = this.fixtures.submit(this.provider,
+				this.fixtures.issue(this.provider, module.id(), 1).attemptId(),
+				submission("en", answer("q-1", "b"), answer("q-2", "a")));
+		assertThat(second.result().missedLessonIds()).containsExactly("lesson-1");
+		// Only q-2 wrong: the same answer, so the provider is not told which question was wrong, nor the score.
+		MyQuizAttemptView third = this.fixtures.submit(this.provider,
+				this.fixtures.issue(this.provider, module.id(), 1).attemptId(),
+				submission("en", answer("q-1", "a"), answer("q-2", "a")));
+		assertThat(third.result().missedLessonIds()).containsExactly("lesson-1");
+		assertThat(third.result().outcome()).isEqualTo(QuizOutcome.FAILED);
+		// A question that names no lesson adds nothing.
+		TrainingModuleContent content = TrainingFixtures.content(true, false);
+		TrainingQuiz withoutLessons = new TrainingQuiz(Objects.requireNonNull(content.quiz())
+			.questions()
+			.stream()
+			.map(question -> new QuizQuestion(question.id(), question.type(), question.prompts(), question.media(),
+					question.options(), null))
+			.toList());
+		TrainingModuleView noLessons = this.fixtures.published(TrainingFixtures.uniqueCode("test-module"),
+				new TrainingModuleContent(content.names(), content.summaries(), content.categoryCodes(),
+						content.languages(), false, null, content.lessons(), withoutLessons));
+		assertThat(this.fixtures.submit(this.provider, this.fixtures.issue(this.provider, noLessons.id(), 1).attemptId(),
+				FAILING).result().missedLessonIds()).isEmpty();
+		// The same lessons when the attempt is read again.
+		assertThat(my(() -> this.fixtures.my.attempt(account(), first.attemptId())).result().missedLessonIds())
+			.containsExactly("lesson-1");
+		MyQuizAttemptView passed = this.fixtures.submit(this.provider,
+				this.fixtures.issue(this.provider, module.id(), 1).attemptId(), PASSING);
+		assertThat(passed.result().missedLessonIds()).isEmpty();
 	}
 
 	@Test

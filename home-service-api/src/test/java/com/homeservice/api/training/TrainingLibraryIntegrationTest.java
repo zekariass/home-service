@@ -243,8 +243,12 @@ class TrainingLibraryIntegrationTest {
 	void theSettingsAreTheMarketsIllustrativeOnes() {
 		TrainingSettingsView seeded = inEthiopia(() -> this.settings.current());
 
-		assertThat(seeded).isEqualTo(new TrainingSettingsView(80, null, 0, 336, true, 60, true));
-		assertThat(MarketScope.call(UGANDA, () -> this.settings.current()).illustrative()).isTrue();
+		// Q3 as the owner decided (3 retakes, then a 24-hour wait), seeded for each market.
+		assertThat(seeded).isEqualTo(new TrainingSettingsView(80, 3, 24, 336, true, 60, true));
+		TrainingSettingsView uganda = MarketScope.call(UGANDA, () -> this.settings.current());
+		assertThat(uganda.illustrative()).isTrue();
+		assertThat(uganda.quizRetakeLimit()).isEqualTo(3);
+		assertThat(uganda.quizRetakeWaitHours()).isEqualTo(24);
 	}
 
 	private List<String> history(UUID moduleId) {

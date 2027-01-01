@@ -94,7 +94,7 @@ final class Grading {
 			if (correct) {
 				correctCount++;
 			}
-			answers.add(new StoredAnswer(question.id(), List.copyOf(options), correct));
+			answers.add(new StoredAnswer(question.id(), List.copyOf(options), correct, question.lessonId()));
 		}
 		int questionCount = quiz.questions().size();
 		QuizOutcome outcome = ((long) correctCount * 100 >= (long) passMarkPercent * questionCount) ? QuizOutcome.PASSED

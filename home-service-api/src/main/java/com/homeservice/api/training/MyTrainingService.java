@@ -25,12 +25,14 @@ import com.homeservice.api.training.QuizAttemptLifecycle.Event;
 import com.homeservice.api.training.TrainingInvalidInputException.InputError;
 import com.homeservice.api.training.TrainingProviders.OpenRecord;
 import com.homeservice.api.training.TrainingSecrets.Purpose;
+import com.homeservice.api.training.persistence.CertificationAwardRepository;
 import com.homeservice.api.training.persistence.LessonViewEntity;
 import com.homeservice.api.training.persistence.LessonViewRepository;
 import com.homeservice.api.training.persistence.ProviderTrainingLocks;
 import com.homeservice.api.training.persistence.PracticalSignOffRepository;
 import com.homeservice.api.training.persistence.QuizAttemptEntity;
 import com.homeservice.api.training.persistence.QuizAttemptRepository;
+import com.homeservice.api.training.persistence.TrainingCompletionEntity;
 import com.homeservice.api.training.persistence.TrainingCompletionRepository;
 import com.homeservice.api.training.persistence.TrainingModuleEntity;
 import com.homeservice.api.training.persistence.TrainingModuleRepository;
@@ -83,11 +85,14 @@ public class MyTrainingService {
 
 	private final CertificationPaths paths;
 
+	private final CertificationAwardRepository awards;
+
 	MyTrainingService(TrainingModuleRepository modules, TrainingModuleVersionRepository versions,
 			LessonViewRepository views, QuizAttemptRepository attempts, TrainingCompletionRepository completions,
 			TrainingProviders providers, ProviderTrainingLocks locks, TrainingIdempotency idempotency,
 			TrainingSecrets secrets, TrainingRecords records,
-			TrainingTransitions transitions, Timers timers, CertificationPaths paths, PracticalSignOffRepository signOffs) {
+			TrainingTransitions transitions, Timers timers, CertificationPaths paths, PracticalSignOffRepository signOffs,
+			CertificationAwardRepository awards) {
 		this.modules = modules;
 		this.versions = versions;
 		this.views = views;
@@ -102,6 +107,7 @@ public class MyTrainingService {
 		this.timers = timers;
 		this.paths = paths;
 		this.signOffs = signOffs;
+		this.awards = awards;
 	}
 
 	/**
@@ -321,12 +327,8 @@ public class MyTrainingService {
 		}
 		TrainingSettingsEntity settings = this.records.settings();
 		ProviderTrainingState state = state(providerId, settings, now);
-		if (state.passed(moduleId)) {
+		if (state.passed(moduleId) && !state.refresherDue(moduleId)) {
 			throw new TrainingStateConflictException("The quiz is passed already.");
-		}
-		Integer remaining = state.attemptsRemaining(moduleId);
-		if (remaining != null && remaining == 0) {
-			throw QuizConflictException.retakeNotAllowed(null);
 		}
 		Instant waitUntil = state.waitUntil(moduleId);
 		if (waitUntil != null) {
@@ -431,10 +433,14 @@ public class MyTrainingService {
 	}
 
 	private ProviderTrainingState state(UUID providerId, TrainingSettingsEntity settings, Instant now) {
+		List<TrainingCompletionEntity> completed = this.completions.findByProviderIdAndStatus(providerId,
+				TrainingCompletionStatus.COMPLETED);
 		return new ProviderTrainingState(this.views.findByProviderIdOrderByReceivedAtAscLessonIdAsc(providerId),
-				this.attempts.findByProviderIdOrderByIssuedAtDesc(providerId),
-				this.completions.findByProviderIdAndStatus(providerId, TrainingCompletionStatus.COMPLETED),
-				this.signOffs.findByProviderIdOrderByRecordedAtDescIdDesc(providerId), settings, now);
+				this.attempts.findByProviderIdOrderByIssuedAtDesc(providerId), completed,
+				this.signOffs.findByProviderIdOrderByRecordedAtDescIdDesc(providerId),
+				TrainingCompletionRecorder.refresherDueModules(completed,
+						this.awards.findByProviderIdOrderByAwardedAtDescIdDesc(providerId)),
+				settings, now);
 	}
 
 	/** The module, or 404 when it was never published (a DRAFT). */
@@ -462,9 +468,8 @@ public class MyTrainingService {
 	}
 
 	/**
-	 * The provider's view of an attempt: the outcome only, never the correct count (Q9).
-	 * OPEN-QUESTION (P1.T0-C, Q9; https://github.com/zekariass/home-service/pull/94): what a
-	 * provider is told about a graded attempt is not settled. Placeholder: PASSED or FAILED only.
+	 * The provider's view of an attempt (Q9, decided): the outcome and the lessons of the questions
+	 * answered wrongly, never the correct count, which answers were wrong, or the answer key.
 	 */
 	static MyQuizAttemptView view(QuizAttemptEntity attempt) {
 		MyQuizAttemptView.Result result = null;
@@ -472,10 +477,23 @@ public class MyTrainingService {
 			result = new MyQuizAttemptView.Result(Objects.requireNonNull(attempt.getReceivedAt()),
 					Objects.requireNonNull(attempt.getLanguage()), Objects.requireNonNull(attempt.getOutcome()),
 					attempt.getQuestionCount(), attempt.getPassMarkPercent(),
-					Boolean.TRUE.equals(attempt.getCountsTowardCompletion()));
+					Boolean.TRUE.equals(attempt.getCountsTowardCompletion()), missedLessonIds(attempt));
 		}
 		return new MyQuizAttemptView(attempt.id(), attempt.getModuleId(), attempt.getModuleVersion(),
 				attempt.getStatus(), attempt.getIssuedAt(), attempt.getExpiresAt(), result);
+	}
+
+	/** The lessons of the wrongly answered questions that name one, each once, in question order (Q9). */
+	static List<String> missedLessonIds(QuizAttemptEntity attempt) {
+		if (attempt.getAnswers() == null) {
+			return List.of();
+		}
+		return ContentCodec.readAnswers(attempt.getAnswers())
+			.stream()
+			.filter(answer -> !answer.correct() && answer.lessonId() != null)
+			.map(answer -> Objects.requireNonNull(answer.lessonId()))
+			.distinct()
+			.toList();
 	}
 
 	/** Comparator kept for the list's documented order: relevant modules first, then by code. */
