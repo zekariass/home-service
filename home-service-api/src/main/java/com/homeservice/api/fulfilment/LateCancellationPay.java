@@ -124,10 +124,18 @@ class LateCancellationPay {
 	 * provider released or replaced for any other reason is owed nothing.
 	 */
 	List<Share> shares(UUID occurrenceId, Instant decidedAt) {
-		return Objects.requireNonNull(this.outside.execute(status -> sharesOutside(occurrenceId, decidedAt)));
+		return pays(occurrenceId, decidedAt, PayOutcome.LATE_CANCELLED);
 	}
 
-	private List<Share> sharesOutside(UUID occurrenceId, Instant decidedAt) {
+	/**
+	 * As {@link #shares}, for any pay outcome: the pay of every assignment owed it at {@code at}, the
+	 * lead first. {@link VisitEarnings} asks for {@link PayOutcome#COMPLETED} at the visit's completion.
+	 */
+	List<Share> pays(UUID occurrenceId, Instant at, PayOutcome outcome) {
+		return Objects.requireNonNull(this.outside.execute(status -> sharesOutside(occurrenceId, at, outcome)));
+	}
+
+	private List<Share> sharesOutside(UUID occurrenceId, Instant decidedAt, PayOutcome outcome) {
 		StaffingView view;
 		try {
 			view = this.staffing.get(occurrenceId);
@@ -148,7 +156,7 @@ class LateCancellationPay {
 			candidates.addAll(slot.past());
 			for (StaffingView.Summary summary : candidates) {
 				if (owed(summary, decidedAt) && !shares.containsKey(summary.assignmentId())) {
-					shares.put(summary.assignmentId(), share(view, slot, summary));
+					shares.put(summary.assignmentId(), share(view, slot, summary, outcome));
 				}
 			}
 		}
@@ -165,7 +173,8 @@ class LateCancellationPay {
 				&& !endedAt.isBefore(decidedAt);
 	}
 
-	private Share share(StaffingView view, StaffingView.Slot slot, StaffingView.Summary summary) {
+	private Share share(StaffingView view, StaffingView.Slot slot, StaffingView.Summary summary,
+			PayOutcome outcome) {
 		UUID assignmentId = summary.assignmentId();
 		UUID providerId = summary.providerId();
 		AssignmentView assignment;
@@ -186,7 +195,7 @@ class LateCancellationPay {
 			result = this.payRules.evaluate(payBook,
 					PayFacts.of(assignmentId, view.occurrenceId(), view.serviceCode() + "." + view.variantCode(),
 							skill.get().code(), skill.get().level(), view.startsAt(), view.endsAt(), view.timeZone(),
-							PayOutcome.LATE_CANCELLED));
+							outcome));
 		}
 		catch (NoApplicablePayRuleException ex) {
 			return new Share(assignmentId, providerId, Outcome.NO_SHARE_RULE, null);

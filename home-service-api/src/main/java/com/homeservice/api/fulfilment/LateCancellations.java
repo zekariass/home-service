@@ -33,6 +33,7 @@ import com.homeservice.api.fulfilment.persistence.LateCancellationQueries;
 import com.homeservice.api.fulfilment.persistence.NoAccessReportEntity;
 import com.homeservice.api.fulfilment.persistence.NoAccessReportRepository;
 import com.homeservice.api.fulfilment.persistence.VisitRepository;
+import com.homeservice.api.ledger.EarningPayLine;
 import com.homeservice.api.ledger.EarningView;
 import com.homeservice.api.ledger.EarningsService;
 import com.homeservice.api.ledger.LedgerIdempotencyConflictException;
@@ -340,7 +341,8 @@ class LateCancellations {
 			EarningView earning = this.earnings.recordEarning(
 					new NewEarning(result.sourceKey(), share.providerId(),
 							LedgerReference.of(OCCURRENCE_REFERENCE, occurrenceId), result.payRuleVersion(), gross,
-							appliedAt),
+							appliedAt, occurrenceId, share.assignmentId(),
+							result.lines().stream().map(EarningPayLine::of).toList()),
 					SYSTEM, SOURCE);
 			return earning.id();
 		}

@@ -29,11 +29,15 @@ class LedgerPolicyTests {
 	private static final Instant COMPLETED = Instant.parse("2026-12-20T15:30:00Z");
 
 	@Test
-	void theIllustrativePlaceholderWithholdsNothingAndHoldsNothing() {
+	void theIllustrativePlaceholderWithholdsNothingAndHoldsForThreeDays() {
 		LedgerPolicy policy = LedgerPolicy.ILLUSTRATIVE;
 
 		assertThat(policy.withholdingOn(Money.of("1250.00", "ETB"), ETB)).isEqualTo(Money.zero("ETB"));
-		assertThat(policy.availableAt(COMPLETED)).isEqualTo(COMPLETED);
+		// ILLUSTRATIVE (ledger.yaml Q1): three days, at least support's illustrative 48-hour claim window.
+		assertThat(policy.earningsHoldPeriod()).isEqualTo(Duration.ofDays(3));
+		assertThat(policy.earningsHoldPeriod()).isGreaterThanOrEqualTo(Duration.ofHours(48));
+		assertThat(policy.availableAt(COMPLETED)).isEqualTo(Instant.parse("2026-12-23T15:30:00Z"));
+		assertThat(policy.payStatementPeriod()).isEqualTo(PayStatementPeriod.CALENDAR_MONTH);
 	}
 
 	@Test
@@ -68,18 +72,18 @@ class LedgerPolicyTests {
 	void aMarketWithoutSettingsUsesThePlaceholderAndMissingSettingsFallBackToIt() {
 		UUID configured = UuidV7.next();
 		LedgerProperties properties = new LedgerProperties(
-				Map.of(configured, new LedgerProperties.Market(null, null, Duration.ofDays(7))));
+				Map.of(configured, new LedgerProperties.Market(null, null, Duration.ofDays(7), null)));
 
 		assertThat(new LedgerProperties(null).policyFor(UuidV7.next())).isEqualTo(LedgerPolicy.ILLUSTRATIVE);
 		assertThat(properties.policyFor(UuidV7.next())).isEqualTo(LedgerPolicy.ILLUSTRATIVE);
 		assertThat(properties.policyFor(configured))
-			.isEqualTo(new LedgerPolicy(BigDecimal.ZERO, null, Duration.ofDays(7)));
+			.isEqualTo(new LedgerPolicy(BigDecimal.ZERO, null, Duration.ofDays(7), PayStatementPeriod.CALENDAR_MONTH));
 	}
 
 	@Test
 	void anInvalidMarketSettingFailsWhenThePropertiesAreBound() {
 		assertThatIllegalArgumentException().isThrownBy(() -> new LedgerProperties(
-				Map.of(UuidV7.next(), new LedgerProperties.Market(new BigDecimal("0.05"), null, null))));
+				Map.of(UuidV7.next(), new LedgerProperties.Market(new BigDecimal("0.05"), null, null, null))));
 	}
 
 }

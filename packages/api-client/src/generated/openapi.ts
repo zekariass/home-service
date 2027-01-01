@@ -10629,7 +10629,7 @@ export interface paths {
         put?: never;
         /**
          * Ask for an earning to be reversed (maker)
-         * @description The maker's request to reverse a PENDING or AVAILABLE earning, with a reason (file header, REVERSAL; Q3: every staff reversal needs a second approver). The earning's state does not change yet, but it is not released or put in a payout while the request waits. The request appears in identity's approval queue as `ledger.reverse-earning`. An earning IN_PAYOUT or PAID (Q4), already REVERSED, or with a request already waiting is a 409 `earning-state-conflict`. Audited. Staff: `ledger.reverse-earnings` and `ledger.view-earnings` in the market named by `X-Market`. 422 codes: `/reason` `reason_required`.
+         * @description The maker's request to reverse a PENDING or AVAILABLE earning, with a reason (file header, REVERSAL; Q3: every staff reversal needs a second approver). The earning's state does not change yet, but it is not released or put in a payout while the request waits. Once identity has owner-decided requests, the request appears in its approval queue as `ledger.reverse-earning` (file header, ONE DECISION CHANNEL). An earning IN_PAYOUT or PAID (Q4), already REVERSED, or with a request already waiting is a 409 `earning-state-conflict`. Audited. Staff: `ledger.reverse-earnings` and `ledger.view-earnings` in the market named by `X-Market`. 422 codes: `/reason` `reason_required`.
          */
         post: operations["requestAdminEarningReversal"];
         delete?: never;
@@ -23051,7 +23051,7 @@ export interface components {
             requestedAt: string;
             /**
              * Format: uuid
-             * @description The request's entry in identity's approval queue.
+             * @description The request's entry in identity's approval queue. Absent until the mirror is built (file header, ONE DECISION CHANNEL: not built yet).
              */
             approvalId?: string;
             /** Format: uuid */

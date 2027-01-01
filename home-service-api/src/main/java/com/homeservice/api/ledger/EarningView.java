@@ -2,6 +2,7 @@ package com.homeservice.api.ledger;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -23,13 +24,23 @@ import com.homeservice.api.shared.money.Money;
  * @param net what the provider is owed: gross minus withheld
  * @param workCompletedAt when the work was completed
  * @param availableAt when its hold ends
- * @param version its optimistic-lock version, raised by every status change
+ * @param version its optimistic-lock version (ledger.yaml {@code lockVersion}), raised by every
+ * change: a status change, a hold placed or released, a reversal requested or decided
  * @param createdAt when it was recorded
- * @param updatedAt when its status last changed
+ * @param updatedAt when it last changed
+ * @param occurrenceId the visit it is for, if it is for one
+ * @param assignmentId the provider's assignment to that visit, if known
+ * @param payLines the pay rules' lines, which add up to {@code gross}; empty when they were not
+ * recorded
+ * @param statusChangedAt when its status last changed
+ * @param onHold whether a hold (staff or by another module's record) stops it
+ * @param reversalWaiting whether a reversal request waits for a checker
  */
 public record EarningView(UUID id, String sourceKey, UUID providerId, LedgerReference reference,
 		@Nullable String payRuleVersion, EarningStatus status, Money gross, Money withheld, Money net,
-		Instant workCompletedAt, Instant availableAt, long version, Instant createdAt, Instant updatedAt) {
+		Instant workCompletedAt, Instant availableAt, long version, Instant createdAt, Instant updatedAt,
+		@Nullable UUID occurrenceId, @Nullable UUID assignmentId, List<EarningPayLine> payLines,
+		Instant statusChangedAt, boolean onHold, boolean reversalWaiting) {
 
 	public EarningView {
 		Objects.requireNonNull(id, "id");
@@ -44,6 +55,21 @@ public record EarningView(UUID id, String sourceKey, UUID providerId, LedgerRefe
 		Objects.requireNonNull(availableAt, "availableAt");
 		Objects.requireNonNull(createdAt, "createdAt");
 		Objects.requireNonNull(updatedAt, "updatedAt");
+		payLines = List.copyOf(payLines);
+		Objects.requireNonNull(statusChangedAt, "statusChangedAt");
+	}
+
+	/** An earning without a visit, pay lines, holds or reversal request, whose status changed last when it did. */
+	public EarningView(UUID id, String sourceKey, UUID providerId, LedgerReference reference,
+			@Nullable String payRuleVersion, EarningStatus status, Money gross, Money withheld, Money net,
+			Instant workCompletedAt, Instant availableAt, long version, Instant createdAt, Instant updatedAt) {
+		this(id, sourceKey, providerId, reference, payRuleVersion, status, gross, withheld, net, workCompletedAt,
+				availableAt, version, createdAt, updatedAt, null, null, List.of(), updatedAt, false, false);
+	}
+
+	/** Whether a hold or a reversal waiting for approval stops it from moving on (ledger.yaml, HOLDS). */
+	public boolean held() {
+		return this.onHold || this.reversalWaiting;
 	}
 
 	/**
