@@ -221,11 +221,12 @@ class RecurringPlanCyclesIntegrationTest {
 		BillingScheduleView schedule = inEthiopia(() -> this.billing.findSchedule(plan.id())).orElseThrow();
 		assertThat(schedule.endedAt()).isNotNull();
 
-		// A schedule pointed back at a cycle already invoiced (a retried run) does not invoice it again.
+		// A schedule pointed back at a cycle already invoiced, and its issue timer run again (a retried
+		// run), does not invoice that cycle a second time.
 		this.jdbc.sql("UPDATE billing_schedules SET next_period = 1, ended_at = NULL, next_issue_at = NULL WHERE id = :id")
 			.param("id", schedule.id())
 			.update();
-		inEthiopia(() -> this.billing.catchUpAfterConfirmation(plan.id()));
+		inEthiopia(() -> this.billing.issuePeriod(schedule.id(), 1));
 		assertThat(periodInvoices(plan)).extracting(InvoiceView::periodNumber).containsExactly(0, 1);
 		assertThat(inEthiopia(() -> this.billing.findSchedule(plan.id())).orElseThrow().endedAt()).isNotNull();
 	}
