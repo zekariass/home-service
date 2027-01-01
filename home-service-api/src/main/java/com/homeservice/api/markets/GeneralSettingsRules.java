@@ -35,7 +35,8 @@ class GeneralSettingsRules {
 
 	static final Set<String> CLOCKS = Set.of("H12", "H24");
 
-	private static final Pattern INCREMENT = Pattern.compile("[0-9]+(\\.[0-9]+)?");
+	/** At most 18 digits before and after the point: bounded, so a long string is refused cheaply. */
+	private static final Pattern INCREMENT = Pattern.compile("[0-9]{1,18}(\\.[0-9]{1,18})?");
 
 	private static final Pattern LANGUAGE = Pattern.compile("[a-z]{2,3}(-[A-Za-z0-9]{2,8})*");
 

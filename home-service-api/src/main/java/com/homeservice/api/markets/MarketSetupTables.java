@@ -58,27 +58,29 @@ final class MarketSetupTables {
 
 	/**
 	 * What the go-live guards need: whether the caller is the owner account and not the requester,
-	 * signed in recently with a second factor, reviewed the fingerprint that was requested and is
-	 * current, and whether the Market Pack, evaluated in this transaction, is complete.
+	 * reviewed the fingerprint that was requested and is current, and whether the Market Pack,
+	 * evaluated in this transaction, is complete. The contract's fresh-owner-authentication is not a
+	 * guard here: {@code GoLiveService.decide} requires the recent second-factor sign-in (identity's
+	 * step-up, 401) before the transaction starts, so no decision reaches the table without it.
 	 */
-	record GoLiveContext(boolean approverIsOwner, boolean approverIsNotRequester, boolean freshOwnerAuthentication,
-			boolean fingerprintCurrent, boolean packComplete) {
+	record GoLiveContext(boolean approverIsOwner, boolean approverIsNotRequester, boolean fingerprintCurrent,
+			boolean packComplete) {
 
 		static GoLiveContext forWithdrawal() {
-			return new GoLiveContext(false, true, false, false, false);
+			return new GoLiveContext(false, true, false, false);
 		}
 
 	}
 
 	/**
 	 * A row has one guard, so each combines the contract's guards: for an approval,
-	 * approver-is-owner, approver-is-not-requester, fresh-owner-authentication,
-	 * reviewed-fingerprint-is-requested-and-current and market-pack-complete.
+	 * approver-is-owner, approver-is-not-requester, reviewed-fingerprint-is-requested-and-current and
+	 * market-pack-complete (fresh-owner-authentication is checked before, see {@link GoLiveContext}).
 	 */
 	static final Guard<GoLiveContext> OWNER_APPROVES_REQUESTED_COMPLETE_PACK = Guard.of(
 			"owner-approves-requested-complete-pack",
-			context -> context.approverIsOwner() && context.approverIsNotRequester()
-					&& context.freshOwnerAuthentication() && context.fingerprintCurrent() && context.packComplete());
+			context -> context.approverIsOwner() && context.approverIsNotRequester() && context.fingerprintCurrent()
+					&& context.packComplete());
 
 	/** approver-is-owner and approver-is-not-requester, for a rejection. */
 	static final Guard<GoLiveContext> OWNER_DECIDES_OTHERS_REQUEST = Guard.of("owner-decides-others-request",

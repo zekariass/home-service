@@ -223,6 +223,30 @@ class MarketSetupIntegrationTest {
 	}
 
 	@Test
+	@SuppressWarnings("unchecked")
+	void aNullInsideTheSettingsListsOrAnOverlongIncrementIsUnacceptableNotAnError() {
+		Map<String, Object> general = MarketSetupFixtures.general();
+		general.put("languages", java.util.Arrays.asList("am", null, "en"));
+		general.put("names", java.util.Arrays.asList((Object) null));
+		general.put("calendarDisplay", Map.of("calendars", java.util.Arrays.asList("GREGORIAN", null),
+				"gregorianAlongside", false));
+		general.put("timeOfDay", Map.of("conventions", java.util.Arrays.asList((Object) null), "clock", "H24"));
+		IdentityApi.Answer answer = this.api.idempotent(HttpMethod.POST, MARKETS, MARKETS,
+				body("code", this.fixtures.unusedCode(), "general", general), this.superAdmin, 422);
+		assertThat((List<Map<String, Object>>) answer.json().get("errors")).containsExactlyInAnyOrder(
+				Map.of("pointer", "/general/names/0", "code", "invalid"),
+				Map.of("pointer", "/general/languages/1", "code", "invalid"),
+				Map.of("pointer", "/general/calendarDisplay/calendars/1", "code", "invalid"),
+				Map.of("pointer", "/general/timeOfDay/conventions/0", "code", "invalid"));
+		Map<String, Object> overlong = MarketSetupFixtures.general();
+		overlong.put("customerRounding", Map.of("mode", "HALF_UP", "increment", "1".repeat(19)));
+		IdentityApi.Answer increment = this.api.idempotent(HttpMethod.POST, MARKETS, MARKETS,
+				body("code", this.fixtures.unusedCode(), "general", overlong), this.superAdmin, 422);
+		assertThat((List<Map<String, Object>>) increment.json().get("errors"))
+			.containsExactly(Map.of("pointer", "/general/customerRounding/increment", "code", "invalid"));
+	}
+
+	@Test
 	void creatingAMarketNeedsTheCreatePermission() {
 		String viewer = token(List.of("ET"), "markets.view-setup", "markets.manage-setup");
 		this.api.idempotent(HttpMethod.POST, MARKETS, MARKETS, MarketSetupFixtures.marketInput(this.fixtures.unusedCode()),

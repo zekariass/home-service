@@ -22,6 +22,7 @@ import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.TransitionResult;
 import org.jspecify.annotations.Nullable;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -128,7 +129,14 @@ public class MarketPackService {
 				if (lockVersion != null) {
 					throw MarketSetupException.concurrentChange();
 				}
-				record = this.evidence.saveAndFlush(new PackEvidenceEntity(item.name()));
+				try {
+					record = this.evidence.saveAndFlush(new PackEvidenceEntity(item.name()));
+				}
+				catch (DataIntegrityViolationException ex) {
+					// Two first recordings of the item both pass the FOR SHARE lock; UNIQUE (market_id,
+					// item) refuses the second, which answers as a concurrent change (no write is kept).
+					throw MarketSetupException.concurrentChange();
+				}
 				this.history.recordTransition(StatusChange.created(MarketSetupTables.EVIDENCE_RECORD,
 						Objects.requireNonNull(record.getId()), marketId, PackEvidenceEntity.Status.MISSING, "CREATE",
 						actor, MarketSetupService.SOURCE, null, now));

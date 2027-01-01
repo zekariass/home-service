@@ -53,7 +53,7 @@ class MarketSetupTablesTests {
 
 	@TestFactory
 	Stream<DynamicNode> goLiveRequest() {
-		GoLiveContext passing = new GoLiveContext(true, true, true, true, true);
+		GoLiveContext passing = new GoLiveContext(true, true, true, true);
 		return TransitionTableTestFactory.forTable(MarketSetupTables.GO_LIVE_REQUEST,
 				new TransitionTableTestFactory.Fixtures<GoLiveRequestEntity.Status, GoLiveEvent, GoLiveContext>() {
 
@@ -66,7 +66,7 @@ class MarketSetupTablesTests {
 					@Override
 					public Optional<GoLiveContext> failingContext(
 							Transition<GoLiveRequestEntity.Status, GoLiveEvent, GoLiveContext> row) {
-						return row.isGuarded() ? Optional.of(new GoLiveContext(false, true, true, true, true))
+						return row.isGuarded() ? Optional.of(new GoLiveContext(false, true, true, true))
 								: Optional.empty();
 					}
 
@@ -108,18 +108,17 @@ class MarketSetupTablesTests {
 	/** Each guard of an approval on its own refuses it (D16: owner only, never their own request). */
 	@Test
 	void everyApprovalGuardRefusesOnItsOwn() {
-		GoLiveContext[] failing = { new GoLiveContext(false, true, true, true, true),
-				new GoLiveContext(true, false, true, true, true), new GoLiveContext(true, true, false, true, true),
-				new GoLiveContext(true, true, true, false, true), new GoLiveContext(true, true, true, true, false) };
+		GoLiveContext[] failing = { new GoLiveContext(false, true, true, true), new GoLiveContext(true, false, true, true),
+				new GoLiveContext(true, true, false, true), new GoLiveContext(true, true, true, false) };
 		for (GoLiveContext context : failing) {
 			assertThat(MarketSetupTables.OWNER_APPROVES_REQUESTED_COMPLETE_PACK.test(context)).as(context.toString())
 				.isFalse();
 		}
 		assertThat(MarketSetupTables.OWNER_APPROVES_REQUESTED_COMPLETE_PACK
-			.test(new GoLiveContext(true, true, true, true, true))).isTrue();
-		assertThat(MarketSetupTables.OWNER_DECIDES_OTHERS_REQUEST.test(new GoLiveContext(false, true, true, true, true)))
+			.test(new GoLiveContext(true, true, true, true))).isTrue();
+		assertThat(MarketSetupTables.OWNER_DECIDES_OTHERS_REQUEST.test(new GoLiveContext(false, true, true, true)))
 			.isFalse();
-		assertThat(MarketSetupTables.OWNER_DECIDES_OTHERS_REQUEST.test(new GoLiveContext(true, false, true, true, true)))
+		assertThat(MarketSetupTables.OWNER_DECIDES_OTHERS_REQUEST.test(new GoLiveContext(true, false, true, true)))
 			.isFalse();
 	}
 

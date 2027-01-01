@@ -228,8 +228,13 @@ public class GoLiveService {
 		UUID marketId = MarketScope.require();
 		UUID staff = this.access.staff();
 		if (!this.access.isOwnerAccount()) {
-			throw refused(MarketSetupException.ownerOnly(), "markets.go-live.decision-refused", marketId, requestId,
-					staff);
+			// Audited only for a caller who can see the market's set-up: any other staff user could
+			// otherwise flood the market's audit chain, whose appends wait for each other.
+			if (canViewSetup(marketId)) {
+				throw refused(MarketSetupException.ownerOnly(), "markets.go-live.decision-refused", marketId, requestId,
+						staff);
+			}
+			throw MarketSetupException.ownerOnly();
 		}
 		this.access.requireRecentMultiFactorSignIn();
 		MarketSetupIdempotency.Claim claim = new MarketSetupIdempotency.Claim(staff, DECIDE_OPERATION, call.key(),
@@ -244,6 +249,12 @@ public class GoLiveService {
 			}
 			throw ex;
 		}
+	}
+
+	private boolean canViewSetup(UUID marketId) {
+		return this.markets.findById(marketId)
+			.map(market -> this.access.holds(MarketStatus.of(market.isActive()), MarketSetupAccess.VIEW_SETUP))
+			.orElse(false);
 	}
 
 	private UUID decideLocked(UUID marketId, UUID requestId, Decision decision, UUID staff,
@@ -265,8 +276,7 @@ public class GoLiveService {
 		Actor actor = Actor.staff(staff.toString());
 		if (decision instanceof Decision.Reject reject) {
 			TransitionResult<GoLiveRequestEntity.Status, GoLiveEvent> result = MarketSetupTables.GO_LIVE_REQUEST.apply(
-					request.getStatus(), GoLiveEvent.REJECT, actor, new GoLiveContext(owner, notRequester, true, false,
-							false));
+					request.getStatus(), GoLiveEvent.REJECT, actor, new GoLiveContext(owner, notRequester, false, false));
 			request.decided(GoLiveRequestEntity.Status.REJECTED, staff, now, reject.reason());
 			this.requests.saveAndFlush(request);
 			this.idempotency.record(claim, requestId, marketId);
@@ -290,7 +300,7 @@ public class GoLiveService {
 		}
 		TransitionResult<GoLiveRequestEntity.Status, GoLiveEvent> result = MarketSetupTables.GO_LIVE_REQUEST.apply(
 				request.getStatus(), GoLiveEvent.APPROVE, actor,
-				new GoLiveContext(owner, notRequester, true, fingerprintCurrent, pack.complete()));
+				new GoLiveContext(owner, notRequester, fingerprintCurrent, pack.complete()));
 		TransitionResult<MarketStatus, MarketEvent> wentLive = MarketSetupTables.MARKET.apply(
 				MarketStatus.of(market.isActive()), MarketEvent.GO_LIVE, GO_LIVE_SYSTEM,
 				new MarketContext(pack.complete()));

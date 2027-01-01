@@ -192,7 +192,9 @@
 #     requester, decider, fingerprint, reason code; never the free text, which stays on the request)
 #     and `markets.market.went-live`, each in the transaction of the change (AuditLog, market chain).
 #     Refused attempts are SECURITY EVENTS and are audited too: a decision refused with 403
-#     `go-live-owner-only` (someone other than the owner account tried to approve or reject) and a
+#     `go-live-owner-only` (someone other than the owner account who holds `markets.view-setup` in
+#     the market tried to approve or reject; anyone else gets the 403 with no audit entry, so no
+#     signed-in user can flood a market's audit chain) and a
 #     request or decision refused with 403 `go-live-own-request` append
 #     `markets.go-live.decision-refused` or `markets.go-live.request-refused` (caller, request or
 #     market, problem type) to the market's chain in a transaction of their own, because the refused
@@ -2904,7 +2906,9 @@ paths:
         requester, the owner account and the fingerprint); publishes `GoLiveRequestStatusChanged`
         and `MarketWentLive`. A call refused with 403 `go-live-owner-only` or `go-live-own-request`
         is a security event: it is audited as `markets.go-live.decision-refused` (caller, request,
-        problem type) in a transaction of its own, since this one rolls back. It takes the market
+        problem type) in a transaction of its own, since this one rolls back. A `go-live-owner-only`
+        refusal is audited only when the caller holds `markets.view-setup` in the market, so no
+        signed-in user can flood the market's audit chain. It takes the market
         row FOR UPDATE before evaluating anything, so no set-up write can commit between the
         evaluation and LIVE (file header, LOCK ORDER). Idempotency-Key required.
       security:

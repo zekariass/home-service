@@ -1,11 +1,13 @@
 package com.homeservice.api.markets.web;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.homeservice.api.markets.GeneralSettings;
 import com.homeservice.api.markets.GoLiveService;
+import com.homeservice.api.markets.MarketSetupException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.jspecify.annotations.Nullable;
@@ -31,7 +33,16 @@ final class MarketSetupRequests {
 			@NotNull String timeZone, @NotNull @Valid CalendarDisplayInput calendarDisplay,
 			@NotNull @Valid TimeOfDayInput timeOfDay) {
 
+		/** The content; a JSON null inside one of its lists is 422 {@code invalid} at that element. */
 		GeneralSettings toSettings() {
+			List<MarketSetupException.InputError> nulls = new ArrayList<>();
+			nullElements(this.names, "/general/names", nulls);
+			nullElements(this.languages, "/general/languages", nulls);
+			nullElements(this.calendarDisplay.calendars(), "/general/calendarDisplay/calendars", nulls);
+			nullElements(this.timeOfDay.conventions(), "/general/timeOfDay/conventions", nulls);
+			if (!nulls.isEmpty()) {
+				throw MarketSetupException.invalid("The market is not acceptable.", nulls);
+			}
 			return new GeneralSettings(this.section, this.name,
 					this.names.stream()
 						.map(text -> new GeneralSettings.Text(text.language(), text.text(), text.needsReview()))
@@ -44,6 +55,14 @@ final class MarketSetupRequests {
 					new GeneralSettings.TimeOfDay(this.timeOfDay.conventions(), this.timeOfDay.clock()));
 		}
 
+	}
+
+	private static void nullElements(List<?> values, String at, List<MarketSetupException.InputError> errors) {
+		for (int i = 0; i < values.size(); i++) {
+			if (values.get(i) == null) {
+				errors.add(new MarketSetupException.InputError(at + "/" + i, "invalid"));
+			}
+		}
 	}
 
 	/** AdminMarketText. */

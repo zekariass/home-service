@@ -222,6 +222,40 @@ class GoLiveIntegrationTest {
 		assertThat(audited.getFirst().details()).contains("EXAMPLE-LETTER-1").doesNotContain("Example note");
 	}
 
+	/**
+	 * Two first recordings of the same item both pass the FOR SHARE lock. The second waits on the
+	 * unique (market, item) index for the first and, once it commits, is answered as a concurrent
+	 * change (409), not a server error.
+	 */
+	@Test
+	void aSecondFirstRecordingOfTheSameItemIsAConcurrentChange() throws Exception {
+		String code = newMarket();
+		UUID marketId = this.fixtures.marketId(code);
+		CountDownLatch inserted = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		CompletableFuture<Void> first = CompletableFuture.runAsync(() -> this.transactions.executeWithoutResult(tx -> {
+			this.jdbc.sql("""
+					insert into market_pack_evidence (id, market_id, item, status, version, created_at, updated_at)
+					values (:id, :market, 'SUPPORT_READY', 'MISSING', 0, :at, :at)""")
+				.param("id", UuidV7.next())
+				.param("market", marketId)
+				.param("at", java.sql.Timestamp.from(NOW))
+				.update();
+			inserted.countDown();
+			await(release);
+		}));
+		assertThat(inserted.await(10, TimeUnit.SECONDS)).isTrue();
+		CompletableFuture<IdentityApi.Answer> second = CompletableFuture
+			.supplyAsync(() -> this.api.raw().exchange(HttpMethod.PUT, pack(code) + "/items/SUPPORT_READY/evidence",
+					body("outcome", "RECORDED", "reference", "EXAMPLE-1"), null, this.superAdmin));
+		awaitLockWait("%market_pack_evidence%");
+		release.countDown();
+		first.get(10, TimeUnit.SECONDS);
+		IdentityApi.Answer answer = second.get(20, TimeUnit.SECONDS);
+		assertThat(answer.status()).as(answer.body()).isEqualTo(409);
+		assertThat(answer.string("type")).isEqualTo("urn:home-service:problem:concurrent-change");
+	}
+
 	@Test
 	void recordingEvidenceNeedsThePermission() {
 		String code = newMarket();
@@ -318,6 +352,11 @@ class GoLiveIntegrationTest {
 		String everything = token(MarketSetupFixtures.SUPER_ADMIN);
 		assertProblem(decide(code, requestId, approve(0, fingerprint(code)), everything, 403).json(), "go-live-owner-only");
 		assertProblem(decide(code, requestId, reject(0), this.superAdmin, 403).json(), "go-live-owner-only");
+		// A staff user without access to the market's set-up is refused too, but leaves no audit
+		// entry: otherwise anyone signed in could flood the market's audit chain.
+		String noAccess = token();
+		assertProblem(decide(code, requestId, approve(0, fingerprint(code)), noAccess, 403).json(), "go-live-owner-only");
+		assertProblem(decide(code, requestId, reject(0), noAccess, 403).json(), "go-live-owner-only");
 		assertThat(actions(marketId, "markets.go-live-request", requestId)).containsExactly("markets.go-live.requested",
 				"markets.go-live.decision-refused", "markets.go-live.decision-refused");
 		assertThat(this.api.call(HttpMethod.GET, requestPath(code, requestId), REQUEST, null, this.superAdmin, 200).json())
@@ -571,10 +610,16 @@ class GoLiveIntegrationTest {
 
 	/** Polls PostgreSQL until a backend waits for a row lock on the markets table (deterministic). */
 	private void awaitLockWait() throws InterruptedException {
+		awaitLockWait("%markets%");
+	}
+
+	/** Polls PostgreSQL until a backend whose query matches {@code query} waits for a lock. */
+	private void awaitLockWait(String query) throws InterruptedException {
 		for (int i = 0; i < 200; i++) {
 			long waiting = this.jdbc.sql("""
 					select count(*) from pg_stat_activity
-					where datname = current_database() and wait_event_type = 'Lock' and query ilike '%markets%'""")
+					where datname = current_database() and wait_event_type = 'Lock' and query ilike :query""")
+				.param("query", query)
 				.query(Long.class)
 				.single();
 			if (waiting > 0) {
