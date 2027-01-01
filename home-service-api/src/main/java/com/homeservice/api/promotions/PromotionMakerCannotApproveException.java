@@ -14,4 +14,9 @@ public class PromotionMakerCannotApproveException extends RuntimeException {
 		super("A maker of the promotion cannot decide it");
 	}
 
+	/** @param record what the maker cannot decide, for example "the grant" */
+	public PromotionMakerCannotApproveException(String record) {
+		super("A maker of " + record + " cannot decide it");
+	}
+
 }

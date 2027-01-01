@@ -35,7 +35,7 @@ import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.statemachine.Actor;
 
 /**
- * Promotion codes and invoices for the promotions tests, in Ethiopia, with obviously fake names and
+ * Promotion codes, service credit and invoices for the promotions tests, in Ethiopia, with obviously fake names and
  * illustrative amounts (Design §5.2). A code is approved by a second staff member (MAKER-CHECKER).
  * Every payer is new, so no other test's payments make a booking "not the first".
  * {@link #deleteCreated()} removes the promotions rows the test made, their timers and the
@@ -64,6 +64,10 @@ public final class PromotionsFixtures {
 
 	private final CheckoutDiscountService checkout;
 
+	private final ServiceCreditAdminService credits;
+
+	private final ServiceCredits serviceCredits;
+
 	private final InvoiceService invoices;
 
 	private final AgreementService agreements;
@@ -87,6 +91,8 @@ public final class PromotionsFixtures {
 	public PromotionsFixtures(ApplicationContext context) {
 		this.admin = context.getBean(PromotionAdminService.class);
 		this.checkout = context.getBean(CheckoutDiscountService.class);
+		this.credits = context.getBean(ServiceCreditAdminService.class);
+		this.serviceCredits = context.getBean(ServiceCredits.class);
 		this.invoices = context.getBean(InvoiceService.class);
 		this.agreements = context.getBean(AgreementService.class);
 		this.jdbc = context.getBean(JdbcClient.class);
@@ -199,6 +205,74 @@ public final class PromotionsFixtures {
 		throw new AssertionError("Expected the code to be refused");
 	}
 
+	// --- Service credit ---
+
+	/** A GOODWILL grant by {@link #MAKER}: ACTIVE at or below the market's approval threshold. */
+	public ServiceCreditGrantView goodwill(UUID customerId, String amount) {
+		trackCustomer(customerId);
+		return inEthiopia(() -> this.credits.grantGoodwill(customerId, etb(amount), GoodwillReason.SERVICE_ISSUE, null,
+				MAKER, "test-" + UuidV7.next(), "POST goodwill " + UuidV7.next()));
+	}
+
+	/** A GUARANTEE grant through the published API, ACTIVE at once. */
+	public ServiceCreditGrantView guarantee(UUID customerId, String amount) {
+		trackCustomer(customerId);
+		return inEthiopia(() -> this.serviceCredits.grant(customerId, etb(amount), ServiceCreditSource.GUARANTEE,
+				UuidV7.next(), "test-" + UuidV7.next()));
+	}
+
+	public CheckoutDiscountService.AppliedCode applyCredit(InvoiceView invoice, UUID payer, @Nullable String maximum) {
+		return inEthiopia(() -> this.checkout.applyCredit(invoice.id(), payer, (maximum == null) ? null : etb(maximum)));
+	}
+
+	/** The refusal code of using credit, or fails if it was held. */
+	public String creditRefusal(InvoiceView invoice, UUID payer, @Nullable String maximum) {
+		try {
+			applyCredit(invoice, payer, maximum);
+		}
+		catch (PromotionInvalidInputException refused) {
+			return refused.errors().getFirst().code();
+		}
+		throw new AssertionError("Expected the credit to be refused");
+	}
+
+	/** A grant's stored amounts: what remains and what is held, and its status. */
+	public record GrantRow(String status, BigDecimal remaining, BigDecimal held) {
+
+		public GrantRow(String status, String remaining, String held) {
+			this(status, new BigDecimal(remaining), new BigDecimal(held));
+		}
+
+		@Override
+		public boolean equals(Object other) {
+			return other instanceof GrantRow row && this.status.equals(row.status)
+					&& this.remaining.compareTo(row.remaining) == 0 && this.held.compareTo(row.held) == 0;
+		}
+
+		@Override
+		public int hashCode() {
+			return this.status.hashCode();
+		}
+
+	}
+
+	public GrantRow grantRow(UUID grantId) {
+		return this.jdbc.sql("select status, remaining_amount, held_amount from service_credit_grants where id = :id")
+			.param("id", grantId)
+			.query((rs, row) -> new GrantRow(rs.getString(1), rs.getBigDecimal(2), rs.getBigDecimal(3)))
+			.single();
+	}
+
+	/** The amounts the discount reserves, by grant, at ETB's two decimals. */
+	public Map<UUID, BigDecimal> reservations(UUID discountId) {
+		Map<UUID, BigDecimal> shares = new java.util.LinkedHashMap<>();
+		this.jdbc.sql("select grant_id, amount from invoice_discount_grants where discount_id = :id order by grant_id")
+			.param("id", discountId)
+			.query((rs, row) -> shares.put(rs.getObject(1, UUID.class), rs.getBigDecimal(2).setScale(2)))
+			.list();
+		return shares;
+	}
+
 	public InvoiceDiscountsView panel(InvoiceView invoice, UUID payer) {
 		return inEthiopia(() -> this.checkout.panel(invoice.id(), payer));
 	}
@@ -271,9 +345,22 @@ public final class PromotionsFixtures {
 			this.jdbc.sql("delete from promotions where id = :id").param("id", promotionId).update();
 		}
 		for (UUID customerId : this.customerIds) {
+			String grants = "select id from service_credit_grants where customer_id = :id";
+			this.jdbc.sql("delete from shared_timer where target_id in (" + grants + ")").param("id", customerId).update();
+			this.jdbc.sql("delete from invoice_discount_grants where grant_id in (" + grants + ")").param("id", customerId)
+				.update();
+			this.jdbc.sql("delete from service_credit_grants where customer_id = :id").param("id", customerId).update();
 			this.jdbc.sql("delete from promotion_code_attempts where customer_id = :id").param("id", customerId).update();
 			this.jdbc.sql("delete from service_credit_accounts where customer_id = :id").param("id", customerId).update();
 		}
+		this.jdbc.sql("""
+				delete from notification_deliveries where notification_id in (
+				    select id from notifications where notification_type = :type)""")
+			.param("type", ServiceCreditExpiryNotices.TYPE)
+			.update();
+		this.jdbc.sql("delete from notifications where notification_type = :type")
+			.param("type", ServiceCreditExpiryNotices.TYPE)
+			.update();
 		this.jdbc.sql("delete from promotion_idempotency_keys where caller in (:callers)")
 			.param("callers", List.of("staff:" + MAKER_ID, "staff:" + CHECKER_ID))
 			.update();
@@ -301,6 +388,7 @@ public final class PromotionsFixtures {
 	private void deleteDiscountsWhere(String condition, UUID id) {
 		String discounts = "select id from invoice_discounts where " + condition;
 		this.jdbc.sql("delete from shared_timer where target_id in (" + discounts + ")").param("id", id).update();
+		this.jdbc.sql("delete from invoice_discount_grants where discount_id in (" + discounts + ")").param("id", id).update();
 		this.jdbc.sql("delete from invoice_discount_lines where discount_id in (" + discounts + ")").param("id", id).update();
 		this.jdbc.sql("delete from invoice_discounts where " + condition).param("id", id).update();
 	}

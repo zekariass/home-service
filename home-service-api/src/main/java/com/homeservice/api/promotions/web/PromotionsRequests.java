@@ -15,9 +15,11 @@ import org.jspecify.annotations.Nullable;
 
 import com.homeservice.api.promotions.DiscountType;
 import com.homeservice.api.promotions.DiscountableItem;
+import com.homeservice.api.promotions.GoodwillReason;
 import com.homeservice.api.promotions.PromotionKind;
 import com.homeservice.api.promotions.PromotionName;
 import com.homeservice.api.promotions.PromotionTerms;
+import com.homeservice.api.promotions.RevocationReason;
 import com.homeservice.api.shared.money.MoneyAmount;
 
 /**
@@ -136,6 +138,38 @@ final class PromotionsRequests {
 		@Override
 		public String toString() {
 			return "AdminPromotionTransitionInput[lockVersion=" + this.lockVersion + "]";
+		}
+
+	}
+
+	/** promotions.yaml ServiceCreditUseInput: the most the customer wants to use, if they say. */
+	record ServiceCreditUseInput(@Nullable MoneyAmount maximumAmount) {
+
+		@Override
+		public String toString() {
+			return "ServiceCreditUseInput[]";
+		}
+
+	}
+
+	/** promotions.yaml AdminServiceCreditGrantInput. The note stays on the grant, never in a log. */
+	record AdminServiceCreditGrantInput(@NotNull MoneyAmount amount, @NotNull GoodwillReason reason,
+			@Nullable @Size(min = 1, max = 500) String note) {
+
+		@Override
+		public String toString() {
+			return "AdminServiceCreditGrantInput[reason=" + this.reason + "]";
+		}
+
+	}
+
+	/** promotions.yaml AdminServiceCreditRevocationInput. The note stays on the grant, never in a log. */
+	record AdminServiceCreditRevocationInput(@NotNull @Min(0) Long lockVersion, @NotNull RevocationReason reason,
+			@Nullable @Size(min = 1, max = 500) String note) {
+
+		@Override
+		public String toString() {
+			return "AdminServiceCreditRevocationInput[lockVersion=" + this.lockVersion + ", reason=" + this.reason + "]";
 		}
 
 	}

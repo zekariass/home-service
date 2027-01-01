@@ -2,6 +2,7 @@ package com.homeservice.api.promotions.web;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -11,6 +12,7 @@ import com.homeservice.api.promotions.DiscountCap;
 import com.homeservice.api.promotions.DiscountReleaseReason;
 import com.homeservice.api.promotions.DiscountType;
 import com.homeservice.api.promotions.DiscountableItem;
+import com.homeservice.api.promotions.GoodwillReason;
 import com.homeservice.api.promotions.InvoiceDiscountKind;
 import com.homeservice.api.promotions.InvoiceDiscountPage;
 import com.homeservice.api.promotions.InvoiceDiscountStatus;
@@ -22,6 +24,11 @@ import com.homeservice.api.promotions.PromotionPage;
 import com.homeservice.api.promotions.PromotionStatus;
 import com.homeservice.api.promotions.PromotionTerms;
 import com.homeservice.api.promotions.PromotionView;
+import com.homeservice.api.promotions.RevocationReason;
+import com.homeservice.api.promotions.ServiceCreditGrantStatus;
+import com.homeservice.api.promotions.ServiceCreditGrantView;
+import com.homeservice.api.promotions.ServiceCreditSource;
+import com.homeservice.api.promotions.ServiceCreditsView;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.money.MoneyAmount;
 
@@ -194,7 +201,7 @@ final class PromotionsResponses {
 
 		static AdminInvoiceDiscountResponse from(InvoiceDiscountView view, CurrencyDefinitions currencies) {
 			return new AdminInvoiceDiscountResponse(view.id(), view.invoiceId(), view.payerCustomerId(), view.kind(),
-					view.status(), view.promotionId(), view.code(), null,
+					view.status(), view.promotionId(), view.code(), view.grantIds().isEmpty() ? null : view.grantIds(),
 					MoneyAmount.of(view.amount(), currencies.require(view.amount().currency())), view.cappedBy(),
 					view.heldUntil(), view.creditNoteId(), view.releaseReason(), FundedBy.PLATFORM, view.createdAt());
 		}
@@ -220,6 +227,82 @@ final class PromotionsResponses {
 			return new AdminInvoiceDiscountPageResponse(
 					page.items().stream().map(view -> AdminInvoiceDiscountResponse.from(view, currencies)).toList(),
 					page.nextCursor());
+		}
+
+	}
+
+	/** promotions.yaml MyServiceCreditGrant: no staff names or notes. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record MyServiceCreditGrantResponse(UUID id, ServiceCreditSource source, ServiceCreditGrantStatus status,
+			MoneyAmount amount, MoneyAmount remaining, Instant grantedAt, Instant expiresAt) {
+
+		static MyServiceCreditGrantResponse from(ServiceCreditGrantView view, CurrencyDefinitions currencies) {
+			var currency = currencies.require(view.amount().currency());
+			return new MyServiceCreditGrantResponse(view.id(), view.source(), view.status(),
+					MoneyAmount.of(view.amount(), currency), MoneyAmount.of(view.remaining(), currency),
+					Objects.requireNonNull(view.activatedAt(), "activatedAt"),
+					Objects.requireNonNull(view.expiresAt(), "expiresAt"));
+		}
+
+	}
+
+	/** promotions.yaml CreditExpiry. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record CreditExpiryResponse(MoneyAmount amount, Instant expiresAt) {
+
+		static @Nullable CreditExpiryResponse from(ServiceCreditsView.@Nullable Expiry expiry,
+				CurrencyDefinitions currencies) {
+			return (expiry == null) ? null
+					: new CreditExpiryResponse(
+							MoneyAmount.of(expiry.amount(), currencies.require(expiry.amount().currency())),
+							expiry.expiresAt());
+		}
+
+	}
+
+	/** promotions.yaml MyServiceCredits. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record MyServiceCreditsResponse(MoneyAmount available, MoneyAmount held, @Nullable CreditExpiryResponse nextExpiry,
+			List<MyServiceCreditGrantResponse> grants) {
+
+		static MyServiceCreditsResponse from(ServiceCreditsView view, CurrencyDefinitions currencies) {
+			var currency = currencies.require(view.available().currency());
+			return new MyServiceCreditsResponse(MoneyAmount.of(view.available(), currency),
+					MoneyAmount.of(view.held(), currency), CreditExpiryResponse.from(view.nextExpiry(), currencies),
+					view.grants().stream().map(grant -> MyServiceCreditGrantResponse.from(grant, currencies)).toList());
+		}
+
+	}
+
+	/** promotions.yaml AdminServiceCreditGrant: whether a note exists, never its text. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record AdminServiceCreditGrantResponse(UUID id, UUID customerId, ServiceCreditSource source,
+			ServiceCreditGrantStatus status, MoneyAmount amount, MoneyAmount remaining, MoneyAmount held,
+			@Nullable GoodwillReason reason, @Nullable UUID sourceReference, @Nullable UUID grantedBy,
+			@Nullable UUID approvedBy, @Nullable Instant expiresAt, @Nullable RevocationReason revocationReason,
+			@Nullable Boolean hasNote, FundedBy fundedBy, long lockVersion, Instant createdAt) {
+
+		static AdminServiceCreditGrantResponse from(ServiceCreditGrantView view, CurrencyDefinitions currencies) {
+			var currency = currencies.require(view.amount().currency());
+			return new AdminServiceCreditGrantResponse(view.id(), view.customerId(), view.source(), view.status(),
+					MoneyAmount.of(view.amount(), currency), MoneyAmount.of(view.remaining(), currency),
+					MoneyAmount.of(view.held(), currency), view.reason(), view.sourceReference(), view.grantedBy(),
+					view.approvedBy(), view.expiresAt(), view.revocationReason(), view.hasNote(), FundedBy.PLATFORM,
+					view.version(), view.createdAt());
+		}
+
+	}
+
+	/** promotions.yaml AdminServiceCredits. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record AdminServiceCreditsResponse(UUID customerId, MoneyAmount available, MoneyAmount held,
+			List<AdminServiceCreditGrantResponse> grants) {
+
+		static AdminServiceCreditsResponse from(ServiceCreditsView view, CurrencyDefinitions currencies) {
+			var currency = currencies.require(view.available().currency());
+			return new AdminServiceCreditsResponse(view.customerId(), MoneyAmount.of(view.available(), currency),
+					MoneyAmount.of(view.held(), currency),
+					view.grants().stream().map(grant -> AdminServiceCreditGrantResponse.from(grant, currencies)).toList());
 		}
 
 	}

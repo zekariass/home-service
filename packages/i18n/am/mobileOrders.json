@@ -210,6 +210,7 @@
   "invoice.creditReason.PLACEMENT_GAP": "የቅጥር ክፍተት",
   "invoice.creditReason.CORRECTION": "እርማት",
   "invoice.creditReason.PROMOTION_CODE": "የቅናሽ ኮድ",
+  "invoice.creditReason.SERVICE_CREDIT": "የአገልግሎት ክሬዲት",
   "invoice.payments": "ክፍያዎች",
   "invoice.paymentsEmpty": "እስካሁን ክፍያ የለም።",
   "invoice.order": "ትዕዛዙ",

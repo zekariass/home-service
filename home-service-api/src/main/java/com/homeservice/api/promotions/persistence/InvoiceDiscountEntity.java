@@ -1,5 +1,6 @@
 package com.homeservice.api.promotions.persistence;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -23,8 +24,8 @@ import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.persistence.MarketScopedEntity;
 
 /**
- * One discount on one invoice (promotions.yaml InvoiceDiscount): HELD at checkout, then APPLIED as
- * billing's credit note or RELEASED. Its amount is fixed when it is held. Change the status only
+ * One discount on one invoice (promotions.yaml InvoiceDiscount), a promotion code or service credit:
+ * HELD at checkout, then APPLIED as billing's credit note or RELEASED. Its amount is fixed when it is held. Change the status only
  * through the discount's transition table.
  */
 @Entity
@@ -78,6 +79,13 @@ public class InvoiceDiscountEntity extends MarketScopedEntity {
 	@Column(name = "released_at")
 	private @Nullable Instant releasedAt;
 
+	/**
+	 * What the customer asked to use at most, for a SERVICE_CREDIT discount: an amount in the
+	 * discount's currency ({@code amount_currency}), so it is mapped as a plain amount.
+	 */
+	@Column(name = "requested_maximum_amount", precision = 19, scale = 4, updatable = false)
+	private @Nullable BigDecimal requestedMaximumAmount;
+
 	protected InvoiceDiscountEntity() {
 		this.invoiceId = new UUID(0, 0);
 		this.payerCustomerId = new UUID(0, 0);
@@ -106,6 +114,34 @@ public class InvoiceDiscountEntity extends MarketScopedEntity {
 		this.heldUntil = Objects.requireNonNull(heldUntil, "heldUntil");
 	}
 
+	/**
+	 * A HELD service credit discount: the amount it reserves of the payer's grants.
+	 * @param amount positive, aligned to {@code currency}
+	 * @param requestedMaximum what the payer asked to use at most, if they asked
+	 */
+	public static InvoiceDiscountEntity credit(UUID invoiceId, UUID payerCustomerId, Money amount,
+			CurrencyDefinition currency, @Nullable DiscountCap cappedBy, Instant heldUntil,
+			@Nullable Money requestedMaximum) {
+		InvoiceDiscountEntity discount = new InvoiceDiscountEntity();
+		discount.invoiceId = Objects.requireNonNull(invoiceId, "invoiceId");
+		discount.payerCustomerId = Objects.requireNonNull(payerCustomerId, "payerCustomerId");
+		discount.kind = InvoiceDiscountKind.SERVICE_CREDIT;
+		discount.status = InvoiceDiscountStatus.HELD;
+		if (!amount.isPositive()) {
+			throw new IllegalArgumentException("A discount takes a positive amount");
+		}
+		discount.amount = amount.requireAligned(currency);
+		if (requestedMaximum != null && (!requestedMaximum.isPositive()
+				|| !requestedMaximum.currency().equals(amount.currency()))) {
+			throw new IllegalArgumentException("A requested maximum is positive, in the discount's currency");
+		}
+		discount.requestedMaximumAmount = (requestedMaximum == null) ? null
+				: requestedMaximum.requireAligned(currency).amount();
+		discount.cappedBy = cappedBy;
+		discount.heldUntil = Objects.requireNonNull(heldUntil, "heldUntil");
+		return discount;
+	}
+
 	public UUID id() {
 		return Objects.requireNonNull(getId(), "id");
 	}
@@ -116,6 +152,11 @@ public class InvoiceDiscountEntity extends MarketScopedEntity {
 		this.creditNoteId = Objects.requireNonNull(creditNoteId, "creditNoteId");
 		this.creditNoteNumber = Objects.requireNonNull(creditNoteNumber, "creditNoteNumber");
 		this.appliedAt = Objects.requireNonNull(at, "at");
+	}
+
+	/** APPLIED -restore-> RESTORED (the table's {@code to}): what it took was given back (Q12). */
+	public void recordRestored(InvoiceDiscountStatus to) {
+		this.status = Objects.requireNonNull(to, "to");
 	}
 
 	/** HELD -> RELEASED (the table's {@code to}), with the reason. */
@@ -175,6 +216,11 @@ public class InvoiceDiscountEntity extends MarketScopedEntity {
 
 	public @Nullable Instant getReleasedAt() {
 		return this.releasedAt;
+	}
+
+	public @Nullable Money getRequestedMaximum() {
+		BigDecimal maximum = this.requestedMaximumAmount;
+		return (maximum == null) ? null : Money.of(maximum, this.amount.currency());
 	}
 
 	/** Without the amount: a discount is part of a customer's order and stays out of logs. */

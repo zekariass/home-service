@@ -34,7 +34,7 @@ import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.time.TestClock;
 
 /**
- * The promotion-code endpoints answer exactly as {@code contracts/openapi/modules/promotions.yaml}
+ * The promotion-code and service credit endpoints answer exactly as {@code contracts/openapi/modules/promotions.yaml}
  * says: the documented status, media type and headers, and a body that matches the documented
  * schema (no missing and no undocumented fields), for staff with and without the permissions and
  * for the paying customer. Every documented example of an implemented operation matches its schema
@@ -50,6 +50,16 @@ class PromotionsContractIntegrationTest {
 	static final String PROMOTION = PROMOTIONS + "/{promotionId}";
 
 	static final String MY = "/api/v1/invoices/{invoiceId}/discounts";
+
+	static final String GRANTS = "/api/v1/admin/customers/{customerId}/service-credit-grants";
+
+	static final String CREDITS = "/api/v1/admin/customers/{customerId}/service-credits";
+
+	static final String DECISION = "/api/v1/admin/service-credit-grants/{grantId}/decision";
+
+	static final String REVOCATION = "/api/v1/admin/service-credit-grants/{grantId}/revocation";
+
+	static final String MY_CREDITS = "/api/v1/customer/service-credits";
 
 	@LocalServerPort
 	int port;
@@ -81,6 +91,12 @@ class PromotionsContractIntegrationTest {
 
 	String billingOnly;
 
+	String creditViewer;
+
+	String creditMaker;
+
+	String creditChecker;
+
 	@BeforeEach
 	void setUp() {
 		this.clock.fixAt(NOW);
@@ -99,6 +115,13 @@ class PromotionsContractIntegrationTest {
 				List.of("ET"), "promotions.view-promotions", "billing.view-invoices"), NOW);
 		this.billingOnly = this.identity.staffToken(
 				this.identity.staffUser("test-promo-billing-" + suffix(), List.of("ET"), "billing.view-invoices"), NOW);
+		this.creditViewer = this.identity.staffToken(this.identity.staffUser("test-credit-viewer-" + suffix(),
+				List.of("ET"), "promotions.view-service-credits"), NOW);
+		this.creditMaker = this.identity.staffToken(this.identity.staffUser("test-credit-maker-" + suffix(),
+				List.of("ET"), "promotions.view-service-credits", "promotions.grant-service-credits"), NOW);
+		this.creditChecker = this.identity.staffToken(this.identity.staffUser("test-credit-checker-" + suffix(),
+				List.of("ET"), "promotions.view-service-credits", "promotions.grant-service-credits",
+				"promotions.approve-service-credits"), NOW);
 		this.api = new IdentityApi(this.port);
 	}
 
@@ -244,12 +267,108 @@ class PromotionsContractIntegrationTest {
 		assertThat(throttled.headers().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("3600");
 	}
 
+	@Test
+	void theServiceCreditEndpointsMatchTheContract() {
+		IdentityApi.Answer payer = signIn("+251900000613");
+		UUID payerId = UUID.fromString(payer.string("accountId"));
+		this.fixtures.trackCustomer(payerId);
+		String customer = payer.string("accessToken");
+		String grants = "/api/v1/admin/customers/" + payerId + "/service-credit-grants";
+		String credits = "/api/v1/admin/customers/" + payerId + "/service-credits";
+		Map<String, Object> small = Map.of("amount", Map.of("amount", "100.00", "currency", "ETB"), "reason",
+				"SERVICE_ISSUE");
+		Map<String, Object> large = Map.of("amount", Map.of("amount", "600.00", "currency", "ETB"), "reason", "DELAY",
+				"note", "Test note");
+		String key = "test-" + UuidV7.next();
+
+		call(HttpMethod.POST, GRANTS, grants, small, this.creditMaker, Map.of(), 400);
+		call(HttpMethod.POST, GRANTS, grants, small, this.creditViewer, Map.of("Idempotency-Key", key), 403);
+		call(HttpMethod.POST, GRANTS, grants, small, null, Map.of("Idempotency-Key", key), 401);
+		call(HttpMethod.POST, GRANTS, grants, Map.of("amount", Map.of("amount", "10.005", "currency", "ETB"), "reason",
+				"OTHER"), this.creditMaker, Map.of("Idempotency-Key", "test-" + UuidV7.next()), 422);
+		Map<String, Object> active = call(HttpMethod.POST, GRANTS, grants, small, this.creditMaker,
+				Map.of("Idempotency-Key", key), 201)
+			.json();
+		assertThat(active.get("status")).isEqualTo("ACTIVE");
+		assertThat(call(HttpMethod.POST, GRANTS, grants, small, this.creditMaker, Map.of("Idempotency-Key", key), 201)
+			.json()
+			.get("id")).isEqualTo(active.get("id"));
+		call(HttpMethod.POST, GRANTS, grants, large, this.creditMaker, Map.of("Idempotency-Key", key), 422);
+		Map<String, Object> pending = call(HttpMethod.POST, GRANTS, grants, large, this.creditMaker,
+				Map.of("Idempotency-Key", "test-" + UuidV7.next()), 201)
+			.json();
+		assertThat(pending.get("status")).isEqualTo("PENDING_APPROVAL");
+		Map<String, Object> ownGrant = call(HttpMethod.POST, GRANTS, grants, large, this.creditChecker,
+				Map.of("Idempotency-Key", "test-" + UuidV7.next()), 201)
+			.json();
+
+		String decision = "/api/v1/admin/service-credit-grants/" + pending.get("id") + "/decision";
+		Map<String, Object> approve = Map.of("lockVersion", pending.get("lockVersion"), "decision", "APPROVE");
+		call(HttpMethod.POST, DECISION, decision, approve, this.creditMaker, 403);
+		call(HttpMethod.POST, DECISION, "/api/v1/admin/service-credit-grants/" + ownGrant.get("id") + "/decision",
+				Map.of("lockVersion", ownGrant.get("lockVersion"), "decision", "APPROVE"), this.creditChecker, 403);
+		call(HttpMethod.POST, DECISION, decision, Map.of("lockVersion", pending.get("lockVersion"), "decision", "REJECT"),
+				this.creditChecker, 400);
+		call(HttpMethod.POST, DECISION, "/api/v1/admin/service-credit-grants/" + UuidV7.next() + "/decision", approve,
+				this.creditChecker, 404);
+		Map<String, Object> approved = call(HttpMethod.POST, DECISION, decision, approve, this.creditChecker, 200).json();
+		assertThat(approved.get("status")).isEqualTo("ACTIVE");
+		call(HttpMethod.POST, DECISION, decision, Map.of("lockVersion", approved.get("lockVersion"), "decision", "APPROVE"),
+				this.creditChecker, 409);
+
+		Map<String, Object> staffView = call(HttpMethod.GET, CREDITS, credits, null, this.creditViewer, 200).json();
+		assertThat(staffView.get("available")).isEqualTo(Map.of("amount", "700.00", "currency", "ETB"));
+		call(HttpMethod.GET, CREDITS, credits, null, this.viewer, 403);
+		IdentityApi.Answer mine = call(HttpMethod.GET, MY_CREDITS, MY_CREDITS, null, customer, 200);
+		assertThat(mine.headers().getCacheControl()).isEqualTo("no-store");
+		call(HttpMethod.GET, MY_CREDITS, MY_CREDITS, null, null, 401);
+		call(HttpMethod.GET, MY_CREDITS, MY_CREDITS, null, this.creditViewer, 403);
+
+		// The customer uses credit at checkout, recalculates it and has nothing left for another invoice.
+		InvoiceView invoice = this.fixtures.visitInvoice(payerId, "1250.00");
+		String use = "/api/v1/invoices/" + invoice.id() + "/discounts/service-credit";
+		call(HttpMethod.POST, MY + "/service-credit", use, Map.of("maximumAmount", Map.of("amount", "1.005", "currency",
+				"ETB")), customer, 422);
+		Map<String, Object> held = call(HttpMethod.POST, MY + "/service-credit", use,
+				Map.of("maximumAmount", Map.of("amount", "150.00", "currency", "ETB")), customer, 201)
+			.json();
+		assertThat(held.get("amountToPay")).isEqualTo(Map.of("amount", "1100.00", "currency", "ETB"));
+		Map<String, Object> all = call(HttpMethod.POST, MY + "/service-credit", use, Map.of(), customer, 200).json();
+		assertThat(all.get("amountToPay")).isEqualTo(Map.of("amount", "550.00", "currency", "ETB"));
+		InvoiceView other = this.fixtures.visitInvoice(payerId, "1250.00");
+		call(HttpMethod.POST, MY + "/service-credit", "/api/v1/invoices/" + other.id() + "/discounts/service-credit",
+				Map.of(), customer, 422);
+		call(HttpMethod.POST, MY + "/service-credit", "/api/v1/invoices/" + UuidV7.next() + "/discounts/service-credit",
+				Map.of(), customer, 404);
+		call(HttpMethod.GET, "/api/v1/admin/invoices/{invoiceId}/discounts",
+				"/api/v1/admin/invoices/" + invoice.id() + "/discounts", null, this.invoiceViewer, 200);
+
+		String revocation = "/api/v1/admin/service-credit-grants/" + active.get("id") + "/revocation";
+		Map<String, Object> current = call(HttpMethod.GET, CREDITS, credits, null, this.creditViewer, 200).json();
+		@SuppressWarnings("unchecked")
+		Object lockVersion = ((List<Map<String, Object>>) current.get("grants")).stream()
+			.filter(grant -> grant.get("id").equals(active.get("id")))
+			.findFirst()
+			.orElseThrow()
+			.get("lockVersion");
+		call(HttpMethod.POST, REVOCATION, revocation, Map.of("lockVersion", lockVersion, "reason", "OTHER"),
+				this.creditViewer, 403);
+		Map<String, Object> revoked = call(HttpMethod.POST, REVOCATION, revocation,
+				Map.of("lockVersion", lockVersion, "reason", "GRANTED_IN_ERROR", "note", "Test note"), this.creditMaker, 200)
+			.json();
+		assertThat(revoked.get("status")).isEqualTo("REVOKED");
+		call(HttpMethod.POST, REVOCATION, revocation, Map.of("lockVersion", revoked.get("lockVersion"), "reason", "OTHER"),
+				this.creditMaker, 409);
+		call(HttpMethod.POST, REVOCATION, "/api/v1/admin/service-credit-grants/" + UuidV7.next() + "/revocation",
+				Map.of("lockVersion", 0, "reason", "OTHER"), this.creditMaker, 404);
+	}
+
 	@TestFactory
 	Stream<DynamicTest> documentedExamplesMatchTheirSchemas() {
 		List<DynamicTest> tests = new ArrayList<>();
 		this.contract.pathItems().forEach((path, item) -> {
 			if (!path.startsWith(PROMOTIONS) && !path.startsWith("/api/v1/invoices/{invoiceId}/discounts")
-					&& !path.startsWith("/api/v1/admin/invoices/{invoiceId}/discounts")) {
+					&& !path.startsWith("/api/v1/admin/invoices/{invoiceId}/discounts") && !path.contains("service-credit")) {
 				return;
 			}
 			for (String method : item.node().keySet()) {

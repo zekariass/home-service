@@ -181,6 +181,64 @@ class DiscountRulesTests {
 				List.of(money("0.02"), money("0.01")), CURRENCY));
 	}
 
+	// --- Service credit (applyMyServiceCredit) ---
+
+	@Test
+	void creditIsTheLowestOfWhatIsAvailableWhatWasAskedForAndTheBase() {
+		InvoiceView invoice = invoice(money("0"), line(1, InvoiceItem.VISIT, "300.00"));
+
+		Discount available = discount(DiscountRules.calculateCredit(invoice, List.of(), SETTINGS, money("120.00"), null));
+		assertThat(available.amount()).isEqualTo(money("120.00"));
+		assertThat(available.cappedBy()).isEqualTo(DiscountCap.AVAILABLE_CREDIT);
+
+		Discount asked = discount(
+				DiscountRules.calculateCredit(invoice, List.of(), SETTINGS, money("120.00"), money("50.00")));
+		assertThat(asked.amount()).isEqualTo(money("50.00"));
+		assertThat(asked.cappedBy()).isEqualTo(DiscountCap.REQUESTED_AMOUNT);
+
+		Discount floor = discount(DiscountRules.calculateCredit(invoice, List.of(), SETTINGS, money("900.00"), null));
+		assertThat(floor.amount()).isEqualTo(money("299.00"));
+		assertThat(floor.cappedBy()).isEqualTo(DiscountCap.MINIMUM_AMOUNT_TO_PAY);
+	}
+
+	@Test
+	void creditTakesFromEveryDiscountableItemButNeverAFeeOrADamageRecovery() {
+		InvoiceView invoice = invoice(money("0"), line(1, InvoiceItem.VISIT, "100.00"),
+				line(2, InvoiceItem.MONTHLY_FEE, "100.00"), line(3, InvoiceItem.OVERTIME, "100.00"),
+				line(4, InvoiceItem.EXTENSION, "100.00"), line(5, InvoiceItem.LATE_CANCELLATION_FEE, "500.00"),
+				line(6, InvoiceItem.DAMAGE_RECOVERY, "500.00"));
+
+		Discount discount = discount(DiscountRules.calculateCredit(invoice, List.of(), SETTINGS, money("5000.00"), null));
+
+		assertThat(discount.amount()).isEqualTo(money("400.00"));
+		assertThat(discount.cappedBy()).isEqualTo(DiscountCap.ELIGIBLE_BASE);
+		assertThat(DiscountRules.byLine(discount.shares())).containsOnlyKeys(1, 2, 3, 4);
+		InvoiceView feeOnly = invoice(money("0"), line(1, InvoiceItem.LATE_CANCELLATION_FEE, "100.00"));
+		assertThat(DiscountRules.calculateCredit(feeOnly, List.of(), SETTINGS, money("50.00"), null))
+			.isEqualTo(new Refused(PromotionInvalidInputException.NOTHING_TO_DISCOUNT));
+	}
+
+	@Test
+	void creditComesAfterTheCodeOnWhatItLeaves() {
+		InvoiceView invoice = invoice(money("0"), line(1, InvoiceItem.VISIT, "200.00"));
+		OtherDiscount code = new OtherDiscount(money("150.00"), false, List.of(new LineShare(1, new BigDecimal("150.00"))));
+
+		Discount discount = discount(
+				DiscountRules.calculateCredit(invoice, List.of(code), SETTINGS, money("100.00"), null));
+
+		// 200 less the code's 150 leaves 50; the floor leaves 1.00 of it to pay.
+		assertThat(discount.amount()).isEqualTo(money("49.00"));
+		assertThat(discount.cappedBy()).isEqualTo(DiscountCap.MINIMUM_AMOUNT_TO_PAY);
+	}
+
+	@Test
+	void noCreditIsNoCreditAvailable() {
+		InvoiceView invoice = invoice(money("0"), line(1, InvoiceItem.VISIT, "200.00"));
+
+		assertThat(DiscountRules.calculateCredit(invoice, List.of(), SETTINGS, money("0.00"), null))
+			.isEqualTo(new Refused(PromotionInvalidInputException.NO_CREDIT_AVAILABLE));
+	}
+
 	private static Discount discount(Outcome outcome) {
 		assertThat(outcome).isInstanceOf(Discount.class);
 		return (Discount) outcome;

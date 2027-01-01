@@ -34,9 +34,13 @@ import com.homeservice.api.shared.money.MoneyRounding;
  * (Q8).</li>
  * <li><b>split</b>: in proportion to each eligible line's remaining amount, rounded down per line,
  * the remainder on the last eligible line (Q11).</li>
+ * <li><b>credit</b>: after the code, on what remains of every discountable line: the lowest of
+ * the credit available, the amount the customer asked to use at most, and that base
+ * ({@link #calculateCredit}).</li>
  * </ul>
- * OPEN-QUESTION (P1.Q0-C, Q2, Q6, Q8, Q10, Q11; https://github.com/zekariass/home-service/pull/98):
- * every rule here is the contract's placeholder, until D13.
+ * Every rule here is the contract's, decided with D13 as docs/DECISION_REGISTER.md recommends (Q2,
+ * Q3, Q6, Q8, Q10, Q11). Q2's recommendation that every percentage code has a cap is not enforced
+ * yet (promotion terms still allow a percentage without one): a follow-up of P1.Q1a.
  */
 final class DiscountRules {
 
@@ -98,35 +102,92 @@ final class DiscountRules {
 	}
 
 	static Outcome calculate(InvoiceView invoice, Terms terms, List<OtherDiscount> others, Settings settings) {
-		CurrencyDefinition currency = settings.currency();
+		Base base = base(invoice, terms.items(), others);
+		if (base.eligible().isEmpty()) {
+			return new Refused(PromotionInvalidInputException.NOTHING_TO_DISCOUNT);
+		}
+		String code = invoice.currency();
+		// promotions.yaml Q4: the minimum spend is compared with the eligible base before any
+		// discount, the eligible lines less the credit notes that are no discount.
+		Money minimumSpend = terms.minimumSpend();
+		if (minimumSpend != null
+				&& max(base.gross().minus(base.creditedElsewhere()), Money.zero(code)).isLessThan(minimumSpend)) {
+			return new Refused(PromotionInvalidInputException.MINIMUM_SPEND_NOT_MET);
+		}
+		if (!base.amount().isPositive()) {
+			return new Refused(PromotionInvalidInputException.NOTHING_TO_DISCOUNT);
+		}
+		Money amount;
+		DiscountCap cappedBy = null;
+		if (terms.type() == DiscountType.PERCENTAGE) {
+			BigDecimal percent = Objects.requireNonNull(terms.percent(), "percent");
+			amount = base.amount().multipliedBy(percent)
+				.dividedBy(HUNDRED, MoneyRounding.toMinorUnit(settings.currency(), settings.rounding()));
+			Money maximum = terms.maximumDiscount();
+			if (maximum != null && amount.isGreaterThan(maximum)) {
+				amount = maximum;
+				cappedBy = DiscountCap.MAXIMUM_DISCOUNT;
+			}
+		}
+		else {
+			amount = Objects.requireNonNull(terms.fixedAmount(), "fixedAmount");
+		}
+		return finish(invoice, base, amount, cappedBy, others, settings);
+	}
+
+	/**
+	 * How much service credit takes off the invoice (promotions.yaml STACKING AND AMOUNTS): applied
+	 * after the code, on what remains of every discountable line (Q6), the lowest of the credit
+	 * available, the amount the customer asked to use at most, and that remaining base, never below
+	 * {@code minimumAmountToPay}.
+	 * @param others the invoice's code discounts (held and applied) and applied credit discounts:
+	 * everything that comes before this credit
+	 * @param available the credit that can be held now; zero is {@code no_credit_available}
+	 * @param maximum the most the customer asked to use, if they asked
+	 */
+	static Outcome calculateCredit(InvoiceView invoice, List<OtherDiscount> others, Settings settings, Money available,
+			@Nullable Money maximum) {
+		if (!available.isPositive()) {
+			return new Refused(PromotionInvalidInputException.NO_CREDIT_AVAILABLE);
+		}
+		Base base = base(invoice, DiscountableItem.CREDIT_ITEMS, others);
+		if (base.eligible().isEmpty() || !base.amount().isPositive()) {
+			return new Refused(PromotionInvalidInputException.NOTHING_TO_DISCOUNT);
+		}
+		Money amount = available;
+		DiscountCap cappedBy = DiscountCap.AVAILABLE_CREDIT;
+		if (maximum != null && maximum.isLessThan(amount)) {
+			amount = maximum;
+			cappedBy = DiscountCap.REQUESTED_AMOUNT;
+		}
+		return finish(invoice, base, amount, cappedBy, others, settings);
+	}
+
+	/**
+	 * What the eligible lines still owe: each line's amount less the other discounts' shares on it,
+	 * and in all, less every credit note of the invoice that is no discount.
+	 */
+	private record Base(List<InvoiceLineView> eligible, List<Money> available, Money gross, Money creditedElsewhere,
+			Money amount) {
+
+	}
+
+	private static Base base(InvoiceView invoice, Set<DiscountableItem> items, List<OtherDiscount> others) {
 		String code = invoice.currency();
 		List<InvoiceLineView> eligible = invoice.lines()
 			.stream()
-			.filter(line -> DiscountableItem.of(line.item()).filter(terms.items()::contains).isPresent())
+			.filter(line -> DiscountableItem.of(line.item()).filter(items::contains).isPresent())
 			.toList();
-		if (eligible.isEmpty()) {
-			return new Refused(PromotionInvalidInputException.NOTHING_TO_DISCOUNT);
-		}
 		Money gross = eligible.stream().map(InvoiceLineView::amount).reduce(Money.zero(code), Money::plus);
 		Money applied = Money.zero(code);
-		Money held = Money.zero(code);
 		for (OtherDiscount other : others) {
 			if (other.applied()) {
 				applied = applied.plus(other.amount());
-			}
-			else {
-				held = held.plus(other.amount());
 			}
 		}
 		// The invoice's credit notes that are no discount (goodwill, a correction): they come off
 		// the base, as the discounts' own shares do below.
 		Money creditedElsewhere = max(invoice.credited().minus(applied), Money.zero(code));
-		// promotions.yaml Q4: the minimum spend is compared with the eligible base before any
-		// discount, the eligible lines less the credit notes that are no discount.
-		Money minimumSpend = terms.minimumSpend();
-		if (minimumSpend != null && max(gross.minus(creditedElsewhere), Money.zero(code)).isLessThan(minimumSpend)) {
-			return new Refused(PromotionInvalidInputException.MINIMUM_SPEND_NOT_MET);
-		}
 		List<Money> available = new ArrayList<>();
 		Money remaining = Money.zero(code);
 		for (InvoiceLineView line : eligible) {
@@ -142,43 +203,34 @@ final class DiscountRules {
 			available.add(left);
 			remaining = remaining.plus(left);
 		}
-		Money base = remaining.minus(creditedElsewhere);
-		if (!base.isPositive()) {
-			return new Refused(PromotionInvalidInputException.NOTHING_TO_DISCOUNT);
-		}
-		Money amount;
-		DiscountCap cappedBy = null;
-		if (terms.type() == DiscountType.PERCENTAGE) {
-			BigDecimal percent = Objects.requireNonNull(terms.percent(), "percent");
-			amount = base.multipliedBy(percent)
-				.dividedBy(HUNDRED, MoneyRounding.toMinorUnit(currency, settings.rounding()));
-			Money maximum = terms.maximumDiscount();
-			if (maximum != null && amount.isGreaterThan(maximum)) {
-				amount = maximum;
-				cappedBy = DiscountCap.MAXIMUM_DISCOUNT;
+		return new Base(eligible, available, gross, creditedElsewhere, remaining.minus(creditedElsewhere));
+	}
+
+	/** Caps the amount at the base and at the floor, then splits it across the lines. */
+	private static Outcome finish(InvoiceView invoice, Base base, Money amount, @Nullable DiscountCap cappedBy,
+			List<OtherDiscount> others, Settings settings) {
+		String code = invoice.currency();
+		Money held = Money.zero(code);
+		for (OtherDiscount other : others) {
+			if (!other.applied()) {
+				held = held.plus(other.amount());
 			}
 		}
-		else {
-			amount = Objects.requireNonNull(terms.fixedAmount(), "fixedAmount");
-			if (amount.isGreaterThan(base)) {
-				amount = base;
-				cappedBy = DiscountCap.ELIGIBLE_BASE;
-			}
-		}
-		if (amount.isGreaterThan(base)) {
-			amount = base;
-			cappedBy = DiscountCap.ELIGIBLE_BASE;
+		DiscountCap cap = cappedBy;
+		if (amount.isGreaterThan(base.amount())) {
+			amount = base.amount();
+			cap = DiscountCap.ELIGIBLE_BASE;
 		}
 		Money room = invoice.balance().minus(held).minus(settings.minimumAmountToPay());
 		if (amount.isGreaterThan(room)) {
 			amount = room;
-			cappedBy = DiscountCap.MINIMUM_AMOUNT_TO_PAY;
+			cap = DiscountCap.MINIMUM_AMOUNT_TO_PAY;
 		}
 		if (!amount.isPositive()) {
 			return new Refused(PromotionInvalidInputException.NOTHING_TO_DISCOUNT);
 		}
-		amount = amount.requireAligned(currency);
-		return new Discount(amount, cappedBy, split(amount, eligible, available, currency));
+		amount = amount.requireAligned(settings.currency());
+		return new Discount(amount, cap, split(amount, base.eligible(), base.available(), settings.currency()));
 	}
 
 	/**

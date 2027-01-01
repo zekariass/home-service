@@ -238,5 +238,6 @@
   "support.bookings",
   "support.bookingsEmpty",
   "support.safety",
-  "invoice.creditReason.PROMOTION_CODE"
+  "invoice.creditReason.PROMOTION_CODE",
+  "invoice.creditReason.SERVICE_CREDIT"
 ]

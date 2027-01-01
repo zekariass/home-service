@@ -17,7 +17,9 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.homeservice.api.promotions.CheckoutDiscountService;
+import com.homeservice.api.promotions.PromotionTerms;
 import com.homeservice.api.promotions.web.PromotionsRequests.PromotionCodeInput;
+import com.homeservice.api.promotions.web.PromotionsRequests.ServiceCreditUseInput;
 import com.homeservice.api.promotions.web.PromotionsResponses.InvoiceDiscountsResponse;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
 
@@ -25,7 +27,6 @@ import com.homeservice.api.shared.money.CurrencyDefinitions;
  * The checkout's discount panel for the invoice's payer (promotions.yaml
  * {@code /api/v1/invoices/{invoiceId}/discounts}). Customers only, in the market of their token;
  * another customer's invoice, or a draft, is 404. Sent with {@code Cache-Control: no-store}.
- * Service credit ({@code .../service-credit}) arrives with P1.Q1b.
  */
 @RestController
 @RequestMapping("/api/v1/invoices/{invoiceId}/discounts")
@@ -55,6 +56,20 @@ class MyInvoiceDiscountController {
 			@Valid @RequestBody PromotionCodeInput body, HttpServletResponse response) {
 		UUID customer = PromotionsCallers.customer();
 		CheckoutDiscountService.AppliedCode applied = this.discounts.applyCode(invoiceId, customer, body.code());
+		return ResponseEntity.status(applied.created() ? HttpStatus.CREATED : HttpStatus.OK)
+			.header("Cache-Control", "no-store")
+			.body(InvoiceDiscountsResponse.from(applied.panel(), this.currencies));
+	}
+
+	/** 201 when a credit hold was created, 200 when the invoice's credit hold was recalculated. */
+	@PostMapping("/service-credit")
+	@ResponseStatus(HttpStatus.CREATED)
+	@AlsoAnswers(HttpStatus.OK)
+	ResponseEntity<InvoiceDiscountsResponse> applyMyServiceCredit(@PathVariable UUID invoiceId,
+			@Valid @RequestBody ServiceCreditUseInput body, HttpServletResponse response) {
+		UUID customer = PromotionsCallers.customer();
+		CheckoutDiscountService.AppliedCode applied = this.discounts.applyCredit(invoiceId, customer,
+				PromotionTerms.asSentOrNull(body.maximumAmount()));
 		return ResponseEntity.status(applied.created() ? HttpStatus.CREATED : HttpStatus.OK)
 			.header("Cache-Control", "no-store")
 			.body(InvoiceDiscountsResponse.from(applied.panel(), this.currencies));
