@@ -984,14 +984,16 @@ paths:
     $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1payout-batches~1%7BbatchId%7D~1items'
   /api/v1/admin/payout-batches/{batchId}/decision:
     $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1payout-batches~1%7BbatchId%7D~1decision'
+  /api/v1/admin/payout-batches/{batchId}/cancellation:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1payout-batches~1%7BbatchId%7D~1cancellation'
   /api/v1/admin/payout-batches/{batchId}/bank-file:
     $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1payout-batches~1%7BbatchId%7D~1bank-file'
   /api/v1/admin/payout-batches/{batchId}/bank-results:
     $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1payout-batches~1%7BbatchId%7D~1bank-results'
   /api/v1/admin/providers/{providerId}/payout-methods:
     $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1providers~1%7BproviderId%7D~1payout-methods'
-  /api/v1/payouts/webhooks/{adapter}/{marketCode}:
-    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1payouts~1webhooks~1%7Badapter%7D~1%7BmarketCode%7D'
+  /api/v1/payouts/webhooks/{channelCode}/{marketCode}:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1payouts~1webhooks~1%7BchannelCode%7D~1%7BmarketCode%7D'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:

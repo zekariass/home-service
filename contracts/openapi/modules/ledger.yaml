@@ -257,7 +257,8 @@
 # for collections; payouts are in the market's currency only.
 #
 # PAYOUT METHOD STATES (record type `ledger.payout-method`):
-#   ACTIVE    where the provider's payouts go; at most one per provider in a market
+#   ACTIVE    where the provider's payouts go, from `usableFrom` on; at most one per provider in a
+#             market
 #   REPLACED  the provider added another one; kept as the record of where earlier payouts went;
 #             final
 #   (start) -add->     ACTIVE    [provider; fresh step-up]
@@ -267,22 +268,34 @@
 # verification"): without a fresh step-up, 401 `urn:home-service:problem:step-up-required`
 # (identity's `/api/v1/auth/step-up/*`). The channel must be ENABLED in the market's `payouts`
 # settings. An item keeps the destination it was created with, so a change never redirects money
-# already in a batch. A provider with no ACTIVE method is in no batch: their earnings stay AVAILABLE.
+# already in a batch.
+# COOLING-OFF. Every new method, the provider's first one included, gets
+# `usableFrom = createdAt + payoutMethodCoolingOff` (Q6). A provider whose ACTIVE method is not
+# usable yet, or who has none, is left out of batches, and their earnings stay AVAILABLE. The first
+# method loses little by waiting: the dispute window (P1.F0-C Q1, ILLUSTRATIVE P3D) already delays a
+# new provider's first payout. Every new method sends a SECURITY NOTICE on every channel the provider
+# has (SMS, push and the others they use), saying which channel and account ending it names, with a
+# "this wasn't me" route to support. Support can then hold the provider's earnings
+# (`holdAdminEarning`, staff holds), which keeps them out of every batch until the case is settled
+# (communications and support, Follow-ups).
 #   OPEN-QUESTION (P1.F2-C, Q6): VERIFYING A PAYOUT METHOD. The design asks for a fresh step-up and
-#   nothing more: no staff check, no name check against the provider's record, no waiting period
-#   after a change. Placeholder: a method is usable at once after the step-up; staff do not verify
-#   it; the channel checks the destination when it pays; the provider is told of every change by a
-#   security notice (communications, Follow-ups). Whether staff must verify a new method, or a
-#   change must wait before its first payout, is the owner's (a fraud and safety question).
+#   nothing more: no staff check, no name check against the provider's record, no waiting period.
+#   Placeholder: the step-up, the cooling-off above with the ledger setting
+#   `payoutMethodCoolingOff`, ILLUSTRATIVE P3D, and the security notice; staff do not verify a
+#   method, and the channel checks the destination when it pays. The length, and whether staff must
+#   verify a new method instead or as well, are the owner's (a fraud and safety question).
 #
 # ACCOUNT NUMBERS ARE SENSITIVE. An account number (a wallet's phone number or a bank account
-# number) is sent once, when the method is added, and is never returned by any operation except in
-# a bank file (EXPORT below): responses show `accountNumberEnding`, its last four characters. It is
-# never logged and never put in the AuditLog, StatusHistory, an event, a problem's detail or the
-# webhook inbox (the payout adapter's WebhookRedactor masks it). The account holder's name is
-# returned to the provider and to staff with `ledger.view-payouts`, and is never in the AuditLog,
-# StatusHistory or events either. P1.F2 stores both encrypted at the application level
-# (implementation note).
+# number, at least 6 characters, so its masked ending never shows all of it) is sent once, when the
+# method is added, and is never returned by any operation except in a bank file (EXPORT below):
+# responses show `accountNumberEnding`, its last four characters. It is never logged and never put
+# in the AuditLog, StatusHistory, an event, a problem's detail or the webhook inbox (the payout
+# adapter's WebhookRedactor masks it). The account holder's name is returned to the provider and to
+# staff with `ledger.view-payouts`, and is never in the AuditLog, StatusHistory or events either.
+# Both go into a bank file, so neither may start a spreadsheet formula: an `accountName` starting
+# with `=`, `+`, `-`, `@`, a tab or a carriage return is 422 `invalid`, and an `accountNumber` may
+# have a `+` only as its first character and only on a MOBILE_MONEY channel (422 `invalid`). P1.F2
+# stores both encrypted at the application level (implementation note).
 #
 # PAYOUT BATCH STATES (record type `ledger.payout-batch`):
 #   PENDING_APPROVAL  created by the maker; its earnings are IN_PAYOUT; waiting for a checker
@@ -290,44 +303,53 @@
 #   PROCESSING        transfers requested, or the bank file exported; waiting for the items' results
 #   COMPLETED         every item is PAID or FAILED; final
 #   REJECTED          rejected by the checker; every item CANCELLED; final
+#   CANCELLED         an approved BANK_FILE batch cancelled before its file was ever exported; every
+#                     item CANCELLED; final
 #   (start)          -create->   PENDING_APPROVAL  [staff: the maker; audited]
-#   PENDING_APPROVAL -approve->  APPROVED          [staff: the checker, never the maker; audited]
-#   PENDING_APPROVAL -reject->   REJECTED          [staff: the checker, never the maker; guard
-#                                                   note-given; audited]
+#   PENDING_APPROVAL -approve->  APPROVED          [staff: the checker, never the maker nor a
+#                                                   provider in the batch; audited]
+#   PENDING_APPROVAL -reject->   REJECTED          [staff: the checker, likewise; guard note-given;
+#                                                   audited]
 #   APPROVED         -start->    PROCESSING        [system: a transfer channel, right after the
 #                                                   approval commits; staff: a BANK_FILE channel,
-#                                                   at the first export; audited]
+#                                                   at the first export, never the maker; audited]
+#   APPROVED         -cancel->   CANCELLED         [staff: a BANK_FILE batch never exported; guard
+#                                                   note-given; audited]
 #   PROCESSING       -complete-> COMPLETED         [system: when the last item becomes PAID or
 #                                                   FAILED]
-# There is no way back: a rejected batch is never reopened (create a new one), and nothing cancels
-# an approved batch (its money may already be on its way).
+# There is no other way back: a rejected or cancelled batch is never reopened (create a new one). A
+# transfer batch cannot be cancelled, because it starts as soon as it is approved, and a BANK_FILE
+# batch cannot be cancelled once its file exists, because the file may already be at the bank.
 #
 # PAYOUT ITEM STATES (record type `ledger.payout-item`), with the earning transitions each one
 # applies to every earning in the item (EARNING STATES above; the rows exist, P1.F2 adds none):
 #   PENDING    in the batch, not sent yet
-#   SENT       the transfer was accepted by the channel, or the item is in the exported bank file;
-#              waiting for the result
+#   SENT       committed for sending: its transfer's dispatch record is committed, or the item is in
+#              the exported bank file; the money may be on its way; waiting for the result
 #   PAID       confirmed paid; final
-#   FAILED     the transfer failed or the bank refused it; final
-#   CANCELLED  the batch was rejected; final
+#   FAILED     confirmed not paid; final
+#   CANCELLED  the batch was rejected or cancelled before anything was sent; final
 #   (start) -create->       PENDING    [staff: with the batch]
 #                           earnings AVAILABLE -add-to-payout-> IN_PAYOUT
-#   PENDING -send->         SENT       [system: the channel accepted the transfer request;
-#                                       staff: the bank file exported]
-#   PENDING -fail->         FAILED     [system: the channel refused the transfer request]
-#                           earnings IN_PAYOUT -payout-failed-> AVAILABLE
-#   PENDING -cancel->       CANCELLED  [staff: with the batch's rejection]
+#   PENDING -send->         SENT       [system: the dispatch record committed, BEFORE the adapter is
+#                                       called; staff: the bank file exported]
+#   PENDING -cancel->       CANCELLED  [staff: with the batch's rejection or cancellation]
 #                           earnings IN_PAYOUT -payout-failed-> AVAILABLE (reason code
-#                           `payout-batch-rejected`)
-#   SENT    -confirm-paid-> PAID       [gateway: a verified webhook or status check; staff: the
-#                                       bank's result]
+#                           `payout-batch-rejected` or `payout-batch-cancelled`)
+#   SENT    -confirm-paid-> PAID       [gateway: a status check confirms it; staff: the bank's
+#                                       result]
 #                           earnings IN_PAYOUT -confirm-paid-> PAID; tips paid out
-#   SENT    -fail->         FAILED     [gateway: verified; staff: the bank's result]
+#   SENT    -fail->         FAILED     [gateway: the adapter's definite refusal of the request, or a
+#                                       status check that confirms the failure; staff: the bank's
+#                                       result]
 #                           earnings IN_PAYOUT -payout-failed-> AVAILABLE; tips owed again
-# A FAILED or CANCELLED item's earnings are AVAILABLE again and its tips owed again, so they go in the
-# next batch (Plan P1.F2: "a failed transfer returns the amount to available"). A failed item is
-# never retried by itself: the next batch pays the amount again, to the provider's ACTIVE method at
-# that time, so a provider told of the failure can fix their method first.
+# Everything an adapter tells, its webhooks included, is applied by the status check as the GATEWAY
+# actor, so the rows EarningTransitions already has (confirm-paid [staff, gateway], payout-failed
+# [system, staff, gateway]) are enough. A FAILED or CANCELLED item's earnings are AVAILABLE again
+# and its tips owed again, so they go in the next batch (Plan P1.F2: "a failed transfer returns the
+# amount to available"). A failed item is never retried by itself: the next batch pays the amount
+# again, to the provider's ACTIVE method at that time, so a provider told of the failure can fix
+# their method first.
 #   OPEN-QUESTION (P1.F2-C, Q9): MONEY RETURNED AFTER IT WAS CONFIRMED. A bank may return a payment
 #   days after confirming it. Placeholder: PAID is final here (EarningTransitions: a PAID earning
 #   never moves again); a later return is a reconciliation exception for finance (Design §10.10,
@@ -335,15 +357,21 @@
 #
 # CREATING A BATCH (the maker, `createAdminPayoutBatch`). Staff name a payout channel of the market
 # and a `periodEnd` (a local date of the market's time zone, not in the future). The batch takes, in
-# one transaction, for every provider whose ACTIVE payout method is on that channel:
+# one transaction, for every provider whose ACTIVE payout method is on that channel and usable
+# (`usableFrom` passed):
 #   - every AVAILABLE earning whose `workCompletedAt` falls on or before `periodEnd`, that has no
-#     hold and no reversal waiting (the guard `not-held`), earlier periods' leftovers included;
+#     hold and no reversal waiting (the guard `not-held`), earlier periods' leftovers included, at
+#     most 1,000 per item (an ILLUSTRATIVE API limit; the oldest first, and the rest stay AVAILABLE
+#     for the next batch);
 #   - every tip share owed to them that was recorded on or before `periodEnd` and is in no other
-#     PENDING or SENT item (TIPS, fulfilment Q11 accepted: tips are paid with the next payout).
+#     PENDING or SENT item (TIPS, fulfilment Q11 accepted: tips are paid with the next payout), at
+#     most 1,000 per item likewise.
 # An item pays `amount = earnings + tips`. A provider whose amount is not above zero, or is below the
-# market's `minimumPayout` (P1.F2-C Q3), is left out, and their earnings stay AVAILABLE. A batch with no item
-# is not created (422 `nothing_to_pay`). Two makers creating batches at once cannot both take an
-# earning: the second is a 409 `concurrent-change`.
+# market's `minimumPayout` (P1.F2-C Q3), is left out, and their earnings stay AVAILABLE. A batch with
+# no item is not created (422 `nothing_to_pay`). Two makers creating batches at once cannot both take
+# an earning or a tip share: the second is a 409 `concurrent-change`. For earnings the earning's
+# version refuses it; for tip shares P1.F2 adds a unique index on the tip shares of PENDING and SENT
+# items (planned).
 # Moving the earnings to IN_PAYOUT when the batch is created means the checker approves exactly
 # what will be paid: while the batch waits, its earnings cannot be held or reversed (P1.F0-C Q4,
 # Q8). To take a provider out, the checker rejects the batch, staff hold the earning, and a new
@@ -362,22 +390,24 @@
 #   and payouts"). Design §10.2 leaves "absorbed or passed on" to each market, and §19 item 4 leaves
 #   the gateways' fees open. Placeholder: home-service absorbs every transfer fee, so the provider
 #   receives the item's full `amount`; the fee is a platform cost recorded from the channel's report
-#   (GATEWAY_FEES, with reconciliation, P1.D4). This follows the accepted answers for tips (fulfilment Q8:
-#   "home-service absorbs it") and checkout (D0-C Q5: "absorb the fees"). No item has a fee today; if the
-#   owner passes fees on, an item gains a `fee` and pays `amount - fee`.
+#   (GATEWAY_FEES, with reconciliation, P1.D4). This follows the accepted answers for tips
+#   (fulfilment Q8: "home-service absorbs it") and checkout (D0-C Q5: "absorb the fees"). No item
+#   has a fee today; if the owner passes fees on, an item gains a `fee` and pays `amount - fee`.
 #   OPEN-QUESTION (P1.F2-C, Q8): TIPS IN A PAYOUT. Accepted (fulfilment Q11): tips are paid "with the
 #   next payout" and are refundable "only before [they are] paid out". Placeholder: a tip share in a
-#   PENDING or SENT item is treated as on its way and cannot be refunded (fulfilment answers its
-#   tip refund with 409); once the item is FAILED or CANCELLED it is owed, and refundable, again;
-#   PAID means paid out.
+#   PENDING or SENT item is treated as on its way and cannot be refunded, and one in a PAID item is
+#   paid out: the ledger's tip-refund posting refuses a share that is in a PENDING, SENT or PAID
+#   item, and fulfilment answers its tip refund with 409 (Follow-ups). Once the item is FAILED or
+#   CANCELLED the share is owed, and refundable, again.
 #
 # MAKER-CHECKER (Design §9.2, §15.5). A checker decides the batch (`decideAdminPayoutBatch`):
 # APPROVE moves it to APPROVED; REJECT, with a note, moves it to REJECTED and cancels every item, so
 # every earning in it is AVAILABLE again, in one transaction with its StatusHistory rows and the
-# audit entry. The checker holds `ledger.approve-payout-batches` and is never the batch's maker (403;
-# the database refuses it too: P1.F2 adds a CHECK that the decider is not the creator, as
-# `ledger_earning_reversals_checker_not_maker`). No batch is paid before it is APPROVED, so a batch
-# cannot be paid without a second approver (Plan P1.F2).
+# audit entry. The checker holds `ledger.approve-payout-batches`, is never the batch's maker and is
+# not a provider paid by the batch (403; the database refuses a checker who is the maker too: P1.F2
+# adds a CHECK that the decider is not the creator, as `ledger_earning_reversals_checker_not_maker`).
+# No batch is paid before it is APPROVED, so a batch cannot be paid without a second approver (Plan
+# P1.F2).
 # ONE DECISION CHANNEL, as for reversals (REVERSAL above): the batch is mirrored in identity's
 # approval queue as an OWNER-DECIDED request (action `ledger.pay-payout-batch`, subject type
 # `ledger.payout-batch`, the batch's ID, required permission `ledger.approve-payout-batches`),
@@ -395,55 +425,97 @@
 #     AdapterCode, capability PAYOUT; Design §10.2 "payout or transfer (where supported)"; Chapa
 #     transfers are one such adapter, the fake payout adapter the one for development and tests
 #     until the owner has Chapa's payout access, Plan H.2). After the approval commits, a listener
-#     starts the batch (APPROVED -start-> PROCESSING, as SYSTEM) and requests one transfer per item,
-#     with the item's ID as the adapter's idempotency key, through a dispatch record committed
-#     before the call (AGENTS.md, events), so a repeated delivery never pays twice. An accepted
-#     request makes the item SENT; a refused one FAILED.
+#     starts the batch (APPROVED -start-> PROCESSING, as SYSTEM). DISPATCH FIRST: for each item it
+#     commits the transfer's dispatch record and PENDING -send-> SENT in one transaction, and only
+#     then calls the adapter, with the item's ID as the adapter's idempotency key (AGENTS.md,
+#     events). A call that is repeated (a redelivery, a retry after a crash) uses the same key, so
+#     the adapter pays at most once; a transfer is never requested under any other key. The
+#     adapter's answer decides:
+#       - a definite refusal (an answer the adapter documents as "not accepted, nothing will be
+#         paid", for example an invalid account): SENT -fail-> FAILED;
+#       - an acceptance: the item stays SENT, with the adapter's transfer ID as `channelReference`;
+#       - a timeout, a 5xx, a broken connection or any answer the adapter cannot classify: the item
+#         stays SENT, and nothing is concluded from it. The status-check timer asks the adapter for
+#         the transfer by the item's ID until the answer is final, so an unclear result never
+#         makes the item FAILED and never leads to a second payment.
 #   BANK_FILE: finance exports the bank file (`exportAdminPayoutBatchBankFile`), which starts the
 #     batch and makes every PENDING item SENT, uploads it to the bank outside home-service, and
 #     later uploads the bank's result (`uploadAdminPayoutBatchBankResults`).
 # RECONCILIATION (Design §10.8 "every batch is reconciled against gateway reports", §10.10). An
 # item's result comes from:
-#   - the adapter's webhook (`receivePayoutWebhook`), which is only told, never proof: processing it
-#     asks the adapter, server-side, for the transfer's status, as payments do (Design §10.1 step
-#     5). A timer asks the same for an item still SENT after the adapter's status-check interval
-#     (an implementation setting, ILLUSTRATIVE PT1H), so a lost webhook never leaves it SENT;
+#   - the STATUS CHECK: a server-side request to the adapter for the transfer named by the item's
+#     ID. It runs when a webhook arrives (`receivePayoutWebhook`; a webhook is only told, never
+#     proof, as for payments, Design §10.1 step 5) and on a timer for every item still SENT after
+#     the adapter's status-check interval (an implementation setting, ILLUSTRATIVE PT1H), so a lost
+#     webhook never leaves an item SENT. It applies a result only if the transfer's amount,
+#     currency and reference match the item's; on any mismatch it applies nothing, the item stays
+#     SENT, and the mismatch is a reconciliation exception for finance (P1.D4). An answer for an
+#     item already final changes nothing. An answer for an item still PENDING cannot happen:
+#     dispatch-first means the adapter is called only after the item is SENT. If one arrives anyway
+#     (a transfer this system never requested), it changes nothing and is a reconciliation
+#     exception;
 #   - the bank's result file, for BANK_FILE.
 # The batch is COMPLETED when its last item is PAID or FAILED. Comparing the channel's settlement
 # report with the items, and the exception queue for differences, are reconciliation's (P1.D4,
 # Design §10.10; Follow-ups).
+# THE WEBHOOK'S SECRET. `receivePayoutWebhook` is keyed by the market and the payout channel's
+# code, so two channels on the same adapter are told apart, and it verifies the signature with that
+# channel's webhook signing secret. The `payouts` settings have no field for it yet: markets adds
+# `webhookSigningSecret` (a SecretReference) to AdminPayoutChannel (Follow-ups). A channel that is
+# configured but no longer ENABLED still receives webhooks, so the results of transfers already on
+# their way are never lost.
 #
 # THE BANK FILE. One file per batch, in the format the channel's market sets.
 #   OPEN-QUESTION (P1.F2-C, Q5): THE BANK FILE FORMAT AND THE RESULT FORMAT. Each bank sets its
 #   own, and none is chosen. Placeholder: the ledger setting `bankFileFormat` per BANK_FILE
 #   channel, ILLUSTRATIVE `illustrative-csv`, the only format P1.F2 writes and reads: UTF-8, comma
 #   separated, RFC 4180 quoting, one header row. The file has the columns
-#   `reference,account_name,account_number,institution_code,amount,currency` (the item's reference,
-#   its destination and `amount`, with the currency's decimals); the result file the columns
-#   `reference,outcome,bank_reference,failure_code`, with `outcome` PAID or FAILED and
-#   `failure_code` a PayoutFailureCode for FAILED. A market's real formats are new format codes in
-#   the ledger (code, not configuration, because each is a parser), chosen per channel.
+#   `batch_reference,reference,account_name,account_number,institution_code,amount,currency` (the
+#   batch's reference, the item's reference, its destination and `amount`, with the currency's
+#   decimals); the result file the columns `reference,outcome,bank_reference,failure_code`, with
+#   `outcome` PAID or FAILED and `failure_code` a PayoutFailureCode for FAILED. A market's real
+#   formats are new format codes in the ledger (code, not configuration, because each is a
+#   parser), chosen per channel. Whether the bank refuses a file or line reference it has already
+#   received is for each bank to confirm with the format.
 # EXPORT. The file holds full account numbers and names, so it is exported only with
-# `ledger.pay-payout-batches`, is never stored by the API after it is sent, is answered with
-# `Cache-Control: no-store`, and each export is audited (the batch and its item count, never the
-# content). A repeated export, while the batch is PROCESSING, returns the same items again.
+# `ledger.pay-payout-batches`, by a staff member who is not the batch's maker (403), is never
+# stored by the API after it is sent, is answered with `Cache-Control: no-store`, and each export is
+# audited with the SHA-256 of the file (and the batch and its item count, never the content). The
+# first export records `exportedBy` and `exportedAt`. A RE-EXPORT, for a download that was lost, is
+# allowed only to `exportedBy`, only while the batch is PROCESSING and only until the first result
+# has been applied to any of its items (then 409 `payout-state-conflict`); it holds only the items
+# still SENT, which at that point are all of them, so it is the same file with the same SHA-256.
+# Finance uploads a batch's file to the bank once; the batch and item references let the bank and
+# reconciliation spot a second upload.
 # RESULTS. The upload is applied as a whole or not at all (422 with the first problems found). A
-# line whose item is already final with the same outcome is skipped, so uploading the same file
-# twice changes nothing; a different outcome for a final item is 422 `outcome_conflict`.
-#   OPEN-QUESTION (P1.F2-C, Q7): A SECOND APPROVER FOR THE BANK'S RESULT. Design §9.2 asks for
-#   maker-checker on "manual changes to payment status"; a result file is a staff upload that
-#   marks items PAID or FAILED. Placeholder: no second approver; the batch itself was approved by
-#   maker-checker, the result is the bank's own file, and the upload is audited. Whether a second
-#   person must confirm it (as business-invoice Q10 recommends for manual bank matches) is the
-#   owner's.
+# partial file is allowed: items it does not list stay SENT, for a later upload. A line whose item is
+# already final with the same outcome is skipped, so uploading the same file twice changes nothing; a
+# different outcome for a final item is 422 `outcome_conflict`. A return the bank reports for an item
+# already PAID is such a conflict: finance removes that line from the file and records the return as
+# a reconciliation exception (P1.D4, Q9). Each upload is audited with the SHA-256 of the uploaded
+# content and records `resultsUploadedBy` and `resultsUploadedAt` (the latest upload).
+# SEPARATION OF DUTIES (Design §9.2: maker-checker on "manual changes to payment status"). A
+# result upload marks items PAID or FAILED, so it is a manual change to payment status. Without a
+# new state, three different people are involved: the maker creates the batch, and may neither
+# approve nor export it; the exporter sends the file to the bank; and the uploader, who is never the
+# exporter (403), applies the bank's answer.
+#   OPEN-QUESTION (P1.F2-C, Q7): A SECOND APPROVER FOR THE BANK'S RESULT. Placeholder: the
+#   separation of duties above (exporter is not the maker, uploader is not the exporter), with both
+#   files' SHA-256 in the AuditLog; the result is applied on upload. The stricter alternative for the
+#   owner: a STAGED upload, which stores the parsed result and applies it only when a second staff
+#   member confirms it (as business-invoice Q10 recommends for manual bank matches).
 #
 # PROVIDERS (the provider app, /api/v1/provider/..., in the market named by `X-Market`, their own
 # records only; customer and staff tokens get 403): the market's payout channels, their payout
-# methods, adding one, and their payouts (their payout items, CANCELLED ones included, newest
-# first). A provider never sees the batch, its maker or checker, or another provider. A FAILED item
-# shows its `failureCode`, never the channel's own message. BALANCES: `inPayout` is the net of the
-# earnings in PENDING and SENT items; their tips stay in `tips` until the item is PAID; `paid` adds
-# each PAID item's earnings and tips.
+# methods, adding one, and their payouts (their payout items, newest first). Only items of batches
+# that were APPROVED are listed: an item of a batch waiting for approval, or of a rejected one, is
+# not (its earnings show as `inPayout` in the balances meanwhile). A provider never sees the batch,
+# its maker or checker, or another provider. A FAILED item shows its `failureCode`, never the
+# channel's own message. BALANCES: `inPayout` is the net of the earnings in PENDING and SENT items;
+# their tips stay in `tips` until the item is PAID; `paid` adds each PAID item's earnings and tips.
+# INSTITUTIONS. A channel that pays to several banks or wallet providers lists them in the ledger
+# setting `payoutInstitutions` per channel code (`code` and `name`; ILLUSTRATIVE: none configured).
+# A channel with a non-empty list needs an `institutionCode` from it; one with none needs none.
 # PAY STATEMENT. The statement lists each PAID item as a line `kind` PAYOUT in the period it was
 # confirmed in (`recordedAt` is `paidAt`), with `amount` the amount paid, positive, and a new
 # optional `payoutItemId` (the item, as `listMyPayouts` returns it). PAYOUT lines are not part of
@@ -459,7 +531,8 @@
 #   ledger.view-payouts            batches, items, providers' payout methods (masked)
 #   ledger.create-payout-batches   create a batch (maker)
 #   ledger.approve-payout-batches  approve or reject a batch (checker; never one they created)
-#   ledger.pay-payout-batches      export a batch's bank file and upload the bank's result
+#   ledger.pay-payout-batches      export a batch's bank file, upload the bank's result, and cancel
+#                                  an approved BANK_FILE batch never exported
 # An operation that returns a batch, item or payout method also needs `ledger.view-payouts`.
 #   OPEN-QUESTION (P1.F2-C, Q10): which roles hold these permissions (Design §9.2 is illustrative:
 #   "Finance: payments, refunds, reconciliation, payouts"). Placeholder: nobody holds them until
@@ -469,7 +542,8 @@
 # they carry an `Idempotency-Key` (fulfilment's header and rules, fulfilment.yaml IdempotencyKey): a
 # retry gets the first answer again. Every other change is to an existing batch and sends its
 # `lockVersion`, which rises with every change to the batch or one of its items (a state change, a
-# decision, the first export, an item's result): a stale one is a 409 `concurrent-change`.
+# decision, the first export, an item's result, a cancellation): a stale one is a 409
+# `concurrent-change`.
 #
 # PROBLEMS. 409: `urn:home-service:problem:payout-state-conflict` (the batch's, item's or channel's
 # state does not allow this; retrying does not help), `urn:home-service:problem:concurrent-change`
@@ -481,9 +555,10 @@
 # recorded in StatusHistory with its record type, in the same transaction as its ledger
 # transactions (PostingRules' `earning-added-to-payout`, `earning-payout-failed`, `earning-paid`,
 # and, new with P1.F2, the paying out of tips from TIPS_PAYABLE when an item is PAID). The AuditLog
-# records a batch created, approved, rejected, started, exported, and a result uploaded: the actor,
-# the batch's ID and reference, the channel's code, the item count and the total, never an account
-# number, a name, a note or a file's content. A rejection's note stays on the batch. The ledger
+# records a batch created, approved, rejected, cancelled, started, exported (with the file's
+# SHA-256), and a result uploaded (with the uploaded content's SHA-256): the actor, the batch's ID
+# and reference, the channel's code, the item count and the total, never an account number, a
+# name, a note or a file's content. A rejection's or cancellation's note stays on the batch. The ledger
 # publishes `PayoutBatchStatusChanged` (batch ID, market ID, from, to) and `PayoutItemStatusChanged`
 # (item ID, batch ID, provider ID, market ID, from, to), with no amounts and no account details, so
 # the communications module can tell the provider (Follow-ups) and Admin can refresh.
@@ -495,6 +570,10 @@
 #   payoutSchedule                none: batches are created by staff (P1.F2-C Q2)
 #   minimumPayout                 zero, in the market's currency (P1.F2-C Q3)
 #   bankFileFormat                per BANK_FILE channel code: `illustrative-csv` (P1.F2-C Q5)
+#   payoutMethodCoolingOff        P3D: a new payout method is usable 3 days after it is added
+#                                 (P1.F2-C Q6)
+#   payoutInstitutions            per channel code, the institutions it pays to: none configured
+#                                 (INSTITUTIONS above)
 # The channels themselves stay in the `payouts` section (markets.yaml), whose live changes already
 # need a second approver (markets Q4, accepted). Payout fees have no setting: absorbed (P1.F2-C Q4).
 #
@@ -1083,8 +1162,8 @@ paths:
       description: >-
         The market's ENABLED payout channels (markets.yaml `payouts` settings), in their configured
         order, with their names in the market's languages and the institutions (banks or wallet
-        providers) the channel's adapter pays to, for choosing a payout method (file header,
-        PAYOUTS). Adapters and credentials are never shown. A market with none returns an empty
+        providers) the ledger's `payoutInstitutions` setting lists for the channel, for choosing a
+        payout method (file header, INSTITUTIONS). Adapters and credentials are never shown. A market with none returns an empty
         list. Providers only (403 for customer and staff tokens).
       security:
         - bearerAuth: []
@@ -1154,15 +1233,19 @@ paths:
       description: >-
         Adds the account the provider wants to be paid to, on one of the market's ENABLED payout
         channels, and makes it their ACTIVE payout method; the previous ACTIVE one becomes REPLACED
-        in the same transaction (file header, PAYOUT METHOD STATES). Items already in a batch keep
-        their destination. A sensitive action (Design §15.10): without a fresh step-up, 401
+        in the same transaction (file header, PAYOUT METHOD STATES). It is used for payouts only from
+        `usableFrom` (COOLING-OFF; P1.F2-C Q6, ILLUSTRATIVE P3D), and a security notice goes to every
+        channel the provider has, with a "this wasn't me" route to support. Items already in a batch
+        keep their destination. A sensitive action (Design §15.10): without a fresh step-up, 401
         `urn:home-service:problem:step-up-required`; verify with identity's step-up and send the
         same request again. The account number is never returned: the response shows its last four
         characters (file header, ACCOUNT NUMBERS ARE SENSITIVE). Not verified by staff (P1.F2-C Q6). A retry
         with the same `Idempotency-Key` returns the first answer. Providers only (403 for customer
         and staff tokens). 422 codes: `/channelCode` `unknown_channel` (no ENABLED channel has this
         code); `/institutionCode` `institution_required`, `unknown_institution`; `/accountNumber`
-        `invalid` (the channel's adapter does not accept its format); `/accountName` `required`.
+        `invalid` (the channel's adapter does not accept its format, or a `+` on a channel that is not
+        MOBILE_MONEY); `/accountName` `required`, `invalid` (it starts with `=`, `+`, `-`, `@`, a tab
+        or a carriage return).
       security:
         - bearerAuth: []
       parameters:
@@ -1211,8 +1294,8 @@ paths:
       description: >-
         The signed-in provider's payouts (their payout items) in the market, newest first (by
         creation, then ID), optionally only those in the given states: what each pays, where it goes
-        (masked), and its progress (file header, PAYOUTS, PROVIDERS). The batch, its maker and
-        checker are not shown. Providers only (403 for customer and staff tokens).
+        (masked), and its progress (file header, PAYOUTS, PROVIDERS). Only items of batches that were
+        APPROVED are listed; the batch, its maker and checker are not shown. Providers only (403 for customer and staff tokens).
       security:
         - bearerAuth: []
       parameters:
@@ -1284,7 +1367,8 @@ paths:
       tags: [ledger]
       summary: "Create a payout batch for a channel and period (maker)"
       description: >-
-        The maker's batch: one item per provider whose ACTIVE payout method is on the channel, with
+        The maker's batch: one item per provider whose ACTIVE payout method is on the channel and
+        usable (`usableFrom` passed), with
         their AVAILABLE, unheld earnings whose work was completed on or before `periodEnd` and the
         tips owed to them by then (file header, CREATING A BATCH). Every earning taken moves
         AVAILABLE -add-to-payout-> IN_PAYOUT in the same transaction. The batch is PENDING_APPROVAL
@@ -1428,7 +1512,8 @@ paths:
         IN_PAYOUT -payout-failed-> AVAILABLE, in one transaction. Audited. Only this operation
         decides the batch: identity's `decideApproval` answers 409 for its mirror (ONE DECISION
         CHANNEL). The checker holds `ledger.approve-payout-batches` and `ledger.view-payouts` in the
-        market named by `X-Market` and did not create the batch (403 otherwise). The `lockVersion`
+        market named by `X-Market`, did not create the batch and is not a provider paid by it (403
+        otherwise). The `lockVersion`
         is the one they reviewed, so a change since is a 409 `concurrent-change`; a batch not
         PENDING_APPROVAL is a 409 `payout-state-conflict`. 422 codes: `/note` `note_required` (a
         rejection needs a note).
@@ -1480,6 +1565,61 @@ paths:
           $ref: '#/components/responses/PayoutConflict'
         '422':
           $ref: '#/components/responses/PayoutInvalidInput'
+  /api/v1/admin/payout-batches/{batchId}/cancellation:
+    parameters:
+      - $ref: '#/components/parameters/PayoutBatchId'
+    post:
+      operationId: cancelAdminPayoutBatch
+      x-implementation: planned
+      tags: [ledger]
+      summary: "Cancel an approved bank-file batch that was never exported (staff)"
+      description: >-
+        APPROVED -cancel-> CANCELLED, with a note, for a batch on a BANK_FILE channel whose file was
+        never exported (file header, PAYOUT BATCH STATES): every item PENDING -cancel-> CANCELLED and
+        every earning in it IN_PAYOUT -payout-failed-> AVAILABLE (reason code
+        `payout-batch-cancelled`), in one transaction. Audited. Any other batch, or one already
+        exported, is a 409 `payout-state-conflict`: a transfer batch starts when it is approved, and
+        an exported file may already be at the bank. Staff: `ledger.pay-payout-batches` and
+        `ledger.view-payouts` in the market named by `X-Market`. 422 codes: `/note` `note_required`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPayoutBatchCancellationInput'
+            example:
+              lockVersion: 1
+              note: The bank's upload portal is closed this week; the batch will be created again.
+      responses:
+        '200':
+          description: The cancelled batch.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPayoutBatch'
+              examples:
+                cancelled:
+                  $ref: '#/components/examples/AdminPayoutBatchCancelled'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/PayoutConflict'
+        '422':
+          $ref: '#/components/responses/PayoutInvalidInput'
   /api/v1/admin/payout-batches/{batchId}/bank-file:
     parameters:
       - $ref: '#/components/parameters/PayoutBatchId'
@@ -1490,12 +1630,17 @@ paths:
       summary: "Export an approved batch's bank file (staff)"
       description: >-
         The bank file of an APPROVED or PROCESSING batch on a BANK_FILE channel, in the format the
-        market sets for the channel (file header, THE BANK FILE; P1.F2-C Q5: ILLUSTRATIVE CSV). The first
-        export starts the batch (APPROVED -start-> PROCESSING) and makes every PENDING item SENT,
-        and raises `lockVersion`; a later export, while PROCESSING, returns the same items again and
-        changes nothing. The file holds full account numbers and names: it is answered with
-        `Cache-Control: no-store`, never stored by the API, and every export is audited without its
-        content (EXPORT). A batch on another kind of channel, or in another state, is a 409
+        market sets for the channel (file header, THE BANK FILE; P1.F2-C Q5: ILLUSTRATIVE CSV, with the
+        batch's reference on every line). The first export starts the batch (APPROVED -start->
+        PROCESSING), makes every PENDING item SENT, records `exportedBy` and `exportedAt`, and raises
+        `lockVersion`. A RE-EXPORT, for a lost download, is allowed only to `exportedBy` (403
+        otherwise), holds only the items still SENT and changes nothing; once a result has been
+        applied to any item of the batch it is a 409 `payout-state-conflict`, so a file that could
+        pay an item twice is never produced. The exporter is never the batch's maker (403; file
+        header, SEPARATION OF DUTIES). The file holds full account numbers and names: it is answered
+        with `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, as `text/csv;
+        charset=utf-8`, never stored by the API, and every export is audited with the file's SHA-256,
+        never its content (EXPORT). A batch on another kind of channel, or in another state, is a 409
         `payout-state-conflict`; a stale `lockVersion` a 409 `concurrent-change`. Staff:
         `ledger.pay-payout-batches` and `ledger.view-payouts` in the market named by `X-Market`.
       security:
@@ -1513,7 +1658,7 @@ paths:
               lockVersion: 1
       responses:
         '200':
-          description: The bank file.
+          description: "The bank file, as `text/csv; charset=utf-8`."
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
@@ -1522,6 +1667,11 @@ paths:
               schema:
                 type: string
                 const: no-store
+            X-Content-Type-Options:
+              description: Always `nosniff`.
+              schema:
+                type: string
+                const: nosniff
             Content-Disposition:
               description: An attachment named after the batch's reference, for example `attachment; filename="PB-9T3W-5X1Z.csv"`.
               schema:
@@ -1531,8 +1681,8 @@ paths:
               schema:
                 type: string
               example: |
-                reference,account_name,account_number,institution_code,amount,currency
-                PO-6J4L-8P0S,Example Provider Three,000000000000,example-bank,530.00,XTS
+                batch_reference,reference,account_name,account_number,institution_code,amount,currency
+                PB-9T3W-5X1Z,PO-6J4L-8P0S,Example Provider Three,000000000000,example-bank,530.00,XTS
         '400':
           $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
@@ -1553,12 +1703,17 @@ paths:
       summary: "Upload the bank's result for a batch (staff)"
       description: >-
         The bank's result file for a PROCESSING batch on a BANK_FILE channel, in the result format
-        the market sets (file header, THE BANK FILE, RESULTS; P1.F2-C Q5). Each line names a SENT item by
-        its `reference`: PAID applies SENT -confirm-paid-> PAID (its earnings PAID, its tips paid
+        the market sets (file header, THE BANK FILE, RESULTS; P1.F2-C Q5). Each line names a SENT item
+        by its `reference`: PAID applies SENT -confirm-paid-> PAID (its earnings PAID, its tips paid
         out); FAILED applies SENT -fail-> FAILED (its earnings AVAILABLE again, its tips owed
-        again). Applied as a whole or not at all; a line for an item already final with the same
-        outcome is skipped, so the same file twice changes nothing. The batch is COMPLETED when its
-        last item is final. Not approved by a second person (P1.F2-C Q7); audited without the file's
+        again). Applied as a whole or not at all. A partial file is allowed: items it does not list
+        stay SENT for a later upload. A line for an item already final with the same outcome is
+        skipped, so the same file twice changes nothing; a return the bank reports for a PAID item is
+        an `outcome_conflict`, so finance removes that line and records it as a reconciliation
+        exception (P1.D4, P1.F2-C Q9). The batch is COMPLETED when its last item is final. The
+        uploader is never the batch's `exportedBy` (403; SEPARATION OF DUTIES, Design §9.2 "manual
+        changes to payment status", P1.F2-C Q7). Records `resultsUploadedBy` and
+        `resultsUploadedAt`, and is audited with the SHA-256 of the uploaded content, never the
         content. A batch on another kind of channel, or not PROCESSING, is a 409
         `payout-state-conflict`. Staff: `ledger.pay-payout-batches` and `ledger.view-payouts` in the
         market named by `X-Market`. 422 codes, at `/content`: `unreadable_file` (not the market's
@@ -1647,39 +1802,41 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
-  /api/v1/payouts/webhooks/{adapter}/{marketCode}:
+  /api/v1/payouts/webhooks/{channelCode}/{marketCode}:
     post:
       operationId: receivePayoutWebhook
       x-implementation: planned
       tags: [ledger]
-      summary: Receive a payout adapter's webhook
+      summary: Receive a payout channel's webhook
       description: >-
         Where a payout channel's adapter sends the results of its transfers (file header,
-        RECONCILIATION; Design §10.2, §15.8). Public: the adapter's signature authenticates the
-        request instead of an access token. It follows billing's `receivePaymentWebhook` in every
-        check and answer (its description has them, in order): 415, 404 for a market that does not
-        use the adapter in an ENABLED payout channel, 413, 401 for a bad signature or a replay, 400,
-        and 409 for an event ID used for another market. The body and signature header are the
-        adapter's own; the fake payout adapter (local development and tests only) signs as the fake
-        gateway does (`Fake-Signature`), with the market's payout signing secret. The request is
-        answered 204 once it is stored in the webhook inbox (source `payout:<adapter>`, account
-        fields redacted), and is processed later. An event is only told, never proof: processing
-        asks the adapter, server-side, for the transfer's status before an item becomes PAID or
-        FAILED, and an event for an item already final changes nothing.
+        RECONCILIATION, THE WEBHOOK'S SECRET; Design §10.2, §15.8). Public: the signature, checked
+        with the channel's webhook signing secret, authenticates the request instead of an access
+        token. It follows billing's `receivePaymentWebhook` in every check and answer (its
+        description has them, in order): 415, 404 for a market that has no payout channel with this
+        code (ENABLED or not, so results of transfers already on their way are never lost), 413, 401
+        for a bad signature or a replay, 400, and 409 for an event ID used for another market. The
+        body and signature header are the adapter's own; the fake payout adapter (local development
+        and tests only) signs as the fake gateway does (`Fake-Signature`). The request is answered
+        204 once it is stored in the webhook inbox (source `payout:<channelCode>`, account fields
+        redacted), and is processed later. An event is only told, never proof: processing runs the
+        status check, which asks the adapter, server-side, for the transfer and applies a result only
+        if its amount, currency and reference match the item; an event for an item already final, or
+        one still PENDING, changes nothing (RECONCILIATION).
       security: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
-        - name: adapter
+        - name: channelCode
           in: path
           required: true
-          description: The payout adapter's code. `fake` is the fake payout adapter, configured in local development and tests only.
+          description: The code of the market's payout channel (`payouts` settings) the event is for.
           schema:
-            type: string
-            enum: [fake]
+            $ref: './markets.yaml#/components/schemas/SettingCode'
+          example: wallet-payouts
         - name: marketCode
           in: path
           required: true
-          description: Code of the market the webhook is for (ISO 3166-1 alpha-2), whose payout signing secret verifies it.
+          description: Code of the market the webhook is for (ISO 3166-1 alpha-2).
           schema:
             type: string
             pattern: '^[A-Z]{2}$'
@@ -2389,8 +2546,9 @@ components:
     PayoutInstitution:
       type: object
       description: >-
-        A bank or wallet provider the channel's adapter pays to, as the adapter lists it. `name` is
-        the institution's own name, not translated.
+        A bank or wallet provider the channel pays to, from the ledger's `payoutInstitutions`
+        setting (ILLUSTRATIVE: none configured). `name` is the institution's own name, not
+        translated.
       required: [code, name]
       additionalProperties: false
       properties:
@@ -2406,8 +2564,9 @@ components:
       type: object
       description: >-
         One of the market's ENABLED payout channels, as a provider chooses it (markets.yaml
-        `payouts` settings). `institutionRequired`: a payout method on it must name one of
-        `institutions`. Never the adapter or its credentials.
+        `payouts` settings). `institutions` come from the ledger's `payoutInstitutions` setting
+        (file header, INSTITUTIONS); `institutionRequired` is true when there are any, and a payout
+        method on the channel must then name one. Never the adapter or its credentials.
       required: [code, kind, names, institutionRequired, institutions]
       additionalProperties: false
       properties:
@@ -2439,7 +2598,8 @@ components:
     PayoutMethodStatus:
       type: string
       description: >-
-        ACTIVE: where the provider's payouts go, at most one per provider in a market. REPLACED:
+        ACTIVE: where the provider's payouts go from `usableFrom` on, at most one per provider in a
+        market. REPLACED:
         replaced by a newer method; final (file header, PAYOUT METHOD STATES).
       enum: [ACTIVE, REPLACED]
     AccountNumberEnding:
@@ -2454,7 +2614,7 @@ components:
       description: >-
         A provider's payout method, masked. The provider sees their own; staff with
         `ledger.view-payouts` see the same (and `providerId`).
-      required: [id, providerId, status, channelCode, channelKind, accountName, accountNumberEnding, createdAt]
+      required: [id, providerId, status, channelCode, channelKind, accountName, accountNumberEnding, createdAt, usableFrom]
       additionalProperties: false
       properties:
         id:
@@ -2483,6 +2643,12 @@ components:
         createdAt:
           type: string
           format: date-time
+        usableFrom:
+          type: string
+          format: date-time
+          description: >-
+            `createdAt + payoutMethodCoolingOff` (file header, COOLING-OFF; P1.F2-C Q6, ILLUSTRATIVE
+            P3D). Before it, the provider is left out of batches and their earnings stay AVAILABLE.
         replacedAt:
           type: string
           format: date-time
@@ -2517,29 +2683,36 @@ components:
           type: string
           minLength: 1
           maxLength: 100
-          description: The account holder's name, as the bank or wallet has it.
+          pattern: '^[^=+@\t\r\n-]'
+          description: >-
+            The account holder's name, as the bank or wallet has it. It goes into bank files, so it
+            may not start with `=`, `+`, `-`, `@`, a tab or a carriage return (422 `invalid`).
         accountNumber:
           type: string
           writeOnly: true
-          pattern: '^[A-Za-z0-9+]{4,34}$'
+          pattern: '^[+]?[A-Za-z0-9]{6,34}$'
           description: >-
-            The wallet's phone number or the bank account number, without spaces. The channel's
-            adapter checks its format (422 `invalid`).
+            The wallet's phone number or the bank account number, without spaces: 6 to 34 letters
+            and digits, so its last four characters never show all of it. A leading `+` is allowed
+            only on a MOBILE_MONEY channel (422 `invalid`). The channel's adapter checks its format
+            (422 `invalid`).
     PayoutBatchStatus:
       type: string
       description: >-
         The batch's state (file header, PAYOUT BATCH STATES). PENDING_APPROVAL: waiting for a
         checker. APPROVED: approved, not started. PROCESSING: transfers requested or the bank file
         exported, waiting for results. COMPLETED: every item PAID or FAILED; final. REJECTED:
-        rejected by the checker, every item CANCELLED; final.
-      enum: [PENDING_APPROVAL, APPROVED, PROCESSING, COMPLETED, REJECTED]
+        rejected by the checker, every item CANCELLED; final. CANCELLED: an approved BANK_FILE batch
+        cancelled before its file was exported, every item CANCELLED; final.
+      enum: [PENDING_APPROVAL, APPROVED, PROCESSING, COMPLETED, REJECTED, CANCELLED]
     PayoutItemStatus:
       type: string
       description: >-
         The payout item's state (file header, PAYOUT ITEM STATES). PENDING: in a batch, not sent.
-        SENT: on its way, waiting for the result. PAID: confirmed paid; final. FAILED: not paid, its
-        earnings AVAILABLE again and its tips owed again; final. CANCELLED: its batch was rejected,
-        likewise; final.
+        SENT: committed for sending (its dispatch record committed, or in the exported bank file),
+        waiting for the result. PAID: confirmed paid; final. FAILED: confirmed not paid, its
+        earnings AVAILABLE again and its tips owed again; final. CANCELLED: its batch was rejected
+        or cancelled before anything was sent, likewise; final.
       enum: [PENDING, SENT, PAID, FAILED, CANCELLED]
     PayoutFailureCode:
       type: string
@@ -2660,11 +2833,14 @@ components:
           $ref: './shared.yaml#/components/schemas/MoneyAmount'
         earningIds:
           type: array
+          maxItems: 1000
+          description: At most 1,000 (an ILLUSTRATIVE API limit; file header, CREATING A BATCH).
           items:
             type: string
             format: uuid
         tipShareIds:
           type: array
+          maxItems: 1000
           items:
             type: string
             format: uuid
@@ -2771,6 +2947,32 @@ components:
         decisionNote:
           type: string
           description: The checker's note; required for a rejection. Kept on the batch, never in the AuditLog.
+        cancelledBy:
+          type: string
+          format: uuid
+          description: For CANCELLED, who cancelled it.
+        cancelledAt:
+          type: string
+          format: date-time
+        cancellationNote:
+          type: string
+          description: For CANCELLED, the note. Kept on the batch, never in the AuditLog.
+        exportedBy:
+          type: string
+          format: uuid
+          description: >-
+            For BANK_FILE, who first exported the file; never the maker, and the only one who may
+            export it again (file header, EXPORT).
+        exportedAt:
+          type: string
+          format: date-time
+        resultsUploadedBy:
+          type: string
+          format: uuid
+          description: For BANK_FILE, who uploaded the latest bank result; never `exportedBy`.
+        resultsUploadedAt:
+          type: string
+          format: date-time
         startedAt:
           type: string
           format: date-time
@@ -2831,6 +3033,18 @@ components:
       properties:
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminPayoutBatchCancellationInput:
+      type: object
+      required: [lockVersion, note]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Why the batch is cancelled. Never contact, health or payment details.
     AdminPayoutBankResultsInput:
       type: object
       required: [lockVersion, content]
@@ -2844,8 +3058,9 @@ components:
           maxLength: 1000000
           description: >-
             The bank's result file, as text, in the market's result format (file header, THE BANK
-            FILE; P1.F2-C Q5). Never stored whole or logged: the ledger keeps each item's outcome and bank
-            reference.
+            FILE; P1.F2-C Q5), at most 1,000,000 characters (an ILLUSTRATIVE API limit). It may list
+            only some of the batch's items. Never stored whole or logged: the ledger keeps each
+            item's outcome and bank reference, and the AuditLog the content's SHA-256.
     FakePayoutWebhookEvent:
       type: object
       description: >-
@@ -3433,6 +3648,7 @@ components:
         accountName: Example Provider
         accountNumberEnding: '0000'
         createdAt: '2026-12-28T08:00:00Z'
+        usableFrom: '2026-12-31T08:00:00Z'
     MyPayoutMethodList:
       summary: The active method and the one it replaced (fake)
       value:
@@ -3445,6 +3661,7 @@ components:
             accountName: Example Provider
             accountNumberEnding: '0000'
             createdAt: '2026-12-28T08:00:00Z'
+            usableFrom: '2026-12-31T08:00:00Z'
           - id: 0194a1b2-0000-7c00-8d00-00000000aa01
             providerId: 0194a1b2-0000-7c00-8d00-000000000b01
             status: REPLACED
@@ -3454,6 +3671,7 @@ components:
             accountName: Example Provider
             accountNumberEnding: '0001'
             createdAt: '2026-10-01T08:00:00Z'
+            usableFrom: '2026-10-04T08:00:00Z'
             replacedAt: '2026-12-28T08:00:00Z'
     MyPayoutList:
       summary: A paid payout and an earlier failed one (illustrative amounts)
@@ -3611,6 +3829,10 @@ components:
         decidedBy: 0194a1b2-0000-7c00-8d00-000000000503
         decidedAt: '2027-01-04T10:05:00Z'
         startedAt: '2027-01-04T11:00:00Z'
+        exportedBy: 0194a1b2-0000-7c00-8d00-000000000504
+        exportedAt: '2027-01-04T11:00:00Z'
+        resultsUploadedBy: 0194a1b2-0000-7c00-8d00-000000000505
+        resultsUploadedAt: '2027-01-06T09:30:00Z'
         completedAt: '2027-01-06T09:30:00Z'
         lockVersion: 3
         statusChangedAt: '2027-01-06T09:30:00Z'
@@ -3642,6 +3864,10 @@ components:
             decidedBy: 0194a1b2-0000-7c00-8d00-000000000503
             decidedAt: '2027-01-04T10:05:00Z'
             startedAt: '2027-01-04T11:00:00Z'
+            exportedBy: 0194a1b2-0000-7c00-8d00-000000000504
+            exportedAt: '2027-01-04T11:00:00Z'
+            resultsUploadedBy: 0194a1b2-0000-7c00-8d00-000000000505
+            resultsUploadedAt: '2027-01-06T09:30:00Z'
             completedAt: '2027-01-06T09:30:00Z'
             lockVersion: 3
             statusChangedAt: '2027-01-06T09:30:00Z'
@@ -3730,3 +3956,34 @@ components:
             createdAt: '2027-01-04T08:00:00Z'
             sentAt: '2027-01-04T10:00:06Z'
             statusChangedAt: '2027-01-04T10:00:06Z'
+    AdminPayoutBatchCancelled:
+      summary: An approved bank-file batch cancelled before its file was exported (illustrative amounts)
+      value:
+        id: 0194a1b2-0000-7c00-8d00-00000000ba03
+        reference: PB-1C5D-7E9F
+        status: CANCELLED
+        channelCode: bank-file
+        channelKind: BANK_FILE
+        periodEnd: '2026-12-31'
+        currency: XTS
+        itemCount: 1
+        total:
+          amount: '530.00'
+          currency: XTS
+        paidItemCount: 0
+        paid:
+          amount: '0.00'
+          currency: XTS
+        failedItemCount: 1
+        failed:
+          amount: '530.00'
+          currency: XTS
+        createdBy: 0194a1b2-0000-7c00-8d00-000000000502
+        createdAt: '2027-01-04T08:05:00Z'
+        decidedBy: 0194a1b2-0000-7c00-8d00-000000000503
+        decidedAt: '2027-01-04T10:05:00Z'
+        cancelledBy: 0194a1b2-0000-7c00-8d00-000000000504
+        cancelledAt: '2027-01-04T12:00:00Z'
+        cancellationNote: The bank's upload portal is closed this week; the batch will be created again.
+        lockVersion: 2
+        statusChangedAt: '2027-01-04T12:00:00Z'
