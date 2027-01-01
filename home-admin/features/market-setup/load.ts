@@ -5,6 +5,7 @@ import type {
   CoverageZone,
   Currency,
   GoLiveRequest,
+  GoLiveRequestList,
   IntegrationAdapter,
   Language,
   MarketPack,
@@ -51,10 +52,28 @@ export type MarketListState =
       readonly reference: { readonly currencies: readonly Currency[]; readonly languages: readonly Language[] } | null;
     };
 
+/** The most pages of go-live requests the market list reads; the rest would wait for paging. */
+export const GO_LIVE_REQUEST_PAGES = 20;
+
+/** Every page of the go-live requests, following `nextCursor` (at most GO_LIVE_REQUEST_PAGES). */
+export async function allGoLiveRequests(api: MarketSetupApi, query: { status?: GoLiveRequest["status"] }): Promise<ApiResult<GoLiveRequestList>> {
+  const first = await api.listGoLiveRequests(query);
+  if (!first.ok) return first;
+  const items = [...first.data.items];
+  let cursor = first.data.nextCursor;
+  for (let page = 1; cursor !== undefined && page < GO_LIVE_REQUEST_PAGES; page += 1) {
+    const next = await api.listGoLiveRequests({ ...query, cursor });
+    if (!next.ok) return next;
+    items.push(...next.data.items);
+    cursor = next.data.nextCursor;
+  }
+  return { ok: true, data: { items }, correlationId: first.correlationId };
+}
+
 export async function loadMarketList(api: MarketSetupApi, status: MarketStatus | undefined, canCreate: boolean): Promise<MarketListState> {
   const [markets, requests, currencies, languages] = await Promise.all([
     api.listMarkets(status),
-    api.listGoLiveRequests({ status: "PENDING" }),
+    allGoLiveRequests(api, { status: "PENDING" }),
     canCreate ? api.listCurrencies() : null,
     canCreate ? api.listLanguages() : null,
   ]);

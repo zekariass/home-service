@@ -100,11 +100,14 @@ class PromotionRecords {
 	 * not do: on an instance this transaction read before a concurrent change committed, Hibernate
 	 * compares the versions and throws an optimistic-lock failure instead of returning the row, so a
 	 * start racing a release would be answered as a concurrent change, not as the amount changed.
+	 * The persistence context is flushed first, so the refresh never discards a change this
+	 * transaction made; a row this transaction has already locked is not read again.
 	 */
 	static <T> @Nullable T lockFresh(EntityManager entityManager, Class<T> type, UUID id) {
 		MarketScope.require();
 		T entity = entityManager.find(type, id);
-		if (entity != null) {
+		if (entity != null && entityManager.getLockMode(entity) != LockModeType.PESSIMISTIC_WRITE) {
+			entityManager.flush();
 			entityManager.refresh(entity, LockModeType.PESSIMISTIC_WRITE);
 		}
 		return entity;

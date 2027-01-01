@@ -501,8 +501,8 @@
 # - Applying or removing a discount is refused while an attempt of the invoice is not final (a
 #   best-effort plain read of billing's published API).
 # - P1.Q1a added the `CreditNoteReason` value PROMOTION_CODE (with the Java enum) and changed
-#   `amountToPay` to what the invoice owes less its held discounts. SERVICE_CREDIT follows with the
-#   service credits of P1.Q1b.
+#   `amountToPay` to what the invoice owes less its held discounts. P1.Q1b-1 added SERVICE_CREDIT,
+#   the credit note a customer's service credit becomes at attempt start.
 # - A discount credit note never reverses or reduces a provider's earning (Design §6.8, §10.8): the
 #   platform funds it.
 #
@@ -3679,10 +3679,10 @@ components:
     CreditNoteReason:
       type: string
       description: >-
-        Why a credit note was issued. PROMOTION_CODE: a promotion code's discount, issued when a
-        payment attempt starts (promotions.yaml, ATTEMPT START ORDER); platform-funded, it never
-        lowers provider pay.
-      enum: [PARTIAL_REFUND, GOODWILL, PLACEMENT_GAP, CORRECTION, PROMOTION_CODE]
+        Why a credit note was issued. PROMOTION_CODE: a promotion code's discount; SERVICE_CREDIT:
+        the customer's service credit; both issued when a payment attempt starts (promotions.yaml,
+        ATTEMPT START ORDER), platform-funded, and never lowering provider pay.
+      enum: [PARTIAL_REFUND, GOODWILL, PLACEMENT_GAP, CORRECTION, PROMOTION_CODE, SERVICE_CREDIT]
     AdminInvoiceSummary:
       type: object
       description: >-

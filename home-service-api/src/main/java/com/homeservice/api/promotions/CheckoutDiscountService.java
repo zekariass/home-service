@@ -14,6 +14,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -26,9 +27,12 @@ import com.homeservice.api.billing.InvoiceView;
 import com.homeservice.api.promotions.persistence.InvoiceDiscountEntity;
 import com.homeservice.api.promotions.persistence.InvoiceDiscountRepository;
 import com.homeservice.api.promotions.persistence.PromotionCounters;
+import com.homeservice.api.promotions.persistence.PromotionCounters.GrantShare;
 import com.homeservice.api.promotions.persistence.PromotionCounters.LineShare;
 import com.homeservice.api.promotions.persistence.PromotionEntity;
 import com.homeservice.api.promotions.persistence.PromotionRepository;
+import com.homeservice.api.promotions.persistence.ServiceCreditGrantEntity;
+import com.homeservice.api.promotions.persistence.ServiceCreditGrantRepository;
 import com.homeservice.api.scheduling.agreement.AgreedServiceView;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.shared.market.MarketScope;
@@ -38,7 +42,14 @@ import com.homeservice.api.shared.timers.Timers;
 
 /**
  * The checkout's discount panel for the invoice's payer (promotions.yaml listMyInvoiceDiscounts,
- * applyMyPromotionCode, removeMyInvoiceDiscount; WHERE A DISCOUNT APPEARS, USAGE LIMITS).
+ * applyMyPromotionCode, applyMyServiceCredit, removeMyInvoiceDiscount; WHERE A DISCOUNT APPEARS,
+ * USAGE LIMITS, STACKING AND AMOUNTS).
+ * <p>
+ * <b>Credit after the code.</b> Service credit is calculated on what the invoice's codes leave. A
+ * credit hold reserves parts of the payer's grants, soonest expiry first (Q17); holding a code
+ * recalculates the invoice's credit hold in the same transaction (the old one released
+ * {@code REPLACED}, a new one held with the same {@code maximumAmount}), so credit always follows
+ * the code.
  * <p>
  * <b>Locks.</b> Applying and removing start at LOCK ORDER step 3 (the payer's credit account) and
  * never take a billing lock: whether an attempt of the invoice is under way is a plain read through
@@ -46,7 +57,8 @@ import com.homeservice.api.shared.timers.Timers;
  * by one conditional UPDATE of its counter and then of the customer's (step 4), so no ordering of
  * concurrent checkouts exceeds a limit. Applying first releases the invoice's holds that are no
  * longer valid, in a transaction of its own (they take step 4 and 5 locks of other codes, which
- * must not come before the new code's step 4). Reading the panel releases nothing.
+ * must not come before the new code's step 4). Reading the panel releases nothing. A credit hold
+ * locks the grants it reserves after its discount row (step 5, in ascending grant ID).
  * <p>
  * <b>Market scope.</b> Every method works in the caller's market and needs one. Outside any
  * transaction: each method runs its own.
@@ -80,6 +92,10 @@ public class CheckoutDiscountService {
 
 	private final Timers timers;
 
+	private final ServiceCreditGrantRepository grants;
+
+	private final CreditReservations reservations;
+
 	private final TransactionTemplate transactions;
 
 	private final TransactionTemplate readOnly;
@@ -87,6 +103,7 @@ public class CheckoutDiscountService {
 	CheckoutDiscountService(InvoiceService invoices, CheckoutService checkout, AgreementService agreements,
 			InvoiceDiscountRepository discounts, PromotionRepository promotions, PromotionCounters counters,
 			DiscountChecks checks, DiscountReleases releases, PromotionRecords records, Timers timers,
+			ServiceCreditGrantRepository grants, CreditReservations reservations,
 			PlatformTransactionManager transactionManager) {
 		this.invoices = invoices;
 		this.checkout = checkout;
@@ -98,12 +115,17 @@ public class CheckoutDiscountService {
 		this.releases = releases;
 		this.records = records;
 		this.timers = timers;
+		this.grants = grants;
+		this.reservations = reservations;
 		this.transactions = new TransactionTemplate(transactionManager);
 		this.readOnly = new TransactionTemplate(transactionManager);
 		this.readOnly.setReadOnly(true);
 	}
 
-	/** The outcome of applying a code: the panel, and whether a hold was created (201) or not (200). */
+	/**
+	 * The outcome of applying a code or credit: the panel, and whether a hold was created (201) or not
+	 * (200: the code was already held or applied, or the credit hold was recalculated).
+	 */
 	public record AppliedCode(InvoiceDiscountsView panel, boolean created) {
 
 	}
@@ -133,8 +155,7 @@ public class CheckoutDiscountService {
 		this.readOnly.executeWithoutResult(status -> payersInvoice(invoiceId, customerId));
 		Optional<PromotionsProperties.Market> market = this.checks.market();
 		if (market.isEmpty()) {
-			// OPEN-QUESTION (P1.Q0-C, Q9; https://github.com/zekariass/home-service/pull/98): a market
-			// without promotions settings takes no codes; one answer for every code.
+			// A market without promotions settings takes no codes; one answer for every code.
 			throw PromotionInvalidInputException.code(PromotionInvalidInputException.CODE_NOT_FOUND);
 		}
 		countAttempt(customerId, market.get());
@@ -150,6 +171,39 @@ public class CheckoutDiscountService {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Holds service credit on the invoice: the lowest of the credit available, {@code maximum} when
+	 * sent, and what the discountable lines still owe after the invoice's codes, never below
+	 * {@code minimumAmountToPay} (STACKING AND AMOUNTS). One credit discount per invoice: a HELD one is
+	 * replaced by the new calculation (released {@code REPLACED}); an APPLIED one cannot be.
+	 * <p>
+	 * Credit is used on top of the invoice's code, after it (Q3, decided with D13). When the
+	 * invoice's credit is already APPLIED (an attempt started and failed), the answer is 409
+	 * {@code promotion-state-conflict} and nothing changes.
+	 * @param maximum the most the customer wants to use, if they said
+	 * @throws PromotionInvalidInputException {@code invalid} at {@code /maximumAmount};
+	 * {@code no_credit_available}, {@code nothing_to_discount} or {@code credit_not_with_code} at
+	 * {@code /}
+	 * @throws PromotionCheckoutLockedException if the invoice cannot take a discount now
+	 * @throws PromotionStateConflictException if the invoice's credit is APPLIED
+	 */
+	public AppliedCode applyCredit(UUID invoiceId, UUID customerId, @Nullable Money maximum) {
+		MarketScope.require();
+		InvoiceView read = Objects.requireNonNull(this.readOnly.execute(status -> payersInvoice(invoiceId, customerId)));
+		if (maximum != null && (!maximum.currency().equals(read.currency()) || !maximum.isPositive()
+				|| !maximum.isAlignedTo(this.records.currency(read.currency())))) {
+			throw new PromotionInvalidInputException("/maximumAmount", PromotionInvalidInputException.INVALID);
+		}
+		Optional<PromotionsProperties.Market> market = this.checks.market();
+		if (market.isEmpty()) {
+			// A market without promotions settings takes no credit.
+			throw PromotionInvalidInputException.credit(PromotionInvalidInputException.NO_CREDIT_AVAILABLE);
+		}
+		this.transactions.executeWithoutResult(status -> releaseInvalidHolds(invoiceId));
+		return Objects.requireNonNull(this.transactions
+			.execute(status -> holdCredit(payersInvoice(invoiceId, customerId), customerId, maximum, market.get())));
 	}
 
 	/**
@@ -216,8 +270,10 @@ public class CheckoutDiscountService {
 			PromotionEntity promotion = (promotionId == null) ? null : byId.get(promotionId);
 			DiscountReleaseReason reason = !DiscountChecks.discountable(invoice) ? DiscountReleaseReason.INVOICE_CLOSED
 					: !now.isBefore(discount.getHeldUntil()) ? DiscountReleaseReason.HOLD_EXPIRED
-							: (promotion == null || !DiscountChecks.usable(promotion, now))
-									? DiscountReleaseReason.PROMOTION_NOT_ACTIVE : DiscountReleaseReason.REPLACED;
+							: (discount.getKind() == InvoiceDiscountKind.SERVICE_CREDIT)
+									? DiscountReleaseReason.CREDIT_UNAVAILABLE
+									: (promotion == null || !DiscountChecks.usable(promotion, now))
+											? DiscountReleaseReason.PROMOTION_NOT_ACTIVE : DiscountReleaseReason.REPLACED;
 			invalid.computeIfAbsent(reason, key -> new ArrayList<>()).add(discount.id());
 		}
 		// One release per reason; each takes its locks in order and holds them to the end.
@@ -273,12 +329,11 @@ public class CheckoutDiscountService {
 			.isEmpty()) {
 			throw PromotionInvalidInputException.code(PromotionInvalidInputException.SERVICE_NOT_ELIGIBLE);
 		}
-		Map<UUID, List<LineShare>> lines = this.counters.linesOf(current.stream().map(InvoiceDiscountEntity::id).toList());
-		List<DiscountRules.OtherDiscount> others = current.stream()
-			.sorted(Comparator.comparing(InvoiceDiscountEntity::id))
-			.map(discount -> new DiscountRules.OtherDiscount(discount.getAmount(),
-					discount.getStatus() == InvoiceDiscountStatus.APPLIED, lines.getOrDefault(discount.id(), List.of())))
-			.toList();
+		// Credit applies after the code: a HELD credit discount is not before it (it is recalculated below).
+		List<DiscountRules.OtherDiscount> others = othersOf(current.stream()
+			.filter(discount -> discount.getStatus() == InvoiceDiscountStatus.APPLIED
+					|| discount.getKind() == InvoiceDiscountKind.PROMOTION_CODE)
+			.toList());
 		DiscountRules.Outcome outcome = DiscountRules.calculate(invoice, DiscountChecks.terms(promotion), others, settings);
 		if (outcome instanceof DiscountRules.Refused refused) {
 			throw PromotionInvalidInputException.code(refused.code());
@@ -299,10 +354,146 @@ public class CheckoutDiscountService {
 				now.plus(market.discountHold())));
 		this.counters.insertLines(discount.id(), invoice.currency(), calculated.shares(), now);
 		this.timers.schedule(DiscountHoldExpiry.timer(discount));
+		// The invoice's credit hold, recalculated after the new code (its own steps 5 and 7).
+		Optional<InvoiceDiscountEntity> credit = current.stream()
+			.filter(held -> held.getKind() == InvoiceDiscountKind.SERVICE_CREDIT
+					&& held.getStatus() == InvoiceDiscountStatus.HELD)
+			.findFirst();
+		if (credit.isPresent()) {
+			recalculateCredit(invoice, customerId, credit.get(), market);
+		}
 		// Step 7.
 		this.records.recordCreated(InvoiceDiscountLifecycle.RECORD_TYPE, discount.id(), InvoiceDiscountStatus.HELD,
 				InvoiceDiscountLifecycle.HELD_EVENT, Actor.customer(customerId.toString()), PromotionRecords.CUSTOMER_SOURCE);
 		return new AppliedCode(panelOf(invoice), true);
+	}
+
+	/**
+	 * Replaces the invoice's credit hold after a code was held: released {@code REPLACED}, then held
+	 * again with the same {@code maximumAmount} on what the codes now leave, unless nothing is left
+	 * for it (or credit no longer combines with a code), in which case it stays released.
+	 */
+	private void recalculateCredit(InvoiceView invoice, UUID customerId, InvoiceDiscountEntity credit,
+			PromotionsProperties.Market market) {
+		Money maximum = credit.getRequestedMaximum();
+		this.releases.release(List.of(credit.id()), DiscountReleaseReason.REPLACED, InvoiceDiscountLifecycle.Event.INVALIDATE,
+				PromotionRecords.system());
+		try {
+			placeCredit(invoice, customerId, maximum, market);
+		}
+		catch (PromotionInvalidInputException nothingLeft) {
+			// Refused before anything was written: the credit stays released.
+		}
+	}
+
+	private AppliedCode holdCredit(InvoiceView invoice, UUID customerId, @Nullable Money maximum,
+			PromotionsProperties.Market market) {
+		// Step 3: the payer's credit account, then the plain-read checks.
+		this.counters.lockCreditAccount(customerId, invoice.currency(), this.records.now());
+		requireAcceptsChanges(invoice);
+		if (businessInvoice(invoice)) {
+			// PR #101: an invoice of a business account takes no discount (Q4, Q14).
+			throw PromotionInvalidInputException.credit(PromotionInvalidInputException.NOTHING_TO_DISCOUNT);
+		}
+		List<InvoiceDiscountEntity> onInvoice = this.discounts.findByInvoiceIdAndStatusInOrderByIdAsc(invoice.id(),
+				ON_INVOICE);
+		if (onInvoice.stream()
+			.anyMatch(discount -> discount.getKind() == InvoiceDiscountKind.SERVICE_CREDIT
+					&& discount.getStatus() == InvoiceDiscountStatus.APPLIED)) {
+			throw new PromotionStateConflictException("the service credit of invoice " + invoice.id() + " is APPLIED");
+		}
+		Optional<InvoiceDiscountEntity> previous = onInvoice.stream()
+			.filter(discount -> discount.getKind() == InvoiceDiscountKind.SERVICE_CREDIT)
+			.findFirst();
+		if (previous.isPresent()) {
+			// Replaced by the new calculation; a refusal below rolls the release back.
+			this.releases.release(List.of(previous.get().id()), DiscountReleaseReason.REPLACED,
+					InvoiceDiscountLifecycle.Event.INVALIDATE, PromotionRecords.system());
+		}
+		placeCredit(invoice, customerId, maximum, market);
+		return new AppliedCode(panelOf(invoice), previous.isEmpty());
+	}
+
+	/**
+	 * Holds credit on the invoice after its codes: the calculation, then the new discount, its split,
+	 * its reservations of the grants (soonest expiry first, each grant locked in ascending ID after
+	 * the discount, step 5), its hold timer and its history (step 7). The caller holds the payer's
+	 * credit account and has released the invoice's previous credit hold.
+	 * @throws PromotionInvalidInputException at {@code /}, before anything is written
+	 */
+	private void placeCredit(InvoiceView invoice, UUID customerId, @Nullable Money maximum,
+			PromotionsProperties.Market market) {
+		Instant now = this.records.now();
+		DiscountRules.Settings settings = this.checks.settings(invoice)
+			.orElseThrow(() -> PromotionInvalidInputException.credit(PromotionInvalidInputException.NO_CREDIT_AVAILABLE));
+		List<InvoiceDiscountEntity> onInvoice = this.discounts.findByInvoiceIdAndStatusInOrderByIdAsc(invoice.id(),
+				ON_INVOICE);
+		Map<UUID, PromotionEntity> byId = promotionsOf(onInvoice);
+		List<InvoiceDiscountEntity> valid = validHolds(invoice, onInvoice, byId, now);
+		List<InvoiceDiscountEntity> before = onInvoice.stream()
+			.filter(discount -> discount.getStatus() == InvoiceDiscountStatus.APPLIED || valid.contains(discount))
+			.toList();
+		if (!market.creditWithCode()
+				&& before.stream().anyMatch(discount -> discount.getKind() == InvoiceDiscountKind.PROMOTION_CODE)) {
+			throw PromotionInvalidInputException.credit(PromotionInvalidInputException.CREDIT_NOT_WITH_CODE);
+		}
+		List<ServiceCreditGrantEntity> spendable = this.grants.findSpendable(customerId, invoice.currency(), now);
+		Money available = spendable.stream()
+			.map(ServiceCreditGrantEntity::available)
+			.reduce(Money.zero(invoice.currency()), Money::plus);
+		DiscountRules.Outcome outcome = DiscountRules.calculateCredit(invoice, othersOf(before), settings, available,
+				maximum);
+		if (outcome instanceof DiscountRules.Refused refused) {
+			throw PromotionInvalidInputException.credit(refused.code());
+		}
+		DiscountRules.Discount calculated = (DiscountRules.Discount) outcome;
+		List<GrantShare> shares = soonestFirst(spendable, calculated.amount());
+		// Step 5: the new discount, its split, its reservations and its hold timer.
+		InvoiceDiscountEntity discount = this.discounts.saveAndFlush(InvoiceDiscountEntity.credit(invoice.id(),
+				customerId, calculated.amount(), settings.currency(), calculated.cappedBy(),
+				now.plus(market.discountHold()), maximum));
+		this.counters.insertLines(discount.id(), invoice.currency(), calculated.shares(), now);
+		this.reservations.reserve(discount, shares, now);
+		this.timers.schedule(DiscountHoldExpiry.timer(discount));
+		this.discounts.flush();
+		// Step 7.
+		this.records.recordCreated(InvoiceDiscountLifecycle.RECORD_TYPE, discount.id(), InvoiceDiscountStatus.HELD,
+				InvoiceDiscountLifecycle.HELD_EVENT, Actor.customer(customerId.toString()), PromotionRecords.CUSTOMER_SOURCE);
+	}
+
+	/**
+	 * The parts of the grants that make up the amount: soonest expiry first, then the oldest grant
+	 * (the order {@code findSpendable} returns), each at most what it has not held (Q17).
+	 */
+	static List<GrantShare> soonestFirst(List<ServiceCreditGrantEntity> spendable, Money amount) {
+		List<GrantShare> shares = new ArrayList<>();
+		Money rest = amount;
+		for (ServiceCreditGrantEntity grant : spendable) {
+			if (!rest.isPositive()) {
+				break;
+			}
+			Money available = grant.available();
+			if (!available.isPositive()) {
+				continue;
+			}
+			Money part = available.isLessThan(rest) ? available : rest;
+			shares.add(new GrantShare(grant.id(), part.amount()));
+			rest = rest.minus(part);
+		}
+		if (rest.isPositive()) {
+			throw new IllegalStateException("The spendable grants do not cover the credit calculated");
+		}
+		return shares;
+	}
+
+	/** The discounts as the calculation's others, in ID order, with their line shares. */
+	private List<DiscountRules.OtherDiscount> othersOf(List<InvoiceDiscountEntity> before) {
+		Map<UUID, List<LineShare>> lines = this.counters.linesOf(before.stream().map(InvoiceDiscountEntity::id).toList());
+		return before.stream()
+			.sorted(Comparator.comparing(InvoiceDiscountEntity::id))
+			.map(discount -> new DiscountRules.OtherDiscount(discount.getAmount(),
+					discount.getStatus() == InvoiceDiscountStatus.APPLIED, lines.getOrDefault(discount.id(), List.of())))
+			.toList();
 	}
 
 	/** A hold of the code being applied lapsed between the release and the hold: retried. */
@@ -327,16 +518,39 @@ public class CheckoutDiscountService {
 			.sorted(Comparator.comparing(InvoiceDiscountEntity::id))
 			.toList();
 		Money held = DiscountChecks.total(invoice, valid);
-		boolean canApplyCode = this.checks.market()
+		Optional<PromotionsProperties.Market> takesChanges = this.checks.market()
 			.filter(market -> DiscountChecks.discountable(invoice))
+			.filter(market -> !businessInvoice(invoice))
+			.filter(market -> this.checkout.acceptsDiscountChanges(invoice.id()));
+		boolean canApplyCode = takesChanges
 			.filter(market -> shown.stream().filter(discount -> discount.getKind() == InvoiceDiscountKind.PROMOTION_CODE)
 				.count() < market.codesPerInvoice())
-			.filter(market -> !businessInvoice(invoice))
-			.filter(market -> this.checkout.acceptsDiscountChanges(invoice.id()))
 			.isPresent();
+		Money creditAvailable = this.grants.findSpendable(invoice.payerCustomerId(), invoice.currency(), now)
+			.stream()
+			.map(ServiceCreditGrantEntity::available)
+			.reduce(Money.zero(invoice.currency()), Money::plus);
+		boolean creditHeld = shown.stream()
+			.anyMatch(discount -> discount.getKind() == InvoiceDiscountKind.SERVICE_CREDIT
+					&& discount.getStatus() == InvoiceDiscountStatus.HELD);
+		boolean canUseCredit = takesChanges
+			.filter(market -> creditAvailable.isPositive() || creditHeld)
+			.filter(market -> shown.stream()
+				.noneMatch(discount -> discount.getKind() == InvoiceDiscountKind.SERVICE_CREDIT
+						&& discount.getStatus() == InvoiceDiscountStatus.APPLIED))
+			.filter(market -> market.creditWithCode()
+					|| shown.stream().noneMatch(discount -> discount.getKind() == InvoiceDiscountKind.PROMOTION_CODE))
+			.isPresent();
+		Map<UUID, List<GrantShare>> reserved = this.counters.grantsOf(shown.stream()
+			.filter(discount -> discount.getKind() == InvoiceDiscountKind.SERVICE_CREDIT)
+			.map(InvoiceDiscountEntity::id)
+			.toList());
 		return new InvoiceDiscountsView(invoice.id(), invoice.balance(), held, invoice.balance().minus(held),
-				shown.stream().map(discount -> PromotionViews.discount(discount, byId)).toList(), null, canApplyCode,
-				false);
+				shown.stream()
+					.map(discount -> PromotionViews.discount(discount, byId,
+							reserved.getOrDefault(discount.id(), List.of()).stream().map(GrantShare::grantId).toList()))
+					.toList(),
+				creditAvailable.isPositive() ? creditAvailable : null, canApplyCode, canUseCredit);
 	}
 
 	// --- Helpers ---
@@ -366,8 +580,7 @@ public class CheckoutDiscountService {
 
 	private List<InvoiceDiscountEntity> validHolds(InvoiceView invoice, List<InvoiceDiscountEntity> onInvoice,
 			Map<UUID, PromotionEntity> byId, Instant now) {
-		return this.checks.validHolds(invoice, onInvoice, byId::get,
-				this.counters.linesOf(onInvoice.stream().map(InvoiceDiscountEntity::id).toList()), now);
+		return this.checks.validHolds(invoice, onInvoice, byId::get, now);
 	}
 
 	private Map<UUID, PromotionEntity> promotionsOf(List<InvoiceDiscountEntity> onInvoice) {

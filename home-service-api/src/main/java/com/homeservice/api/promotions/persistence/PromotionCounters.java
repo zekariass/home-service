@@ -40,12 +40,14 @@ public class PromotionCounters {
 	/**
 	 * Locks the customer's credit account in the currency, creating it on first use (LOCK ORDER
 	 * step 3). Every path that creates or changes one of the customer's discounts takes it first, so
-	 * two checkouts of one customer are serialised.
+	 * two checkouts of one customer are serialised. Every change to one of the customer's service
+	 * credit grants takes it too.
+	 * @return the account's ID
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
-	public void lockCreditAccount(UUID customerId, String currency, Instant now) {
+	public UUID lockCreditAccount(UUID customerId, String currency, Instant now) {
 		createCreditAccount(customerId, currency, now);
-		this.jdbc.sql("""
+		return this.jdbc.sql("""
 				select id from service_credit_accounts
 				where market_id = :marketId and customer_id = :customerId and currency = :currency
 				for update
@@ -275,6 +277,71 @@ public class PromotionCounters {
 			})
 			.list();
 		return lines;
+	}
+
+	// --- The grants a service credit discount reserves ---
+
+	/** How much of one grant a credit discount reserves (while HELD) or spent (once APPLIED). */
+	public record GrantShare(UUID grantId, BigDecimal amount) {
+
+	}
+
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void insertGrantShares(UUID discountId, String currency, List<GrantShare> shares, Instant now) {
+		UUID marketId = MarketScope.require();
+		for (GrantShare share : shares) {
+			this.jdbc.sql("""
+					insert into invoice_discount_grants (id, market_id, discount_id, grant_id, amount, amount_currency,
+					    created_at)
+					values (:id, :marketId, :discountId, :grantId, :amount, :currency, :now)
+					""")
+				.param("id", UuidV7.next())
+				.param("marketId", marketId)
+				.param("discountId", discountId)
+				.param("grantId", share.grantId())
+				.param("amount", share.amount())
+				.param("currency", currency)
+				.param("now", Timestamp.from(now))
+				.update();
+		}
+	}
+
+	/** The grant shares of these discounts, by discount, each in ascending grant ID. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public Map<UUID, List<GrantShare>> grantsOf(Collection<UUID> discountIds) {
+		Map<UUID, List<GrantShare>> grants = new HashMap<>();
+		if (discountIds.isEmpty()) {
+			return grants;
+		}
+		this.jdbc.sql("""
+				select discount_id, grant_id, amount from invoice_discount_grants
+				where market_id = :marketId and discount_id in (:ids)
+				order by discount_id, grant_id
+				""")
+			.param("marketId", MarketScope.require())
+			.param("ids", discountIds)
+			.query((rs, row) -> {
+				grants.computeIfAbsent(rs.getObject("discount_id", UUID.class), id -> new ArrayList<>())
+					.add(new GrantShare(rs.getObject("grant_id", UUID.class), rs.getBigDecimal("amount")));
+				return row;
+			})
+			.list();
+		return grants;
+	}
+
+	/** The IDs of the HELD discounts that reserve part of the grant, in ascending ID (no lock). */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public List<UUID> heldDiscountsReserving(UUID grantId) {
+		return this.jdbc.sql("""
+				select d.id from invoice_discount_grants g
+				join invoice_discounts d on d.id = g.discount_id and d.market_id = g.market_id
+				where g.market_id = :marketId and g.grant_id = :grantId and d.status = 'HELD'
+				order by d.id
+				""")
+			.param("marketId", MarketScope.require())
+			.param("grantId", grantId)
+			.query(UUID.class)
+			.list();
 	}
 
 	// --- Usage, for staff ---

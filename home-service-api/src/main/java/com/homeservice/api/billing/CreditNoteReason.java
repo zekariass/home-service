@@ -19,6 +19,13 @@ public enum CreditNoteReason {
 	 * A promotion code's discount, issued when a payment attempt starts (contract promotions.yaml,
 	 * "WHERE A DISCOUNT APPEARS"). Platform-funded: it never lowers provider pay.
 	 */
-	PROMOTION_CODE
+	PROMOTION_CODE,
+
+	/**
+	 * A customer's service credit, issued when a payment attempt starts (contract promotions.yaml,
+	 * "WHERE A DISCOUNT APPEARS"). Platform-funded: it never lowers provider pay, and credit never
+	 * becomes cash.
+	 */
+	SERVICE_CREDIT
 
 }

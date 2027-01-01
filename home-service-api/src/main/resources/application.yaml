@@ -420,6 +420,13 @@ home-service:
     # ILLUSTRATIVE engineering value: how long a key stays IN_PROGRESS for a first request that never
     # finished (its instance stopped) before a retry takes it over.
     idempotency-in-progress-lease: 2m
+    # The catalogue risk tiers whose services may have completion photos at all (Design §3.2, §12.4;
+    # fulfilment.yaml COMPLETION AND EVIDENCE). Fail-closed: every other tier, including
+    # enhanced-safeguarding and any tier added or renamed later, never has photos, and a visit has
+    # none unless both its agreed tier and the service's current tier are listed. A market also lists
+    # the services (completion-photo-services), empty until someone decides.
+    # OPEN-QUESTION (P1.E0-C, Q9, https://github.com/zekariass/home-service/pull/46): ILLUSTRATIVE.
+    completion-photo-risk-tier-codes: [standard]
     # Keys from the secrets manager, Base64, at least 32 bytes each: the HMAC key that derives each
     # visit's check-in code and QR value from its stored seed (the code itself is never stored),
     # and the HMAC key of the Idempotency-Key fingerprints. Local and test runs generate throwaway
@@ -450,6 +457,21 @@ home-service:
         gps-fix-max-clock-skew: 2m
         gps-location-retention: 14d
         gps-location-max-retention: 30d
+        # OPEN-QUESTION (P1.E0-C, Q8, Q9, Q11, Q12, https://github.com/zekariass/home-service/pull/46):
+        # ILLUSTRATIVE as well (P1.E1b): when no access may be reported, which services may have
+        # completion photos (none until someone decides), the rating window, scale aspects and the
+        # privacy values of the provider's rating summary (minimum, batch, slot, period, bands).
+        no-access-report-after: 15m
+        completion-photo-services: []
+        completion-photo-max-count: 6
+        rating-window: 14d
+        rating-aspects: [punctuality, quality, conduct]
+        rating-summary-minimum-count: 5
+        rating-summary-batch-size: 5
+        rating-summary-publication-day: MONDAY
+        rating-summary-publication-time: "00:00"
+        rating-summary-period: 90d
+        rating-count-bands: [5, 10, 25, 50]
       UG:
         # OPEN-QUESTION (P1.E0-C, Q2, Q4, Q5, Q7, https://github.com/zekariass/home-service/pull/46):
         # every value below is ILLUSTRATIVE. The design asks for a late check-in alert, a check-in
@@ -467,6 +489,21 @@ home-service:
         gps-fix-max-clock-skew: 2m
         gps-location-retention: 14d
         gps-location-max-retention: 30d
+        # OPEN-QUESTION (P1.E0-C, Q8, Q9, Q11, Q12, https://github.com/zekariass/home-service/pull/46):
+        # ILLUSTRATIVE as well (P1.E1b): when no access may be reported, which services may have
+        # completion photos (none until someone decides), the rating window, scale aspects and the
+        # privacy values of the provider's rating summary (minimum, batch, slot, period, bands).
+        no-access-report-after: 15m
+        completion-photo-services: []
+        completion-photo-max-count: 6
+        rating-window: 14d
+        rating-aspects: [punctuality, quality, conduct]
+        rating-summary-minimum-count: 5
+        rating-summary-batch-size: 5
+        rating-summary-publication-day: MONDAY
+        rating-summary-publication-time: "00:00"
+        rating-summary-period: 90d
+        rating-count-bands: [5, 10, 25, 50]
   # Payments (billing module, Design §10.1, §10.2, §10.5). Every value here is required.
   # OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open questions 2, 3 and 6): intent-lifetime and
   # max-attempts-per-intent are ILLUSTRATIVE; the design gives an intent an expiry (§10.1) and lets a
@@ -572,26 +609,28 @@ home-service:
   # prod (PROMOTIONS_FINGERPRINT_KEY with its ID), where the API refuses to start without it; local
   # and test runs generate a throwaway one. Rotate it as training's, keeping the previous key for at
   # least idempotency-key-retention.
-  # Per market, by market code: every value ILLUSTRATIVE until decision D13 (AGENTS.md section 5).
-  # A market without an entry takes no promotion codes.
-  # OPEN-QUESTION (P1.Q0-C, https://github.com/zekariass/home-service/pull/98): Q9 discount-hold (the
-  # contract's discountHoldMinutes, 30), Q3 codes-per-invoice (1), Q8 minimum-amount-to-pay (one
-  # major unit of the market's currency, at its decimals), Q10 discount-rounding (DOWN to the minor
-  # unit). code-attempts-per-hour is an API limit (10 per customer, right or wrong; 429 beyond it),
-  # ILLUSTRATIVE until load-tested.
+  # Per market, by market code. D13 is decided as docs/DECISION_REGISTER.md recommends, with every
+  # amount configurable: the rules (Q3, Q8 to Q10, Q17, Q18) are as below, and the amounts and
+  # periods are ILLUSTRATIVE until the owner sets them (Design §5.2). A market without an entry takes
+  # no promotion codes and no service credit. code-attempts-per-hour is an API limit (10 per
+  # customer, right or wrong; 429 beyond it), ILLUSTRATIVE until load-tested.
   promotions:
     fingerprint-key-id: ${PROMOTIONS_FINGERPRINT_KEY_ID:}
     fingerprint-key: ${PROMOTIONS_FINGERPRINT_KEY:}
     previous-fingerprint-key-id: ${PROMOTIONS_PREVIOUS_FINGERPRINT_KEY_ID:}
     previous-fingerprint-key: ${PROMOTIONS_PREVIOUS_FINGERPRINT_KEY:}
     idempotency-key-retention: 24h
-    # Per-market promotion-code settings, keyed by market code; a market without an entry takes no
-    # codes (one answer for every code: code_not_found). Every value is ILLUSTRATIVE (Design §5.2).
-    # OPEN-QUESTION (P1.Q0-C, https://github.com/zekariass/home-service/pull/98): Q9 how long a code
-    # is held at checkout (discount-hold), Q3 how many codes one invoice takes (codes-per-invoice),
-    # Q8 the least a discounted invoice still asks the customer to pay, in the currency's exact
-    # decimals (minimum-amount-to-pay), Q10 how a percentage is rounded to the minor unit
-    # (discount-rounding), and the attempts per customer and hour before 429 (code-attempts-per-hour).
+    # Per-market promotion settings, keyed by market code; a market without an entry takes no
+    # codes (one answer for every code: code_not_found) and no credit. Q9 how long a code is held at
+    # checkout (discount-hold), Q3 one code per invoice (codes-per-invoice) with credit on top, after
+    # it (credit-with-code), Q8 the least a discounted invoice still asks the customer to pay, the
+    # smallest amount the gateway accepts, in the currency's exact decimals (minimum-amount-to-pay),
+    # Q10 a percentage rounded down to the minor unit (discount-rounding). Service credit (P1.Q1b):
+    # Q17 the expiry of goodwill and guarantee credit and the reminder before it, Q18 the largest
+    # goodwill grant that needs no checker, in the currency's exact decimals
+    # (goodwill-approval-threshold), and how long finished grants stay listed to the customer
+    # (listed-grant-days). Amounts and periods ILLUSTRATIVE (Design §5.2).
+    # OPEN-QUESTION (D13, docs/DECISION_REGISTER.md): the amounts and periods are the owner's to set.
     markets:
       ET:
         discount-hold: 30m
@@ -599,12 +638,24 @@ home-service:
         minimum-amount-to-pay: "1.00"
         discount-rounding: DOWN
         code-attempts-per-hour: 10
+        credit-with-code: true
+        goodwill-credit-expiry-days: 90
+        guarantee-credit-expiry-days: 90
+        goodwill-approval-threshold: "500.00"
+        credit-expiry-reminder-days: 7
+        listed-grant-days: 365
       UG:
         discount-hold: 30m
         codes-per-invoice: 1
         minimum-amount-to-pay: "1"
         discount-rounding: DOWN
         code-attempts-per-hour: 10
+        credit-with-code: true
+        goodwill-credit-expiry-days: 90
+        guarantee-credit-expiry-days: 90
+        goodwill-approval-threshold: "50000"
+        credit-expiry-reminder-days: 7
+        listed-grant-days: 365
 
 logging:
   # Human-readable console logs (local and test) show the request's correlation ID, set by

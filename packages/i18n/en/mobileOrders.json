@@ -210,6 +210,7 @@
   "invoice.creditReason.PLACEMENT_GAP": "Placement gap",
   "invoice.creditReason.CORRECTION": "Correction",
   "invoice.creditReason.PROMOTION_CODE": "Promotion code",
+  "invoice.creditReason.SERVICE_CREDIT": "Service credit",
   "invoice.payments": "Payments",
   "invoice.paymentsEmpty": "No payments yet.",
   "invoice.order": "Order",

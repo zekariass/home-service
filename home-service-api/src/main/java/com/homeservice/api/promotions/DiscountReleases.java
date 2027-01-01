@@ -22,10 +22,11 @@ import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.TransitionResult;
 
 /**
- * Releases held discounts (HELD -> RELEASED) and gives their uses back, in the same transaction
- * (promotions.yaml USAGE LIMITS). The caller has locked the payer's credit account (LOCK ORDER
- * step 3); this takes the code and customer counters in ascending promotion ID (step 4), then the
- * discount rows in ascending ID, each read again after its lock (step 5), and records the history
+ * Releases held discounts (HELD -> RELEASED) and gives their uses, or the credit they reserve,
+ * back in the same transaction (promotions.yaml USAGE LIMITS). The caller has locked the payer's
+ * credit account (LOCK ORDER step 3); this takes the code and customer counters in ascending
+ * promotion ID (step 4), then the discount rows in ascending ID, each read again after its lock,
+ * then the grants the credit discounts reserve, in ascending ID (step 5), and records the history
  * last (step 7). A discount no longer HELD when it is locked is left alone. The hold's timer is
  * never cancelled: it fires later and finds nothing to do.
  */
@@ -38,13 +39,16 @@ class DiscountReleases {
 
 	private final PromotionRecords records;
 
+	private final CreditReservations reservations;
+
 	private final EntityManager entityManager;
 
 	DiscountReleases(InvoiceDiscountRepository discounts, PromotionCounters counters, PromotionRecords records,
-			EntityManager entityManager) {
+			CreditReservations reservations, EntityManager entityManager) {
 		this.discounts = discounts;
 		this.counters = counters;
 		this.records = records;
+		this.reservations = reservations;
 		this.entityManager = entityManager;
 	}
 
@@ -74,16 +78,21 @@ class DiscountReleases {
 			.forEach(uses -> this.counters.lockUses(uses.promotionId(), uses.customerId()));
 		// Step 5: the discounts, in ascending ID, read again after the lock.
 		Instant now = this.records.now();
-		List<Released> released = new ArrayList<>();
+		List<InvoiceDiscountEntity> locked = new ArrayList<>();
 		for (UUID id : ids) {
 			InvoiceDiscountEntity discount = PromotionRecords.lockFresh(this.entityManager, InvoiceDiscountEntity.class,
 					id);
-			if (discount == null) {
-				continue;
+			if (discount != null && discount.getStatus() == InvoiceDiscountStatus.HELD) {
+				locked.add(discount);
 			}
-			if (discount.getStatus() != InvoiceDiscountStatus.HELD) {
-				continue;
-			}
+		}
+		// Step 5, continued: the grants the credit discounts reserve, in ascending ID.
+		this.reservations.lockGrants(locked.stream()
+			.filter(discount -> discount.getKind() == InvoiceDiscountKind.SERVICE_CREDIT)
+			.map(InvoiceDiscountEntity::id)
+			.toList());
+		List<Released> released = new ArrayList<>();
+		for (InvoiceDiscountEntity discount : locked) {
 			TransitionResult<InvoiceDiscountStatus, InvoiceDiscountLifecycle.Event> result = releaseOne(discount,
 					reason, event, actor, new InvoiceDiscountLifecycle.Context(!now.isBefore(discount.getHeldUntil())), now);
 			released.add(new Released(discount, result));
@@ -95,8 +104,9 @@ class DiscountReleases {
 
 	/**
 	 * One discount's release: the table's row (a rejection is a 409), the release, and its side
-	 * effect, the use given back to the code. The caller has locked the use counters (step 4) and the
-	 * discount (step 5), and records the history after the flush ({@link #recordHistory}).
+	 * effect, the use given back to the code or the credit given back to the grants. The caller has
+	 * locked the use counters (step 4), the discount and its grants (step 5), and records the history
+	 * after the flush ({@link #recordHistory}).
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
 	TransitionResult<InvoiceDiscountStatus, InvoiceDiscountLifecycle.Event> releaseOne(InvoiceDiscountEntity discount,
@@ -106,8 +116,13 @@ class DiscountReleases {
 			.apply(InvoiceDiscountLifecycle.TABLE, discount.getStatus(), event, actor, context);
 		discount.recordReleased(result.to(), reason, now);
 		UUID promotionId = discount.getPromotionId();
-		if (promotionId != null && result.sideEffects().contains(InvoiceDiscountLifecycle.GIVE_BACK_USE)) {
-			this.counters.giveBackUse(promotionId, discount.getPayerCustomerId());
+		if (result.sideEffects().contains(InvoiceDiscountLifecycle.GIVE_BACK_USE)) {
+			if (promotionId != null) {
+				this.counters.giveBackUse(promotionId, discount.getPayerCustomerId());
+			}
+			else {
+				this.reservations.unreserve(discount);
+			}
 		}
 		return result;
 	}

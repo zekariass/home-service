@@ -54,6 +54,7 @@
   "creditReason.PLACEMENT_GAP": "Days without a provider",
   "creditReason.CORRECTION": "Correction",
   "creditReason.PROMOTION_CODE": "Promotion code",
+  "creditReason.SERVICE_CREDIT": "Service credit",
   "item.VISIT": "Visit",
   "item.MONTHLY_FEE": "Monthly fee",
   "item.OVERTIME": "Overtime",

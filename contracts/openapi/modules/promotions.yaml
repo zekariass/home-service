@@ -1,9 +1,10 @@
 # Contract of the promotions module: promotion codes, the referral programme and service credits
 # (Design §6.1 steps 2 and 21, §6.8, §9.1, §9.2, §10.6, §10.7, §10.8, §10.9, §10.11, §15.2, §15.5,
 # §15.8; Plan P1.Q0-C). Owned by the promotions module. P1.Q1a implemented promotion codes: the
-# checkout's discount panel, applying and removing a code, and the staff promotion operations. The
-# referral and service-credit operations stay `x-implementation: planned` until P1.Q1b implements
-# them and removes the marker. P1.Q2 (Admin, website and customer app) builds against the mock
+# checkout's discount panel, applying and removing a code, and the staff promotion operations.
+# P1.Q1b-1 implemented service credits: grants, their expiry, goodwill with maker-checker,
+# revocation, and credit at checkout. The referral operations stay `x-implementation: planned`
+# until P1.Q1b-2 implements them and removes the marker. P1.Q2 (Admin, website and customer app) builds against the mock
 # server meanwhile. Money: this pull
 # request carries the `critical` label.
 #
@@ -238,11 +239,19 @@
 # who holds it (not on a gift recipient's account, and not transferable). Because a discount credit
 # note is only issued before any money is paid on the invoice, a later refund of that invoice is
 # capped by billing at the money actually allocated to it, which excludes the credit.
-# CANCELLATIONS AND REFUNDS OF A DISCOUNTED INVOICE (Q12): PLACEHOLDER. A promotion code's use is
-# never restored, and its discount on a visit that is later credited is forfeited. A service credit
-# discount is restored as a new grant (source RESTORED) when an invoice line it took from is
-# credited afterwards (skip, cancellation, guarantee refund, goodwill), with the original grant's
-# expiry (nothing is restored once that has passed). Per line, for each later credit note:
+# CANCELLATIONS AND REFUNDS OF A DISCOUNTED INVOICE (Q12, DECIDED with D13: credit comes back as
+# credit with its original expiry; a code's use comes back when the invoice was never paid).
+# Built (P1.Q1b): when billing voids an invoice (CANCEL_BY_CREDIT, only before anything is paid on
+# it, for example after a failed payment and a cancelled booking), its APPLIED discounts go
+# APPLIED -restore-> RESTORED: a code's use is given back to its counters, and a credit discount's
+# credit comes back as one new grant (source RESTORED) per grant it spent, with that grant's
+# original expiry (nothing for a grant whose expiry has passed), keyed by (discount, grant).
+# Promotions learns of it from billing's `InvoiceStatusChanged` to VOID.
+# Not built yet: a partial credit or refund of an invoice (skip, guarantee refund, goodwill) gives
+# back nothing until billing publishes each credit note's per-line split (Follow-ups); a code's use
+# is then not given back (the invoice is still paid), and a service credit discount is restored by
+# the formula below, as a new RESTORED grant with the original grant's expiry. Per line, for each
+# later credit note:
 #   restored = the discount's share on the line
 #              x (the amount that credit note takes from the line
 #                 / the line's still-charged basis just before that credit note)
@@ -309,8 +318,8 @@
 #   HELD -remove-> RELEASED [customer]; HELD -expire-> RELEASED [system timer];
 #   HELD -invalidate-> RELEASED [system: promotion not active, credit no longer available, invoice
 #     closed]
-#   APPLIED -restore-> RESTORED [system: the credited share of a SERVICE_CREDIT discount was given
-#     back as credit, Q12]
+#   APPLIED -restore-> RESTORED [system: the invoice was voided before anything was paid on it; a
+#     code's use or a credit discount's credit was given back, Q12]
 # Referral (`ReferralStatus`, table `promotions.referral`):
 #   (start) -> CLAIMED [customer]
 #   CLAIMED -qualify-> QUALIFIED [system, on the first paid booking; side effect: two grants]
@@ -403,8 +412,14 @@
 #                                         being guessed
 #   referralClaimsAttemptsPerDay     5    per customer (API limit; 429)
 #
-# OPEN QUESTIONS (P1.Q0-C; AGENTS.md section 5). D13 answers most of them. Each placeholder is
-# above or in the operation it concerns; P1.Q1 marks each in code with `OPEN-QUESTION:`.
+# OPEN QUESTIONS (P1.Q0-C; AGENTS.md section 5). DECIDED (owner, 2026-12-31): D13 and every
+# question below take the recommendation of docs/DECISION_REGISTER.md; the amounts stay per-market
+# configuration, set by the owner. Where the recommendation keeps the placeholder, the placeholder
+# is the rule. Recommendations that change it: Q2 (every percentage code has a cap), Q12 (above),
+# Q14 (a referral is earned when the referred customer's first paid visit is COMPLETED), Q15 (also
+# one reward per phone number and per service address), Q16 (7 days), Q17 (referral credit expires
+# after 90 days) and Q20 (no campaign credit and no codes redeemed for credit at launch). The
+# entries below keep each question's detail.
 #   OPEN-QUESTION (P1.Q0-C, Q1): permissions and roles (AUDIENCES).
 #   OPEN-QUESTION (P1.Q0-C, Q2): discount types and caps. Placeholder: PERCENTAGE (with an optional
 #     `maximumDiscount`) or FIXED_AMOUNT, per promotion; every value is D13's.
@@ -447,14 +462,9 @@
 #   OPEN-QUESTION (P1.Q0-C, Q11): how a discount credit note is split across the invoice's lines.
 #     Placeholder: in proportion to each eligible line's uncredited amount, rounded down per line, the
 #     remainder on the last eligible line; the split is stored with the credit note.
-#   OPEN-QUESTION (P1.Q0-C, Q12): what a cancellation, skip or refund does to a discount. Placeholder
-#     above (CREDITS NEVER BECOME CASH): code uses are never restored; credit is restored as credit,
-#     with the original expiry, in proportion to what is credited (formula above). Whether a
-#     cancelled booking's code use should come back, and whether restored credit should get a fresh
-#     expiry, are D13 and D7's. A case for D13 by name: an attempt starts (so the holds are APPLIED
-#     as credit notes), the payment fails, and the invoice is later voided unpaid (the agreement is
-#     cancelled): a single-use code is then lost to the customer, although nothing was paid with it;
-#     the credit part is restored by the formula, the code use is not.
+#   DECIDED (Q12): what a cancellation, skip or refund does to a discount: credit comes back as
+#     credit with its original expiry, and a code's use comes back when the invoice was never paid
+#     (CANCELLATIONS AND REFUNDS above, which says what is built).
 #   OPEN-QUESTION (P1.Q0-C, Q13): referral reward amounts for each side and their expiry
 #     (`referrerReward`, `referredReward`, `rewardExpiryDays`). Placeholder: set on the REFERRAL
 #     promotion; examples ILLUSTRATIVE.
@@ -630,7 +640,6 @@ paths:
       - $ref: './billing.yaml#/components/parameters/InvoiceId'
     post:
       operationId: applyMyServiceCredit
-      x-implementation: planned
       tags: [promotions]
       summary: Use service credit at checkout
       description: >-
@@ -642,7 +651,9 @@ paths:
         (200), so a retry needs no Idempotency-Key; 201 when a hold was created. 422 at
         `/maximumAmount` `invalid` (not positive, another currency, or more decimals than the
         currency has); at `/` `no_credit_available`, `nothing_to_discount`, `credit_not_with_code`
-        (Q3); 409 `promotion-checkout-locked`. Customers only (the payer).
+        (Q3); 409 `promotion-checkout-locked`. Customers only (the payer). OPEN-QUESTION (P1.Q0-C,
+        Q3): when the invoice's credit is already APPLIED (an attempt started and failed), 409
+        `promotion-state-conflict`, nothing changed (placeholder).
       security:
         - bearerAuth: []
       parameters:
@@ -752,7 +763,6 @@ paths:
   /api/v1/customer/service-credits:
     get:
       operationId: getMyServiceCredits
-      x-implementation: planned
       tags: [promotions]
       summary: The customer's service credit balance and grants
       description: >-
@@ -1605,7 +1615,6 @@ paths:
       - $ref: './customer.yaml#/components/parameters/CustomerId'
     get:
       operationId: getAdminCustomerServiceCredits
-      x-implementation: planned
       tags: [promotions]
       summary: A customer's service credits (staff)
       description: >-
@@ -1642,7 +1651,6 @@ paths:
       - $ref: './customer.yaml#/components/parameters/CustomerId'
     post:
       operationId: createAdminServiceCreditGrant
-      x-implementation: planned
       tags: [promotions]
       summary: Grant goodwill service credit (staff)
       description: >-
@@ -1653,6 +1661,9 @@ paths:
         staff note, never in the AuditLog. 422: `invalid` at `/amount` (not positive, another
         currency, wrong decimals), `unknown_customer`. Idempotency-Key required. Staff:
         `promotions.grant-service-credits` and `promotions.view-service-credits`.
+        OPEN-QUESTION (P1.Q0-C): `unknown_customer` needs a published way to ask whether a customer
+        exists in the market, which no module offers yet; until then the customer ID is taken as
+        given (credit granted to an ID nobody holds can never be spent).
       security:
         - bearerAuth: []
       parameters:
@@ -1699,7 +1710,6 @@ paths:
       - $ref: '#/components/parameters/GrantId'
     post:
       operationId: decideAdminServiceCreditGrant
-      x-implementation: planned
       tags: [promotions]
       summary: Approve or reject a goodwill grant (checker)
       description: >-
@@ -1749,7 +1759,6 @@ paths:
       - $ref: '#/components/parameters/GrantId'
     post:
       operationId: revokeAdminServiceCreditGrant
-      x-implementation: planned
       tags: [promotions]
       summary: Revoke the unspent part of a grant (staff)
       description: >-

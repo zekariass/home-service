@@ -180,7 +180,7 @@ class SchedulingTransitionTablesIntegrationTest {
 						@Override
 						public OccurrenceLifecycle.Context passingContext(
 								Transition<OccurrenceStatus, OccurrenceEvent, OccurrenceLifecycle.Context> row) {
-							return new OccurrenceLifecycle.Context(new VisitDayFacts(true, true));
+							return new OccurrenceLifecycle.Context(new VisitDayFacts(true, true, true));
 						}
 
 						/** The guard's own fact fails, the other one holds. */
@@ -188,10 +188,11 @@ class SchedulingTransitionTablesIntegrationTest {
 						public Optional<OccurrenceLifecycle.Context> failingContext(
 								Transition<OccurrenceStatus, OccurrenceEvent, OccurrenceLifecycle.Context> row) {
 							return Optional.of(new OccurrenceLifecycle.Context(switch (row.guard().name()) {
-								case "en-route-window-open", "missed-window-open" -> new VisitDayFacts(false, true);
-								case "completion-evidence-accepted" -> new VisitDayFacts(true, false);
+								case "en-route-window-open", "missed-window-open" -> new VisitDayFacts(false, true, true);
+								case "completion-evidence-accepted" -> new VisitDayFacts(true, false, true);
+								case "no-access-report-pending" -> new VisitDayFacts(true, true, false);
 								case "check-in-accepted-in-window" -> (row.from() == OccurrenceStatus.EN_ROUTE)
-										? new VisitDayFacts(false, true) : new VisitDayFacts(true, false);
+										? new VisitDayFacts(false, true, true) : new VisitDayFacts(true, false, true);
 								default -> throw new IllegalArgumentException("Unknown guard " + row.guard().name());
 							}));
 						}

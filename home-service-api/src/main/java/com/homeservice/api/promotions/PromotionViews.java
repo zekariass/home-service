@@ -11,6 +11,7 @@ import org.jspecify.annotations.Nullable;
 import com.homeservice.api.promotions.persistence.InvoiceDiscountEntity;
 import com.homeservice.api.promotions.persistence.PromotionCounters;
 import com.homeservice.api.promotions.persistence.PromotionEntity;
+import com.homeservice.api.promotions.persistence.ServiceCreditGrantEntity;
 import com.homeservice.api.shared.money.Money;
 
 /** Entity-to-view mapping of the promotions module. */
@@ -64,14 +65,29 @@ final class PromotionViews {
 		return new PromotionTerms.Referral(referrer, referred, expiry, window, claims);
 	}
 
+	static ServiceCreditGrantView grant(ServiceCreditGrantEntity grant) {
+		boolean approved = grant.getDecidedByStaffId() != null && grant.getActivatedAt() != null;
+		return new ServiceCreditGrantView(grant.id(), grant.getCustomerId(), grant.getSource(), grant.getStatus(),
+				grant.getAmount(), grant.getRemaining(), grant.getHeld(), grant.getGoodwillReason(),
+				grant.getSourceReference(), grant.getGrantedByStaffId(), approved ? grant.getDecidedByStaffId() : null,
+				grant.getActivatedAt(), grant.getExpiresAt(), grant.getRevocationReason(), grant.hasStaffNote(),
+				grant.getVersion(), Objects.requireNonNull(grant.getCreatedAt(), "createdAt"));
+	}
+
 	static InvoiceDiscountView discount(InvoiceDiscountEntity discount, Map<UUID, PromotionEntity> promotions) {
+		return discount(discount, promotions, List.of());
+	}
+
+	/** @param grantIds the grants a SERVICE_CREDIT discount reserves */
+	static InvoiceDiscountView discount(InvoiceDiscountEntity discount, Map<UUID, PromotionEntity> promotions,
+			List<UUID> grantIds) {
 		UUID promotionId = discount.getPromotionId();
 		PromotionEntity promotion = (promotionId == null) ? null : promotions.get(promotionId);
 		List<PromotionName> names = (promotion == null) ? List.of() : PromotionCodec.names(promotion.getNames());
 		return new InvoiceDiscountView(discount.id(), discount.getInvoiceId(), discount.getPayerCustomerId(),
 				discount.getKind(), discount.getStatus(), promotionId, (promotion == null) ? null : promotion.getCode(),
 				names, discount.getAmount(), discount.getCappedBy(), discount.getHeldUntil(), discount.getCreditNoteId(),
-				discount.getCreditNoteNumber(), discount.getReleaseReason(),
+				discount.getCreditNoteNumber(), discount.getReleaseReason(), grantIds,
 				Objects.requireNonNull(discount.getCreatedAt(), "createdAt"));
 	}
 

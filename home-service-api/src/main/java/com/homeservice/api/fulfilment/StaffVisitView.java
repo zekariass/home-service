@@ -12,17 +12,45 @@ import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 
 /**
  * A visit as staff see it (fulfilment.yaml AdminVisit). Never the check-in code or QR value, never
- * exact coordinates. The no-access reports and the rating come with P1.E1b.
+ * exact coordinates.
+ * @param noAccessReports the lead's no-access reports, newest first
+ * @param photoConsent the recipient's completion photo consent for this visit
+ * @param rating the recipient's rating, if any: the web layer withholds it without
+ * {@code fulfilment.view-ratings}
  * @param lockVersion the visit's version
  */
 public record StaffVisitView(UUID occurrenceId, UUID agreementId, UUID payerCustomerId, UUID recipientCustomerId,
 		String serviceCode, OccurrenceStatus occurrenceStatus, Instant startsAt, Instant endsAt, ZoneId timeZone,
 		List<Member> assignments, @Nullable Instant departedAt, @Nullable CheckIn checkIn, Attempts checkInAttempts,
-		@Nullable Instant startedAt, @Nullable Completion completion, List<VisitAlertView> alerts, long lockVersion) {
+		@Nullable Instant startedAt, @Nullable Completion completion, PhotoConsent photoConsent,
+		List<NoAccess> noAccessReports, List<VisitAlertView> alerts, @Nullable Rating rating, long lockVersion) {
 
 	public StaffVisitView {
 		assignments = List.copyOf(assignments);
+		noAccessReports = List.copyOf(noAccessReports);
 		alerts = List.copyOf(alerts);
+	}
+
+	/**
+	 * A no-access report.
+	 * @param note the provider's note: never log it
+	 */
+	public record NoAccess(UUID id, NoAccessReason reason, Instant reportedAt, @Nullable String note,
+			@Nullable GpsEvidence gps, NoAccessReportStatus decision, @Nullable UUID decidedByStaffId,
+			@Nullable Instant decidedAt) {
+
+	}
+
+	/** The recipient's completion photo consent; not granted until they decide. */
+	public record PhotoConsent(boolean granted, @Nullable Instant decidedAt) {
+
+		public static final PhotoConsent NONE = new PhotoConsent(false, null);
+
+	}
+
+	/** The rating of the visit, in brief. */
+	public record Rating(UUID ratingId, int overall, RatingVisibility visibility) {
+
 	}
 
 	/** One ACCEPTED assignment of the team, with its attendance. */
@@ -55,7 +83,7 @@ public record StaffVisitView(UUID occurrenceId, UUID agreementId, UUID payerCust
 
 	/** The completion. */
 	public record Completion(Instant completedAt, @Nullable Instant recordedAt, @Nullable UUID recordedByStaffId,
-			@Nullable String noteForCustomer, int photoCount) {
+			@Nullable String noteForCustomer, int photoCount, @Nullable Instant customerConfirmedAt) {
 
 	}
 

@@ -20,18 +20,17 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * Who may call the promotions operations (promotions.yaml AUDIENCES AND PATHS): the signed-in
- * CUSTOMER, in the market of their token, on {@code /api/v1/invoices/{invoiceId}/discounts...}
- * (staff and provider tokens are 403), and staff with each operation's permissions in the market
+ * CUSTOMER, in the market of their token, on {@code /api/v1/invoices/{invoiceId}/discounts...} and
+ * {@code /api/v1/customer/service-credits} (staff and provider tokens are 403), and staff with each operation's permissions in the market
  * named by {@code X-Market} on {@code /api/v1/admin/...} (400 without the header, 403 without the
  * permissions). A manage permission never implies a view permission.
  * <p>
- * OPEN-QUESTION (P1.Q0-C, Q1; https://github.com/zekariass/home-service/pull/98): which roles hold
- * these permissions is open. Placeholder: the contract's proposed codes, held through whatever
- * roles the owner configures.
+ * Q1, decided with D13: a marketing role creates promotions and a finance lead approves them. The
+ * permissions are the contract's codes, held through whatever roles the owner configures; no role
+ * is seeded.
  * <p>
- * OPEN-QUESTION (P1.Q0-C, Q21; https://github.com/zekariass/home-service/pull/98): who may apply
- * codes. Placeholder: only the signed-in payer, never a payment-link holder or staff on the
- * customer's behalf.
+ * Only the signed-in payer applies codes and credit, never a payment-link holder or staff on the
+ * customer's behalf (Q21, decided with D13).
  */
 @Component
 class PromotionsCallers {
@@ -43,6 +42,12 @@ class PromotionsCallers {
 	static final Permission APPROVE_PROMOTIONS = Permission.of("promotions.approve-promotions");
 
 	static final Permission VIEW_INVOICES = Permission.of("billing.view-invoices");
+
+	static final Permission VIEW_SERVICE_CREDITS = Permission.of("promotions.view-service-credits");
+
+	static final Permission GRANT_SERVICE_CREDITS = Permission.of("promotions.grant-service-credits");
+
+	static final Permission APPROVE_SERVICE_CREDITS = Permission.of("promotions.approve-service-credits");
 
 	/** fulfilment.yaml IdempotencyKey's pattern. */
 	private static final Pattern IDEMPOTENCY_KEY = Pattern.compile("[A-Za-z0-9-]{16,64}");

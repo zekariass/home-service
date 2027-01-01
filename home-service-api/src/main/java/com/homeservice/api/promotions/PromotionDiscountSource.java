@@ -36,9 +36,11 @@ import com.homeservice.api.shared.statemachine.TransitionResult;
  * promotions.yaml ATTEMPT START ORDER). {@link #heldDiscounts} is a plain read; {@link #commitHeld}
  * runs inside billing's attempt start, after billing's checkout and intent locks (LOCK ORDER steps
  * 1 and 2): it locks the payer's credit account (3), the code and customer counters in ascending
- * promotion ID (4) and the invoice's held discounts in ascending ID (5), each read again after its
- * lock; re-checks them; and only then has billing issue one PROMOTION_CODE credit note per discount
- * (6), recording the history and events last (7). It never cancels a hold's timer (USAGE LIMITS):
+ * promotion ID (4), the invoice's held discounts in ascending ID and then the grants its credit
+ * discount reserves, in ascending ID (5), each read again after its lock; re-checks them; and only
+ * then has billing issue one credit note per discount (6: PROMOTION_CODE for a code,
+ * SERVICE_CREDIT for credit, whose reserved parts are then spent), recording the history and
+ * events last (7). It never cancels a hold's timer (USAGE LIMITS):
  * the timer fires later and finds the discount no longer HELD.
  */
 @Component
@@ -57,15 +59,19 @@ class PromotionDiscountSource implements CheckoutDiscountSource {
 
 	private final PromotionRecords records;
 
+	private final CreditReservations reservations;
+
 	private final EntityManager entityManager;
 
 	PromotionDiscountSource(InvoiceDiscountRepository discounts, PromotionRepository promotions,
-			PromotionCounters counters, DiscountChecks checks, PromotionRecords records, EntityManager entityManager) {
+			PromotionCounters counters, DiscountChecks checks, PromotionRecords records,
+			CreditReservations reservations, EntityManager entityManager) {
 		this.discounts = discounts;
 		this.promotions = promotions;
 		this.counters = counters;
 		this.checks = checks;
 		this.records = records;
+		this.reservations = reservations;
 		this.entityManager = entityManager;
 	}
 
@@ -113,9 +119,15 @@ class PromotionDiscountSource implements CheckoutDiscountSource {
 			});
 		// Step 5: the discounts, in ascending ID, locked and read again (PromotionRecords.lockFresh:
 		// the copies read above are in the persistence context and may be stale).
+		List<UUID> credits = new ArrayList<>();
 		for (UUID id : ids) {
-			PromotionRecords.lockFresh(this.entityManager, InvoiceDiscountEntity.class, id);
+			InvoiceDiscountEntity discount = PromotionRecords.lockFresh(this.entityManager, InvoiceDiscountEntity.class, id);
+			if (discount != null && discount.getKind() == InvoiceDiscountKind.SERVICE_CREDIT) {
+				credits.add(id);
+			}
 		}
+		// Step 5, continued: the grants the credit discounts reserve, in ascending ID.
+		this.reservations.lockGrants(credits);
 		List<InvoiceDiscountEntity> onInvoice = this.discounts.findByInvoiceIdAndStatusInOrderByIdAsc(invoice.id(),
 				ON_INVOICE);
 		List<InvoiceDiscountEntity> valid = validHolds(invoice, onInvoice, byId);
@@ -139,8 +151,8 @@ class PromotionDiscountSource implements CheckoutDiscountSource {
 
 	/**
 	 * One discount's commit: the table's row (a rejection is a 409), then its side effect, the
-	 * credit note through billing. The caller has taken steps 3 to 5 and records the history after the
-	 * flush ({@link #recordHistory}).
+	 * credit note through billing (and, for credit, its reserved parts spent). The caller has taken
+	 * steps 3 to 5 and records the history after the flush ({@link #recordHistory}).
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
 	Committed commitOne(InvoiceDiscountEntity discount, Actor actor, InvoiceDiscountLifecycle.Context context,
@@ -150,9 +162,12 @@ class PromotionDiscountSource implements CheckoutDiscountSource {
 		if (!result.sideEffects().contains(InvoiceDiscountLifecycle.ISSUE_CREDIT_NOTE)) {
 			throw new IllegalStateException("A commit without its credit note");
 		}
-		CreditNoteView note = issuer.issue(CreditNoteReason.PROMOTION_CODE, discount.getAmount());
+		boolean credit = discount.getKind() == InvoiceDiscountKind.SERVICE_CREDIT;
+		CreditNoteView note = issuer.issue(credit ? CreditNoteReason.SERVICE_CREDIT : CreditNoteReason.PROMOTION_CODE,
+				discount.getAmount());
 		discount.recordApplied(result.to(), note.id(), note.number(), now);
-		return new Committed(discount, note, result);
+		List<CreditReservations.UsedUp> usedUp = credit ? this.reservations.spend(discount) : List.of();
+		return new Committed(discount, note, result, usedUp);
 	}
 
 	/** Step 7: the history and the events of the committed discounts. */
@@ -165,6 +180,7 @@ class PromotionDiscountSource implements CheckoutDiscountSource {
 					PromotionRecords.BILLING_SOURCE, null);
 			this.records.publish(
 					new InvoiceDiscountApplied(UuidV7.next(), marketId, one.discount().id(), invoiceId, one.note().id()));
+			this.reservations.recordUsedUp(one.usedUp());
 			applied.add(new AppliedDiscount(one.discount().id(), one.note().id()));
 		}
 		return applied;
@@ -172,8 +188,7 @@ class PromotionDiscountSource implements CheckoutDiscountSource {
 
 	private List<InvoiceDiscountEntity> validHolds(InvoiceView invoice, List<InvoiceDiscountEntity> onInvoice,
 			Map<UUID, PromotionEntity> promotions) {
-		return this.checks.validHolds(invoice, onInvoice, promotions::get,
-				this.counters.linesOf(onInvoice.stream().map(InvoiceDiscountEntity::id).toList()), this.records.now());
+		return this.checks.validHolds(invoice, onInvoice, promotions::get, this.records.now());
 	}
 
 	private Map<UUID, PromotionEntity> promotionsOf(List<InvoiceDiscountEntity> onInvoice) {
@@ -185,7 +200,12 @@ class PromotionDiscountSource implements CheckoutDiscountSource {
 	}
 
 	record Committed(InvoiceDiscountEntity discount, CreditNoteView note,
-			TransitionResult<InvoiceDiscountStatus, InvoiceDiscountLifecycle.Event> result) {
+			TransitionResult<InvoiceDiscountStatus, InvoiceDiscountLifecycle.Event> result,
+			List<CreditReservations.UsedUp> usedUp) {
+
+		Committed {
+			usedUp = List.copyOf(usedUp);
+		}
 
 	}
 

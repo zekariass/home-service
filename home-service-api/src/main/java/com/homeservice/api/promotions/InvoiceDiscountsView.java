@@ -15,9 +15,11 @@ import com.homeservice.api.shared.money.Money;
  * @param held the total of the HELD discounts that are valid now
  * @param amountToPay {@code balance} less {@code held}: what the checkout asks for
  * @param discounts the valid HELD and the APPLIED discounts, oldest first
- * @param creditAvailable the customer's spendable credit; absent until service credits (P1.Q1b)
+ * @param creditAvailable the payer's credit that can be held now (not held already); absent when none
  * @param canApplyCode whether the code control should be offered now
- * @param canUseCredit whether the credit control should be offered now (false until P1.Q1b)
+ * @param canUseCredit whether the credit control should be offered now: the invoice takes a
+ * discount, the payer has credit to hold (or a credit hold to recalculate), no credit is APPLIED, and
+ * credit combines with the invoice's codes
  */
 public record InvoiceDiscountsView(UUID invoiceId, Money balance, Money held, Money amountToPay,
 		List<InvoiceDiscountView> discounts, @Nullable Money creditAvailable, boolean canApplyCode,

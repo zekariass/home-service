@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -16,6 +17,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.assignment.AssignmentRole;
+import com.homeservice.api.assignment.MyJobView;
+import com.homeservice.api.assignment.ProviderJobService;
 import com.homeservice.api.fulfilment.FulfilmentIdempotency.Replay;
 import com.homeservice.api.fulfilment.FulfilmentIdempotency.Run;
 import com.homeservice.api.fulfilment.persistence.CheckInEntity;
@@ -26,6 +29,7 @@ import com.homeservice.api.fulfilment.persistence.GpsFixRepository;
 import com.homeservice.api.fulfilment.persistence.VisitEntity;
 import com.homeservice.api.fulfilment.persistence.VisitRepository;
 import com.homeservice.api.markets.GeoPoint;
+import com.homeservice.api.markets.MarketService;
 import com.homeservice.api.provider.ProviderDirectory;
 import com.homeservice.api.provider.ProviderNotFoundException;
 import com.homeservice.api.provider.ProviderSelfService;
@@ -44,7 +48,8 @@ import com.homeservice.api.shared.timers.Timers;
 /**
  * The provider app's visit day (fulfilment.yaml, the {@code /api/v1/provider/visits} operations; Plan
  * P1.E1a; Design §6.5, §7.2): the visit as its assigned provider sees it, and the lead's departure,
- * check-in, start and completion, each with an Idempotency-Key (OFFLINE AND RETRIES).
+ * check-in, start and completion, and the lead's no-access report (P1.E1b), each with an
+ * Idempotency-Key (OFFLINE AND RETRIES).
  * <p>
  * <b>Who.</b> A provider sees a visit only while they hold an ACCEPTED assignment on its occurrence,
  * as LEAD or HELPER: any other occurrence is answered with 404 (and no attempt is counted for it).
@@ -100,6 +105,8 @@ public class ProviderVisitService {
 
 	private final VisitAlerts alerts;
 
+	private final NoAccessReports noAccess;
+
 	private final VisitViews views;
 
 	private final VisitSettings settings;
@@ -114,12 +121,18 @@ public class ProviderVisitService {
 
 	private final TransactionTemplate readOnly;
 
+	private final ProviderJobService jobs;
+
+	private final MarketService markets;
+
 	ProviderVisitService(ProviderSelfService providers, ProviderDirectory directory, VisitRecipients recipients,
 			AgreementService agreements, VisitRepository visits, CheckInRepository checkIns, GpsFixRepository fixes,
-			FulfilmentQueries queries, VisitTeams teams, VisitSteps steps, VisitAlerts alerts, VisitViews views,
-			VisitSettings settings, CheckInCodes codes, FulfilmentIdempotency idempotency, Timers timers,
-			PlatformTransactionManager transactionManager) {
+			FulfilmentQueries queries, VisitTeams teams, VisitSteps steps, VisitAlerts alerts, NoAccessReports noAccess,
+			VisitViews views, VisitSettings settings, CheckInCodes codes, FulfilmentIdempotency idempotency,
+			Timers timers, ProviderJobService jobs, MarketService markets, PlatformTransactionManager transactionManager) {
 		this.providers = providers;
+		this.jobs = jobs;
+		this.markets = markets;
 		this.directory = directory;
 		this.recipients = recipients;
 		this.agreements = agreements;
@@ -130,6 +143,7 @@ public class ProviderVisitService {
 		this.teams = teams;
 		this.steps = steps;
 		this.alerts = alerts;
+		this.noAccess = noAccess;
 		this.views = views;
 		this.settings = settings;
 		this.codes = codes;
@@ -138,6 +152,35 @@ public class ProviderVisitService {
 		this.transaction = new TransactionTemplate(transactionManager);
 		this.readOnly = new TransactionTemplate(transactionManager);
 		this.readOnly.setReadOnly(true);
+	}
+
+	/**
+	 * The signed-in provider's visits of one local day ({@code listMyProviderVisits}), in each
+	 * occurrence's own time zone, earliest first: those of their ACCEPTED assignments, as lead or
+	 * helper, through assignment's published job list (which leaves out skipped, rescheduled and
+	 * cancelled occurrences). A provider account without a provider record has none.
+	 * @param date the local date; null for today in the market's time zone
+	 */
+	public List<ProviderVisitView> list(UUID accountId, @Nullable LocalDate date) {
+		LocalDate day = (date != null) ? date
+				: this.steps.now().atZone(this.markets.currentMarket().timeZone()).toLocalDate();
+		List<MyJobView> accepted;
+		try {
+			accepted = this.jobs.jobs(accountId, day, day);
+		}
+		catch (ProviderNotFoundException ex) {
+			return List.of();
+		}
+		List<ProviderVisitView> visits = new ArrayList<>();
+		for (MyJobView job : accepted) {
+			try {
+				visits.add(get(accountId, job.occurrenceId()));
+			}
+			catch (VisitNotFoundException ex) {
+				// Released between the two reads: no longer the provider's visit.
+			}
+		}
+		return visits;
 	}
 
 	/**
@@ -235,6 +278,54 @@ public class ProviderVisitService {
 		});
 	}
 
+	/**
+	 * The lead cannot get in ({@code reportMyVisitNoAccess}; Q8): a PENDING report with an optional GPS
+	 * fix, and a NO_ACCESS_REPORTED alert. The occurrence stays as it is until staff decide. Only while
+	 * PROVIDER_CONFIRMED or EN_ROUTE without a check-in (409 {@code fulfilment-state-conflict}), from
+	 * {@code noAccessReportAfter} after the start until the check-in window closes (409
+	 * {@code check-in-window}), and while no other report is PENDING (409).
+	 * @param note for operations: free text, never logged
+	 */
+	public ProviderVisitView reportNoAccess(UUID accountId, UUID occurrenceId, NoAccessReason reason,
+			ProviderCheckIn.@Nullable GpsFix fix, @Nullable String note, @Nullable Instant recordedAt, String key,
+			String path) {
+		List<@Nullable String> fields = new ArrayList<>();
+		fields.add(reason.name());
+		fields.add((fix != null) ? Double.toString(fix.latitude()) : null);
+		fields.add((fix != null) ? Double.toString(fix.longitude()) : null);
+		fields.add((fix != null) ? Double.toString(fix.accuracyMeters()) : null);
+		fields.add((fix != null) ? fix.fixedAt().toString() : null);
+		fields.add(note);
+		fields.add(text(recordedAt));
+		return act(accountId, occurrenceId, "reportMyVisitNoAccess", key, path, fields, providerId -> {
+			Step step = lockForStep(providerId, occurrenceId);
+			FulfilmentProperties.Market market = this.settings.current();
+			Instant now = this.steps.now();
+			VisitSteps.requireNotFuture(recordedAt, now, market, "/recordedAt", "recorded_at_in_future");
+			OccurrenceView occurrence = step.occurrence();
+			VisitEntity visit = step.visit();
+			if ((occurrence.status() != OccurrenceStatus.PROVIDER_CONFIRMED
+					&& occurrence.status() != OccurrenceStatus.EN_ROUTE)
+					|| this.checkIns.findByVisitId(visit.id()).isPresent()) {
+				throw new FulfilmentStateConflictException("no-access report from " + occurrence.status());
+			}
+			VisitSettings.Windows windows = this.settings.windows(occurrence);
+			if (!windows.noAccessOpen(now)) {
+				throw new CheckInWindowException();
+			}
+			if (this.noAccess.pending(visit).isPresent()) {
+				throw new FulfilmentStateConflictException("a no-access report is pending");
+			}
+			UUID fixId = (fix != null) ? storeFix(visit, GpsFixSource.NO_ACCESS_REPORT, fix, windows, market, now).id()
+					: null;
+			this.steps.bump(visit);
+			this.noAccess
+				.reportLater(visit, providerId, reason, recordedAt, fixId, note, actor(providerId), SOURCE, now)
+				.run();
+			return null;
+		});
+	}
+
 	/** PROVIDER_CONFIRMED or EN_ROUTE to ARRIVED ({@code checkInToMyVisit}). */
 	public ProviderVisitView checkIn(UUID accountId, UUID occurrenceId, ProviderCheckIn input, String key, String path) {
 		return act(accountId, occurrenceId, "checkInToMyVisit", key, path, fingerprinted(input),
@@ -268,7 +359,7 @@ public class ProviderVisitService {
 		Actor actor = actor(providerId);
 		if (input.method() == CheckInMethod.GPS) {
 			ProviderCheckIn.GpsFix fix = Objects.requireNonNull(input.fix());
-			GpsFixEntity stored = storeFix(visit, fix, windows, market, now);
+			GpsFixEntity stored = storeFix(visit, GpsFixSource.CHECK_IN, fix, windows, market, now);
 			this.steps.acceptCheckIn(visit, CheckInEntity.byGps(visit.id(), providerId,
 					stored.id(), Objects.requireNonNull(input.reason()), now, input.recordedAt(), windows.late(now)),
 					step.team(), input.presentHelperAssignmentIds(), VisitAlertKind.CHECK_IN_NEEDS_VERIFICATION, actor,
@@ -331,8 +422,8 @@ public class ProviderVisitService {
 	 * @throws InvalidFulfilmentInputException {@code gps_fix_stale} for a fix taken before the check-in
 	 * window opened, or after it arrived by more than the clock skew
 	 */
-	private GpsFixEntity storeFix(VisitEntity visit, ProviderCheckIn.GpsFix fix, VisitSettings.Windows windows,
-			FulfilmentProperties.Market market, Instant now) {
+	private GpsFixEntity storeFix(VisitEntity visit, GpsFixSource source, ProviderCheckIn.GpsFix fix,
+			VisitSettings.Windows windows, FulfilmentProperties.Market market, Instant now) {
 		if (fix.fixedAt().isBefore(windows.checkInOpensAt()) || fix.fixedAt().isAfter(now.plus(market.gpsFixMaxClockSkew()))) {
 			throw new InvalidFulfilmentInputException("/location/fixedAt", "gps_fix_stale");
 		}
@@ -342,7 +433,7 @@ public class ProviderVisitService {
 		int distance = this.queries.distanceMeters(fix.latitude(), fix.longitude(), pin.latitude(), pin.longitude());
 		int places = market.gpsCoordinateDecimalPlaces();
 		boolean delayed = Duration.between(fix.fixedAt(), now).compareTo(market.gpsFixDelayedAfter()) > 0;
-		GpsFixEntity stored = this.fixes.saveAndFlush(new GpsFixEntity(visit.id(), GpsFixSource.CHECK_IN,
+		GpsFixEntity stored = this.fixes.saveAndFlush(new GpsFixEntity(visit.id(), source,
 				BigDecimal.valueOf(fix.latitude()).setScale(places, RoundingMode.HALF_UP),
 				BigDecimal.valueOf(fix.longitude()).setScale(places, RoundingMode.HALF_UP), distance,
 				(int) Math.ceil(fix.accuracyMeters()), fix.fixedAt(), now, delayed,
