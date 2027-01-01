@@ -69,6 +69,9 @@ class RatingIntegrationTest {
 	StaffVisitService staffVisits;
 
 	@Autowired
+	CustomerVisitService customerVisits;
+
+	@Autowired
 	RatingSummaryTimerHandler handler;
 
 	@Autowired
@@ -171,6 +174,41 @@ class RatingIntegrationTest {
 		assertThatThrownBy(() -> inMarket(() -> this.ratings.mine(UuidV7.next(), own)))
 			.isInstanceOf(RatingNotFoundException.class);
 		assertThat(ratingCount(gift) + ratingCount(own)).isZero();
+	}
+
+	@Test
+	void thePayerRatesAGiftToSomeoneWithoutAnAccount() {
+		UUID payer = UuidV7.next();
+		Instant now = this.clock.instant();
+		this.clock.fixAt(START.minus(Duration.ofDays(2)));
+		UUID gift = this.data.occurrence(payer, payer, FulfilmentTestData.CONTACT_RECIPIENT, START, LENGTH);
+		this.data.team(gift, this.lead);
+		this.data.confirm(gift);
+		this.data.complete(gift, COMPLETED);
+		this.clock.fixAt(now);
+		at(COMPLETED.plus(Duration.ofHours(1)));
+		// Q19 decided: the person at home has no account, so the payer rates.
+		assertThat(inMarket(() -> this.customerVisits.visit(payer, gift)).rating().canRate()).isTrue();
+		CustomerRatingView rated = inMarket(
+				() -> this.ratings.create(payer, gift, 4, List.of(), null, key(), path(gift)));
+		assertThat(rated.overall()).isEqualTo(4);
+		assertThat(ratingCount(gift)).isOne();
+		assertThat(inMarket(() -> this.customerVisits.visit(payer, gift)).rating().canRate()).isFalse();
+
+		// Only for a recipient without an account: a request naming another account than the
+		// agreement's leaves the visit with no rater at all (fail-closed, as for the code).
+		UUID otherPayer = UuidV7.next();
+		this.clock.fixAt(START.minus(Duration.ofDays(2)));
+		UUID mismatched = this.data.occurrence(otherPayer, otherPayer,
+				"{\"type\": \"CUSTOMER\", \"customerId\": \"" + UuidV7.next() + "\"}", START, LENGTH);
+		this.data.team(mismatched, this.lead);
+		this.data.confirm(mismatched);
+		this.data.complete(mismatched, COMPLETED);
+		at(COMPLETED.plus(Duration.ofHours(1)));
+		assertThatThrownBy(() -> inMarket(
+				() -> this.ratings.create(otherPayer, mismatched, 4, List.of(), null, key(), path(mismatched))))
+			.isInstanceOf(AccessNotPermittedException.class);
+		assertThat(ratingCount(mismatched)).isZero();
 	}
 
 	@Test

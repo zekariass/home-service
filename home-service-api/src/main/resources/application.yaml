@@ -432,8 +432,9 @@ home-service:
     # fulfilment.yaml COMPLETION AND EVIDENCE). Fail-closed: every other tier, including
     # enhanced-safeguarding and any tier added or renamed later, never has photos, and a visit has
     # none unless both its agreed tier and the service's current tier are listed. A market also lists
-    # the services (completion-photo-services), empty until someone decides.
-    # OPEN-QUESTION (P1.E0-C, Q9, https://github.com/zekariass/home-service/pull/46): ILLUSTRATIVE.
+    # the service categories (completion-photo-service-categories). Decided (Q9,
+    # docs/DECISION_REGISTER.md): on for cleaning, never for childcare or elderly care (the
+    # enhanced-safeguarding tier).
     completion-photo-risk-tier-codes: [standard]
     # Keys from the secrets manager, Base64, at least 32 bytes each: the HMAC key that derives each
     # visit's check-in code and QR value from its stored seed (the code itself is never stored),
@@ -465,12 +466,14 @@ home-service:
         gps-fix-max-clock-skew: 2m
         gps-location-retention: 14d
         gps-location-max-retention: 30d
-        # OPEN-QUESTION (P1.E0-C, Q8, Q9, Q11, Q12, https://github.com/zekariass/home-service/pull/46):
-        # ILLUSTRATIVE as well (P1.E1b): when no access may be reported, which services may have
-        # completion photos (none until someone decides), the rating window, scale aspects and the
-        # privacy values of the provider's rating summary (minimum, batch, slot, period, bands).
+        # OPEN-QUESTION (P1.E0-C, Q8, Q11, Q12, https://github.com/zekariass/home-service/pull/46):
+        # ILLUSTRATIVE as well (P1.E1b): when no access may be reported, the rating window, scale
+        # aspects and the privacy values of the provider's rating summary (minimum, batch, slot,
+        # period, bands).
         no-access-report-after: 15m
-        completion-photo-services: []
+        # Decided (Q9): completion photos for cleaning, with consent per visit; the risk-tier
+        # allow-list above keeps childcare and elderly care off.
+        completion-photo-service-categories: [cleaning]
         completion-photo-max-count: 6
         rating-window: 14d
         rating-aspects: [punctuality, quality, conduct]
@@ -497,12 +500,14 @@ home-service:
         gps-fix-max-clock-skew: 2m
         gps-location-retention: 14d
         gps-location-max-retention: 30d
-        # OPEN-QUESTION (P1.E0-C, Q8, Q9, Q11, Q12, https://github.com/zekariass/home-service/pull/46):
-        # ILLUSTRATIVE as well (P1.E1b): when no access may be reported, which services may have
-        # completion photos (none until someone decides), the rating window, scale aspects and the
-        # privacy values of the provider's rating summary (minimum, batch, slot, period, bands).
+        # OPEN-QUESTION (P1.E0-C, Q8, Q11, Q12, https://github.com/zekariass/home-service/pull/46):
+        # ILLUSTRATIVE as well (P1.E1b): when no access may be reported, the rating window, scale
+        # aspects and the privacy values of the provider's rating summary (minimum, batch, slot,
+        # period, bands).
         no-access-report-after: 15m
-        completion-photo-services: []
+        # Decided (Q9): completion photos for cleaning, with consent per visit; the risk-tier
+        # allow-list above keeps childcare and elderly care off.
+        completion-photo-service-categories: [cleaning]
         completion-photo-max-count: 6
         rating-window: 14d
         rating-aspects: [punctuality, quality, conduct]

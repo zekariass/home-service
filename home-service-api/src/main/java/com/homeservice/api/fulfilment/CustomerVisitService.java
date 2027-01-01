@@ -26,6 +26,7 @@ import com.homeservice.api.assignment.StaffingService;
 import com.homeservice.api.assignment.StaffingView;
 import com.homeservice.api.catalogue.CatalogueService;
 import com.homeservice.api.catalogue.ServiceNotFoundException;
+import com.homeservice.api.catalogue.ServiceView;
 import com.homeservice.api.fulfilment.persistence.CheckInRepository;
 import com.homeservice.api.fulfilment.persistence.PhotoConsentEntity;
 import com.homeservice.api.fulfilment.persistence.PhotoConsentRepository;
@@ -165,7 +166,7 @@ public class CustomerVisitService {
 		boolean rated = this.ratings.findByOccurrenceId(occurrenceId).isPresent();
 		Instant rateBy = (occurrence.status() == OccurrenceStatus.COMPLETED && completedAt != null)
 				? completedAt.plus(market.ratingWindow()) : null;
-		boolean canRate = party.recipient() && rateBy != null && !rated && !this.clock.instant().isAfter(rateBy);
+		boolean canRate = party.rater() && rateBy != null && !rated && !this.clock.instant().isAfter(rateBy);
 		return new CustomerVisitView(occurrenceId, occurrence.agreementId(), occurrence.status(), occurrence.startsAt(),
 				occurrence.endsAt(), occurrence.timeZone(), providers(occurrenceId), checkIn,
 				visit.map(VisitEntity::getStartedAt).orElse(null), completedAt,
@@ -176,18 +177,18 @@ public class CustomerVisitService {
 	/**
 	 * Records whether completion photos may be taken in this visit ({@code setMyCompletionPhotoConsent};
 	 * Q9). Only the recipient with an account grants; the payer of a gift can only refuse, and a
-	 * refusal by either wins. Granting needs a service configured for completion photos
-	 * ({@code completionPhotoServices}, empty by default) whose agreed tier and current catalogue tier
-	 * are both on the allow-list ({@code completionPhotoRiskTierCodes}: fail-closed, so the
+	 * refusal by either wins. Granting needs a service configured for completion photos by its current
+	 * catalogue category ({@code completionPhotoServiceCategories}, Q9: cleaning), whose agreed tier
+	 * and current catalogue tier are both on the allow-list ({@code completionPhotoRiskTierCodes}: fail-closed, so the
 	 * enhanced-safeguarding tier and any unknown or renamed tier never have photos), and an occurrence
 	 * that is not final. These are checked under the visit's and the consent's row locks, so a
 	 * completion cannot slip in between. Refusing is always possible. Setting the same value again
 	 * changes nothing.
 	 * <p>
-	 * OPEN-QUESTION (P1.E0-C, Q9; https://github.com/zekariass/home-service/pull/46): where a service
-	 * is configured for photos, per-visit consent, and that safeguarding-tier services never have
-	 * photos are placeholders. Completion photo uploads are not implemented yet (P1.E1b Follow-ups),
-	 * so a withdrawal has no photos to delete.
+	 * Decided (Q9, docs/DECISION_REGISTER.md): photos for cleaning, with consent per visit, never for
+	 * childcare or elderly care. Completion photo uploads are not implemented yet (P1.E1c Follow-ups:
+	 * they bring the decided 30-day deletion and the complaint hold), so a withdrawal has no photos to
+	 * delete.
 	 * @return the effective consent
 	 * @throws OccurrenceNotFoundException as {@link #visit}
 	 * @throws AccessNotPermittedException for a payer of a gift who grants, and anyone who grants when
@@ -244,17 +245,17 @@ public class CustomerVisitService {
 		}
 		AgreedServiceView service = this.agreements.agreedService(occurrence.agreementId())
 			.orElseThrow(() -> new FulfilmentStateConflictException("no agreed service"));
-		if (!this.settings.current().completionPhotoServices().contains(service.serviceCode())) {
-			throw new FulfilmentStateConflictException("service not configured for completion photos");
-		}
-		String currentTier;
+		ServiceView current;
 		try {
-			currentTier = this.catalogue.getActiveService(service.serviceCode()).riskTier().code();
+			current = this.catalogue.getActiveService(service.serviceCode());
 		}
 		catch (ServiceNotFoundException ex) {
 			throw new FulfilmentStateConflictException("service no longer active");
 		}
-		if (!this.settings.completionPhotoTier(service.riskTierCode(), currentTier)) {
+		if (!this.settings.current().completionPhotoServiceCategories().contains(current.categoryCode())) {
+			throw new FulfilmentStateConflictException("service not configured for completion photos");
+		}
+		if (!this.settings.completionPhotoTier(service.riskTierCode(), current.riskTier().code())) {
 			throw new FulfilmentStateConflictException("risk tier not allowed completion photos");
 		}
 	}
@@ -305,8 +306,11 @@ public class CustomerVisitService {
 				visit.getNoteForCustomer(), visit.getCustomerConfirmedAt());
 	}
 
-	/** The occurrence for its payer or recipient, and whether the customer is its recipient with an account. */
-	private record Party(OccurrenceView occurrence, boolean recipient) {
+	/**
+	 * The occurrence for its payer or recipient, whether the customer is its recipient with an account,
+	 * and whether they rate it (the recipient, or the payer of a gift to someone without an account, Q19).
+	 */
+	private record Party(OccurrenceView occurrence, boolean recipient, boolean rater) {
 	}
 
 	private Party party(UUID customerId, UUID occurrenceId) {
@@ -317,7 +321,8 @@ public class CustomerVisitService {
 					&& !agreement.payerCustomerId().equals(customerId))) {
 				throw new OccurrenceNotFoundException(occurrenceId);
 			}
-			return new Party(occurrence, this.recipients.codeRecipient(agreement).filter(customerId::equals).isPresent());
+			return new Party(occurrence, this.recipients.codeRecipient(agreement).filter(customerId::equals).isPresent(),
+					this.recipients.rater(agreement).filter(customerId::equals).isPresent());
 		}));
 	}
 

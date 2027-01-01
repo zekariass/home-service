@@ -30,7 +30,7 @@ public class LateCancellationQueries {
 	}
 
 	/** A recorded late cancellation. */
-	public record LateCancellationRow(UUID id, UUID changeRequestId, UUID agreementId, UUID occurrenceId, String kind,
+	public record LateCancellationRow(UUID id, @Nullable UUID changeRequestId, UUID agreementId, UUID occurrenceId, String kind,
 			@Nullable Money fee, @Nullable UUID invoiceId, @Nullable String feeRefusal, boolean providerCompensated,
 			Instant appliedAt) {
 
@@ -43,18 +43,21 @@ public class LateCancellationQueries {
 	}
 
 	/**
-	 * Inserts the change request's late cancellation unless it has one.
-	 * @return the new row's ID, empty if the change request already has one (nothing is written)
+	 * Inserts the change request's late cancellation unless it has one, or, without a change request
+	 * (kind NO_ACCESS), the occurrence's no-access charge unless it has one.
+	 * @return the new row's ID, empty if there is one already (nothing is written)
 	 */
-	public Optional<UUID> insert(UUID changeRequestId, UUID agreementId, UUID occurrenceId, String kind,
+	public Optional<UUID> insert(@Nullable UUID changeRequestId, UUID agreementId, UUID occurrenceId, String kind,
 			boolean providerCompensated, Instant appliedAt, Instant now) {
 		UUID id = UuidV7.next();
+		String conflict = (changeRequestId != null) ? "on conflict (market_id, change_request_id) do nothing"
+				: "on conflict (market_id, occurrence_id) where kind = 'NO_ACCESS' do nothing";
 		int inserted = this.jdbc.sql("""
 				insert into fulfilment_late_cancellations (id, market_id, change_request_id, agreement_id, occurrence_id,
 				    kind, provider_compensated, applied_at, version, created_at, updated_at)
 				values (:id, :marketId, :changeRequestId, :agreementId, :occurrenceId, :kind, :compensated, :appliedAt, 0,
 				    :now, :now)
-				on conflict (market_id, change_request_id) do nothing""")
+				""" + conflict)
 			.param("id", id)
 			.param("marketId", MarketScope.require())
 			.param("changeRequestId", changeRequestId)
@@ -138,17 +141,31 @@ public class LateCancellationQueries {
 				where market_id = :marketId and change_request_id = :changeRequestId""")
 			.param("marketId", MarketScope.require())
 			.param("changeRequestId", changeRequestId)
-			.query((rs, n) -> {
-				BigDecimal amount = rs.getBigDecimal("fee_amount");
-				String currency = rs.getString("fee_currency");
-				return new LateCancellationRow(rs.getObject("id", UUID.class),
-						rs.getObject("change_request_id", UUID.class), rs.getObject("agreement_id", UUID.class),
-						rs.getObject("occurrence_id", UUID.class), rs.getString("kind"),
-						(amount != null && currency != null) ? Money.of(amount, currency) : null,
-						rs.getObject("invoice_id", UUID.class), rs.getString("fee_refusal"),
-						rs.getBoolean("provider_compensated"), rs.getObject("applied_at", OffsetDateTime.class).toInstant());
-			})
+			.query(LateCancellationQueries::row)
 			.optional();
+	}
+
+	/** The occurrence's no-access charge (kind NO_ACCESS), if one was recorded. */
+	public Optional<LateCancellationRow> findNoAccess(UUID occurrenceId) {
+		return this.jdbc.sql("""
+				select id, change_request_id, agreement_id, occurrence_id, kind, fee_amount, fee_currency, invoice_id,
+				    fee_refusal, provider_compensated, applied_at
+				from fulfilment_late_cancellations
+				where market_id = :marketId and occurrence_id = :occurrenceId and kind = 'NO_ACCESS'""")
+			.param("marketId", MarketScope.require())
+			.param("occurrenceId", occurrenceId)
+			.query(LateCancellationQueries::row)
+			.optional();
+	}
+
+	private static LateCancellationRow row(java.sql.ResultSet rs, int n) throws java.sql.SQLException {
+		BigDecimal amount = rs.getBigDecimal("fee_amount");
+		String currency = rs.getString("fee_currency");
+		return new LateCancellationRow(rs.getObject("id", UUID.class), rs.getObject("change_request_id", UUID.class),
+				rs.getObject("agreement_id", UUID.class), rs.getObject("occurrence_id", UUID.class), rs.getString("kind"),
+				(amount != null && currency != null) ? Money.of(amount, currency) : null,
+				rs.getObject("invoice_id", UUID.class), rs.getString("fee_refusal"), rs.getBoolean("provider_compensated"),
+				rs.getObject("applied_at", OffsetDateTime.class).toInstant());
 	}
 
 	/** The shares of a late cancellation, in the order they were recorded. */

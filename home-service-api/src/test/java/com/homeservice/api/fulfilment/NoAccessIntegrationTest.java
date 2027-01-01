@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
-import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -25,6 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.assignment.OccurrenceTeamChanged;
+import com.homeservice.api.fulfilment.persistence.LateCancellationQueries;
 import com.homeservice.api.identity.AccessNotPermittedException;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
@@ -52,6 +52,9 @@ class NoAccessIntegrationTest {
 	static final UUID STAFF_USER = UUID.fromString("01a2b000-0000-7000-8000-0000000e1b01");
 
 	static final UUID OTHER_STAFF_USER = UUID.fromString("01a2b000-0000-7000-8000-0000000e1b02");
+
+	@Autowired
+	LateCancellationQueries lateCancellations;
 
 	@Autowired
 	ApplicationContext context;
@@ -175,7 +178,7 @@ class NoAccessIntegrationTest {
 	}
 
 	@Test
-	void staffConfirmingMovesTheOccurrenceToNoAccessAndChargesNothing() {
+	void staffConfirmingMovesTheOccurrenceToNoAccessAndRecordsTheSharesWithoutAFee() {
 		at(START.plus(Duration.ofMinutes(20)));
 		report(key());
 		long version = inMarket(() -> this.staffVisits.get(this.occurrence)).lockVersion();
@@ -189,12 +192,27 @@ class NoAccessIntegrationTest {
 		assertThat(alerts()).containsEntry("NO_ACCESS_REPORTED", "RESOLVED")
 			.containsEntry("NO_ACCESS_CHARGE_UNDECIDED", "OPEN");
 		assertThat(outcome("NO_ACCESS_REPORTED")).isEqualTo("NO_ACCESS_CONFIRMED");
-		// No customer fee and no provider share until the owner decides how no access is charged (Q8).
+		// D7: the customer pays the visit's full price on the agreement's own invoice, so no fee is
+		// invoiced; the shares are recorded once after the decision commits. The team's test pay book
+		// version cannot pay here, so both providers' shares are recorded as not paid.
+		UUID agreement = inMarket(() -> this.agreements.occurrence(this.occurrence)).agreementId();
+		await().atMost(Duration.ofSeconds(30))
+			.until(() -> inMarket(() -> this.lateCancellations.findNoAccess(this.occurrence)).isPresent());
+		assertThat(inMarket(() -> this.lateCancellations.findNoAccess(this.occurrence))).hasValueSatisfying(row -> {
+			assertThat(row.kind()).isEqualTo("NO_ACCESS");
+			assertThat(row.changeRequestId()).isNull();
+			assertThat(row.fee()).isNull();
+			assertThat(row.invoiceId()).isNull();
+			assertThat(inMarket(() -> this.lateCancellations.shares(row.id())))
+				.extracting(LateCancellationQueries.ShareRow::outcome)
+				.hasSize(2)
+				.doesNotContain("EARNING_RECORDED");
+		});
 		assertThat(this.data.jdbc()
-			.sql("SELECT count(*) FROM invoices WHERE agreement_id = :agreement AND kind = 'ADDITIONAL'")
-			.param("agreement", inMarket(() -> this.agreements.occurrence(this.occurrence)).agreementId())
-			.query(Long.class)
-			.single()).isZero();
+			.sql("SELECT total_amount FROM invoices WHERE agreement_id = :agreement AND kind = 'ADDITIONAL'")
+			.param("agreement", agreement)
+			.query(java.math.BigDecimal.class)
+			.list()).isEmpty();
 
 		// The staff user who confirmed it is not also its finance reviewer (Q1 placeholder).
 		VisitAlertView finance = confirmed.alerts()
@@ -287,12 +305,7 @@ class NoAccessIntegrationTest {
 	void aLeadWhoIsNoLongerTheLeadHasTheirReportWithdrawn() {
 		at(START.plus(Duration.ofMinutes(20)));
 		report(key());
-		this.data.jdbc()
-			.sql("UPDATE assignments SET status = 'RELEASED', ended_at = :at, end_reason = 'RELEASED_BY_STAFF' "
-					+ "WHERE id = :id")
-			.param("at", Timestamp.from(this.clock.instant()))
-			.param("id", this.team.leadAssignmentId())
-			.update();
+		this.data.release(this.team.leadAssignmentId(), "RELEASED_BY_STAFF", this.clock.instant());
 		publish(new OccurrenceTeamChanged(UuidV7.next(), ETHIOPIA, this.occurrence, null));
 		await().atMost(Duration.ofSeconds(30)).until(() -> reports().equals(List.of("WITHDRAWN")));
 		assertThat(outcome("NO_ACCESS_REPORTED")).isEqualTo("NO_ACCESS_WITHDRAWN");

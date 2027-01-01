@@ -6,7 +6,6 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -31,16 +30,22 @@ import com.homeservice.api.billing.InvoiceService;
 import com.homeservice.api.billing.InvoiceView;
 import com.homeservice.api.billing.NewInvoiceLine;
 import com.homeservice.api.fulfilment.persistence.LateCancellationQueries;
+import com.homeservice.api.fulfilment.persistence.NoAccessReportEntity;
+import com.homeservice.api.fulfilment.persistence.NoAccessReportRepository;
+import com.homeservice.api.fulfilment.persistence.VisitRepository;
 import com.homeservice.api.ledger.EarningView;
 import com.homeservice.api.ledger.EarningsService;
 import com.homeservice.api.ledger.LedgerIdempotencyConflictException;
 import com.homeservice.api.ledger.LedgerReference;
 import com.homeservice.api.ledger.NewEarning;
 import com.homeservice.api.ledger.payrules.PayResult;
+import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.ChangeRequestKind;
 import com.homeservice.api.scheduling.agreement.ChangeRequestService;
 import com.homeservice.api.scheduling.agreement.ChangeRequestStatus;
 import com.homeservice.api.scheduling.agreement.ChangeRequestView;
+import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
+import com.homeservice.api.scheduling.agreement.OccurrenceView;
 import com.homeservice.api.scheduling.policy.ChargeOutcome;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.money.Money;
@@ -71,6 +76,10 @@ import io.micrometer.core.instrument.MeterRegistry;
  * records once. A refusal by billing (a market without an invoice number series, for example) or
  * by the ledger is recorded and raised to finance once, not retried; any other failure rolls the
  * attempt back, the row included, and the event is delivered again.
+ * <p>
+ * <b>No access</b> (decided, D7 and Q8; P1.E1c): a visit staff confirm as NO_ACCESS is settled the
+ * same way, once per occurrence ({@link #recordNoAccess}), with the providers' shares and no fee:
+ * the customer already pays the visit's full price on the agreement's own invoice.
  * <p>
  * OPEN-QUESTION (fulfilment.yaml Q8; P1.E1b): whether the provider's share waits for the customer
  * to pay the fee is not settled. Placeholder: the earning is recorded when the change is applied,
@@ -104,6 +113,9 @@ class LateCancellations {
 
 	static final String LEDGER_REFUSED = "LEDGER_REFUSED";
 
+	/** The kind of a confirmed no-access visit's row (D7). */
+	static final String NO_ACCESS = "NO_ACCESS";
+
 	private static final Set<ChangeRequestKind> KINDS = EnumSet.of(ChangeRequestKind.SKIP,
 			ChangeRequestKind.RESCHEDULE);
 
@@ -121,13 +133,24 @@ class LateCancellations {
 
 	private final ObjectProvider<MeterRegistry> unsettled;
 
+	private final AgreementService agreements;
+
+	private final VisitRepository visits;
+
+	private final NoAccessReportRepository reports;
+
 	private final Clock clock;
 
 	private final TransactionTemplate attempts;
 
 	LateCancellations(ChangeRequestService changeRequests, InvoiceService invoices, EarningsService earnings,
 			LateCancellationPay pay, LateCancellationQueries queries, CurrencyDefinitions currencies,
-			ObjectProvider<MeterRegistry> meters, Clock clock, PlatformTransactionManager transactionManager) {
+			ObjectProvider<MeterRegistry> meters, AgreementService agreements, VisitRepository visits,
+			NoAccessReportRepository reports, Clock clock,
+			PlatformTransactionManager transactionManager) {
+		this.agreements = agreements;
+		this.visits = visits;
+		this.reports = reports;
 		this.changeRequests = changeRequests;
 		this.invoices = invoices;
 		this.earnings = earnings;
@@ -168,16 +191,63 @@ class LateCancellations {
 		if (fee.isEmpty() && !compensated) {
 			return false;
 		}
+		Instant decidedAt = (request.decidedAt() != null) ? request.decidedAt() : appliedAt;
+		return settle(new Cancellation(request.id(), request.kind().name(), request.agreementId(), occurrenceId, fee,
+				compensated, appliedAt, decidedAt));
+	}
+
+	/**
+	 * Records the providers' shares of a confirmed no-access visit (decided, D7 and Q8,
+	 * docs/DECISION_REGISTER.md: the customer pays the full price of a no-access visit and part of it
+	 * goes to the provider), exactly as {@link #record} does for a late skip, once per occurrence. The
+	 * shares are the pay rules' LATE_CANCELLED shares of the assignments owed at the confirmation.
+	 * <p>
+	 * No fee is invoiced: every agreement is billed before its visits (the one-time order's invoice,
+	 * or the plan's cycle invoice), and billing does not credit a NO_ACCESS occurrence, so the
+	 * customer has already paid the full price. A second invoice would charge the visit twice.
+	 * <p>
+	 * OPEN-QUESTION (D7): charging less than the full price would mean a partial credit on the paid
+	 * invoice; not built unless the owner asks for it.
+	 * @return whether anything was recorded now
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	boolean recordNoAccess(UUID occurrenceId) {
+		// Fulfilment's own rows first: NO_ACCESS is reached only by staff confirming the lead's report,
+		// so without one there is nothing to charge and scheduling is not asked.
+		Optional<Instant> confirmedAt = this.visits.findByOccurrenceId(occurrenceId)
+			.flatMap(visit -> this.reports.findFirstByVisitIdAndStatusOrderByReportedAtDesc(visit.id(),
+					NoAccessReportStatus.CONFIRMED))
+			.map(NoAccessReportEntity::getDecidedAt);
+		if (confirmedAt.isEmpty()) {
+			// IDs only.
+			log.warn("Occurrence {} is NO_ACCESS without a confirmed no-access report: nothing charged", occurrenceId);
+			return false;
+		}
+		OccurrenceView occurrence = this.agreements.occurrence(occurrenceId);
+		if (occurrence.status() != OccurrenceStatus.NO_ACCESS) {
+			return false;
+		}
+		return settle(new Cancellation(null, NO_ACCESS, occurrence.agreementId(), occurrenceId, Optional.empty(), true,
+				confirmedAt.get(), confirmedAt.get()));
+	}
+
+	/**
+	 * Settles one cancellation in attempts. Each attempt runs in its own transaction, which commits the
+	 * late-cancellation row, the invoice and the earnings together. When billing refuses the fee or
+	 * the ledger refuses a share, the attempt is rolled back whole (a refusal inside billing or the
+	 * ledger dooms the transaction it joins), and a new attempt records that refusal instead of asking
+	 * again. There are at most one attempt per refusal plus one.
+	 */
+	private boolean settle(Cancellation cancellation) {
 		// The pay rules are read before anything is written, outside any transaction (see
 		// LateCancellationPay): a refusal there is recorded, never a rollback of the fee.
-		Instant decidedAt = (request.decidedAt() != null) ? request.decidedAt() : appliedAt;
-		List<LateCancellationPay.Share> shares = compensated ? this.pay.shares(occurrenceId, decidedAt) : List.of();
+		List<LateCancellationPay.Share> shares = cancellation.compensated()
+				? this.pay.shares(cancellation.occurrenceId(), cancellation.decidedAt()) : List.of();
 		Refusals refusals = Refusals.NONE;
 		for (int attempt = 0; attempt <= shares.size() + 1; attempt++) {
 			Refusals known = refusals;
 			try {
-				return Boolean.TRUE.equals(
-						this.attempts.execute(status -> attempt(request, occurrenceId, fee, compensated, shares, known)));
+				return Boolean.TRUE.equals(this.attempts.execute(status -> attempt(cancellation, shares, known)));
 			}
 			catch (FeeRefused ex) {
 				refusals = refusals.withFee(ex.reason);
@@ -186,27 +256,29 @@ class LateCancellations {
 				refusals = refusals.withShare(ex.assignmentId, ex.reason);
 			}
 		}
-		throw new IllegalStateException("Late cancellation of change request " + changeRequestId + " did not settle");
+		throw new IllegalStateException(
+				"Late cancellation " + cancellation.kind() + " of occurrence " + cancellation.occurrenceId() + " did not settle");
 	}
 
 	/** One attempt, in its own transaction: the row, the fee's invoice, the shares, and the alert. */
-	private boolean attempt(ChangeRequestView request, UUID occurrenceId, Optional<Money> fee, boolean compensated,
-			List<LateCancellationPay.Share> shares, Refusals refusals) {
-		Instant appliedAt = Objects.requireNonNull(request.appliedAt());
+	private boolean attempt(Cancellation cancellation, List<LateCancellationPay.Share> shares, Refusals refusals) {
+		UUID occurrenceId = cancellation.occurrenceId();
+		Instant appliedAt = cancellation.appliedAt();
 		Instant now = this.clock.instant();
-		Optional<UUID> recorded = this.queries.insert(request.id(), request.agreementId(), occurrenceId,
-				request.kind().name(), compensated, appliedAt, now);
+		Optional<UUID> recorded = this.queries.insert(cancellation.changeRequestId(), cancellation.agreementId(),
+				occurrenceId, cancellation.kind(), cancellation.compensated(), appliedAt, now);
 		if (recorded.isEmpty()) {
 			return false;
 		}
 		UUID id = recorded.get();
+		Optional<Money> fee = cancellation.fee();
 		if (fee.isPresent()) {
 			Money charged = fee.get().requireAligned(this.currencies.require(fee.get().currency()));
 			if (refusals.fee() != null) {
 				this.queries.recordFeeRefused(id, charged, refusals.fee(), now);
 			}
 			else {
-				this.queries.recordInvoice(id, charged, invoice(request.agreementId(), occurrenceId, charged), now);
+				this.queries.recordInvoice(id, charged, invoice(cancellation.agreementId(), occurrenceId, charged), now);
 			}
 		}
 		for (LateCancellationPay.Share share : shares) {
@@ -237,7 +309,7 @@ class LateCancellations {
 
 				@Override
 				public void afterCommit() {
-					unsettled(request.id(), occurrenceId, alerted);
+					unsettled(cancellation, alerted);
 				}
 
 			});
@@ -285,16 +357,17 @@ class LateCancellations {
 	 * Alerts operations to a late cancellation recorded with a refusal: finance settles it by hand
 	 * (fulfilment.yaml, LATE CANCELLATION). IDs and reasons only, never an amount or a name.
 	 */
-	private void unsettled(UUID changeRequestId, UUID occurrenceId, Refusals refusals) {
+	private void unsettled(Cancellation cancellation, Refusals refusals) {
 		if (refusals.fee() != null) {
 			this.unsettled.ifAvailable(meters -> meters.counter(UNSETTLED, "part", "fee").increment());
-			log.error("Late cancellation of change request {} on occurrence {} recorded without its fee invoice: {}",
-					changeRequestId, occurrenceId, refusals.fee());
+			log.error("Late cancellation ({}, change request {}) on occurrence {} recorded without its fee invoice: {}",
+					cancellation.kind(), cancellation.changeRequestId(), cancellation.occurrenceId(), refusals.fee());
 		}
 		refusals.shares().forEach((assignmentId, reason) -> {
 			this.unsettled.ifAvailable(meters -> meters.counter(UNSETTLED, "part", "share").increment());
-			log.error("Late cancellation of change request {} on occurrence {} recorded without the share of "
-					+ "assignment {}: {}", changeRequestId, occurrenceId, assignmentId, reason);
+			log.error("Late cancellation ({}, change request {}) on occurrence {} recorded without the share of "
+					+ "assignment {}: {}", cancellation.kind(), cancellation.changeRequestId(),
+					cancellation.occurrenceId(), assignmentId, reason);
 		});
 	}
 
@@ -305,6 +378,14 @@ class LateCancellations {
 			return Optional.empty();
 		}
 		return Optional.of(charge);
+	}
+
+	/**
+	 * What is settled: a late skip or reschedule ({@code changeRequestId} set) or a confirmed no-access
+	 * visit ({@link #NO_ACCESS}, none), as the row records it.
+	 */
+	private record Cancellation(@Nullable UUID changeRequestId, String kind, UUID agreementId, UUID occurrenceId,
+			Optional<Money> fee, boolean compensated, Instant appliedAt, Instant decidedAt) {
 	}
 
 	/** What billing and the ledger refused in earlier attempts, recorded instead of asked again. */
