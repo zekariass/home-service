@@ -57,6 +57,9 @@ public final class FulfilmentTestData {
 
 	public static final ZoneId ADDIS_ABABA = ZoneId.of("Africa/Addis_Ababa");
 
+	/** Assignment's status-history record type (its AssignmentLifecycle.RECORD_TYPE). */
+	private static final String ASSIGNMENT = "assignment.assignment";
+
 	static final Actor STAFF = Actor.staff("01a2b000-0000-7000-8000-0000000e1a01");
 
 	private static final AtomicInteger SEQUENCE = new AtomicInteger((int) (System.nanoTime() % 1_000_000));
@@ -246,7 +249,18 @@ public final class FulfilmentTestData {
 			.param("hash", payBookHash)
 			.param("now", now)
 			.update();
+		assignmentHistory(id, null, "ACCEPTED", now.toInstant());
 		return id;
+	}
+
+	/**
+	 * Records an assignment's status change in its history (test setup only), as assignment's own
+	 * service does, so that assignment's listeners can continue the history of these rows.
+	 */
+	private void assignmentHistory(UUID assignmentId, @Nullable String from, String to, Instant at) {
+		MarketScope.run(ETHIOPIA,
+				() -> this.transactions.executeWithoutResult(tx -> this.history.recordTransition(new StatusChange(
+						ASSIGNMENT, assignmentId, ETHIOPIA, from, to, "TEST_SETUP", STAFF, "test", "test setup", at))));
 	}
 
 	/**
@@ -299,6 +313,8 @@ public final class FulfilmentTestData {
 		if (inserted != 1) {
 			throw new IllegalStateException("no assignment " + assignmentId);
 		}
+		assignmentHistory(assignmentId, "ACCEPTED", "RELEASED", endedAt);
+		assignmentHistory(id, null, "ACCEPTED", endedAt);
 		return id;
 	}
 
