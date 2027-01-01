@@ -14260,10 +14260,10 @@ export interface components {
          */
         AssignmentStatus: "CANDIDATE_IDENTIFIED" | "OFFERED" | "AWAITING_RESPONSE" | "ACCEPTED" | "DECLINED" | "EXPIRED" | "CANCELLED" | "RELEASED";
         /**
-         * @description Why an assignment reached a final status. DECLINED: PROVIDER_DECLINED. EXPIRED: RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED. CANCELLED: WITHDRAWN_BY_STAFF, OCCURRENCE_ENDED, OCCURRENCE_RETIMED (a plan change moved the visit), AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED, SLOT_REMOVED. RELEASED: RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, PROVIDER_OFFBOARDED.
+         * @description Why an assignment reached a final status. DECLINED: PROVIDER_DECLINED. EXPIRED: RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED. CANCELLED: WITHDRAWN_BY_STAFF, OCCURRENCE_ENDED, OCCURRENCE_RETIMED (a plan change moved the visit), AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED, SLOT_REMOVED, SAFEGUARDING_REVOKED. RELEASED: RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, PROVIDER_OFFBOARDED, SAFEGUARDING_REVOKED. SAFEGUARDING_REVOKED: the officer revoked the provider's meet-and-greet with the household, and the provider's pending work and accepted work of visits that have not begun with that household ended [system]; the visits stay, for staff to staff again (support.yaml Q9, P1.S1-1; OPEN-QUESTION).
          * @enum {string}
          */
-        AssignmentEndReason: "PROVIDER_DECLINED" | "RESPONSE_WINDOW_PASSED" | "CANDIDATE_HOLD_LAPSED" | "NO_RESPONSE_RECORDED" | "WITHDRAWN_BY_STAFF" | "RELEASED_BY_STAFF" | "PROVIDER_WITHDREW" | "REPLACED" | "OCCURRENCE_ENDED" | "OCCURRENCE_RETIMED" | "AGREEMENT_ENDED" | "PROVIDER_NOT_ELIGIBLE" | "PROVIDER_SUSPENDED" | "PROVIDER_OFFBOARDED" | "SLOT_REMOVED";
+        AssignmentEndReason: "PROVIDER_DECLINED" | "RESPONSE_WINDOW_PASSED" | "CANDIDATE_HOLD_LAPSED" | "NO_RESPONSE_RECORDED" | "WITHDRAWN_BY_STAFF" | "RELEASED_BY_STAFF" | "PROVIDER_WITHDREW" | "REPLACED" | "OCCURRENCE_ENDED" | "OCCURRENCE_RETIMED" | "AGREEMENT_ENDED" | "PROVIDER_NOT_ELIGIBLE" | "PROVIDER_SUSPENDED" | "PROVIDER_OFFBOARDED" | "SLOT_REMOVED" | "SAFEGUARDING_REVOKED";
         AdminAssignmentSummary: {
             /** Format: uuid */
             assignmentId: string;
@@ -22041,23 +22041,14 @@ export interface components {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
             };
         };
-        /** @description 503, problem type `urn:home-service:problem:candidate-search-busy`: the step re-checks the provider for the slot on the server (blockers, flags, rank and time), which takes a turn among the candidate searches the server runs at once, and it did not get one within a short wait. Nothing was changed, and nothing was counted against the search rate limit. An Idempotency-Key does not keep this answer: retry with the same key after `Retry-After` seconds. */
-        AssignmentStepBusy: {
+        /** @description 503, with one of two problem types. `urn:home-service:problem:candidate-search-busy` (as AssignmentStepBusy): the re-check of the provider got no turn; nothing was changed, and the Idempotency-Key does not keep this answer; retry with the same key after `Retry-After` seconds. `urn:home-service:problem:access-log-unavailable` (support.yaml AccessLogUnavailable): the offer WAS accepted, but the job it answers with holds the released details of an enhanced-tier visit, whose read could not be recorded in the access log, so nothing is shown (fail closed). The acceptance is kept: retry with the same Idempotency-Key, which answers with the job once the read can be recorded. */
+        JobAcceptanceUnavailable: {
             headers: {
                 "X-Correlation-Id": components["headers"]["CorrelationId"];
                 "Retry-After": components["headers"]["RetryAfter"];
                 [name: string]: unknown;
             };
             content: {
-                /**
-                 * @example {
-                 *       "type": "urn:home-service:problem:candidate-search-busy",
-                 *       "title": "Service Unavailable",
-                 *       "status": 503,
-                 *       "detail": "Too many candidate searches are running. Try again shortly.",
-                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
-                 *     }
-                 */
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
@@ -22089,6 +22080,26 @@ export interface components {
             };
             content: {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 503, problem type `urn:home-service:problem:candidate-search-busy`: the step re-checks the provider for the slot on the server (blockers, flags, rank and time), which takes a turn among the candidate searches the server runs at once, and it did not get one within a short wait. Nothing was changed, and nothing was counted against the search rate limit. An Idempotency-Key does not keep this answer: retry with the same key after `Retry-After` seconds. */
+        AssignmentStepBusy: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Retry-After": components["headers"]["RetryAfter"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "urn:home-service:problem:candidate-search-busy",
+                 *       "title": "Service Unavailable",
+                 *       "status": 503,
+                 *       "detail": "Too many candidate searches are running. Try again shortly.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
             };
         };
         /** @description 429: this staff user ran more than `candidateSearchesPerStaffPerHour` candidate searches (Q12). Try again after `Retry-After` seconds. */
@@ -32808,7 +32819,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["JobOfferConflict"];
             422: components["responses"]["ProviderActionInvalidInput"];
-            503: components["responses"]["AssignmentStepBusy"];
+            503: components["responses"]["JobAcceptanceUnavailable"];
         };
     };
     declineMyJobOffer: {
