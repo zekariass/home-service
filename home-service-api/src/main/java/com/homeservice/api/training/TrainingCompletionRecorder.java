@@ -1,5 +1,6 @@
 package com.homeservice.api.training;
 
+import java.time.Instant;
 import java.util.Comparator;
 import java.util.Objects;
 import java.util.Optional;
@@ -72,6 +73,7 @@ class TrainingCompletionRecorder {
 			return Optional.empty();
 		}
 		UUID attemptId = null;
+		Instant evidenceAt = Instant.MIN;
 		if (current.quiz() != null) {
 			Optional<QuizAttemptEntity> pass = this.attempts
 				.findByProviderIdAndModuleIdOrderByIssuedAtDesc(providerId, moduleId)
@@ -82,6 +84,7 @@ class TrainingCompletionRecorder {
 				return Optional.empty();
 			}
 			attemptId = pass.get().id();
+			evidenceAt = Objects.requireNonNull(pass.get().getReceivedAt());
 		}
 		UUID signOffId = null;
 		if (current.practicalSignOffRequired()) {
@@ -93,18 +96,26 @@ class TrainingCompletionRecorder {
 				return Optional.empty();
 			}
 			signOffId = competent.get().id();
+			evidenceAt = latest(evidenceAt, competent.get().getRecordedAt());
 		}
 		if (attemptId == null && signOffId == null) {
 			return Optional.empty();
 		}
+		// Completed when its evidence was, not when this row is written: a completion recreated after a
+		// withdrawal rests on older evidence, and CertificationAwards compares this time with the end of
+		// a revoked or expired award, so older evidence must not earn that level again.
 		TrainingCompletionEntity completion = this.completions.saveAndFlush(
-				new TrainingCompletionEntity(providerId, moduleId, attemptId, signOffId, this.records.now()));
+				new TrainingCompletionEntity(providerId, moduleId, attemptId, signOffId, evidenceAt));
 		this.records.recordCreated(RECORD_TYPE, completion.id(), TrainingCompletionStatus.COMPLETED, CREATED_EVENT,
 				TrainingRecords.system());
 		this.records.publish(new TrainingModuleCompleted(UuidV7.next(), MarketScope.require(), providerId, moduleId,
 				completion.id()));
 		this.awards.evaluate(providerId);
 		return Optional.of(completion);
+	}
+
+	private static Instant latest(Instant first, Instant second) {
+		return first.isAfter(second) ? first : second;
 	}
 
 	/** Whether an ACTIVE certification award rests on the completion (the void guard). */

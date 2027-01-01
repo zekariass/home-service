@@ -208,6 +208,41 @@ class TrainingSignOffIntegrationTest {
 			.satisfies(completion -> assertThat(completion.get("status")).isEqualTo("WITHDRAWN"));
 	}
 
+	/** Review of #117 (R1): a trainer's voiding must not undo a certifications manager's revocation. */
+	@Test
+	void aCompletionMadeAgainOnEvidenceFromBeforeARevocationDoesNotAwardTheLevelAgain() {
+		TrainingModuleView module = this.fixtures.published(false, true);
+		this.fixtures.path(SKILL, level("level-1", null, module.id()));
+		Provider provider = this.fixtures.provider();
+		PracticalSignOffView first = this.fixtures.signOff(provider, module.id(), SignOffOutcome.COMPETENT);
+		this.clock.fixAt(NOW.plusSeconds(60));
+		PracticalSignOffView second = this.fixtures.signOff(provider, module.id(), SignOffOutcome.COMPETENT);
+		CertificationAwardView award = this.fixtures.awardsOf(provider.id()).getFirst();
+		this.clock.fixAt(NOW.plusSeconds(3600));
+		inEthiopia(() -> this.fixtures.awards.revoke(award.id(), "Test reason", STAFF));
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
+
+		this.clock.fixAt(NOW.plusSeconds(7200));
+		inEthiopia(() -> this.fixtures.signOffs.voidSignOff(provider.id(), first.id(), "Test reason", STAFF));
+
+		// The module is completed again on the second sign-off, at that sign-off's time, which is
+		// before the revocation: no new award, and the level stays taken away.
+		assertThat(completions(provider)).filteredOn(completion -> "COMPLETED".equals(completion.get("status")))
+			.singleElement()
+			.satisfies(completion -> assertThat(completion.get("sign_off_id")).isEqualTo(second.id()));
+		assertThat(this.fixtures.awardsOf(provider.id()))
+			.noneMatch(found -> found.status() == CertificationAwardStatus.ACTIVE);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
+
+		// A new assessment after the revocation is new evidence, and earns the level again.
+		this.clock.fixAt(NOW.plusSeconds(10800));
+		this.fixtures.signOff(provider, module.id(), SignOffOutcome.COMPETENT);
+		inEthiopia(() -> this.fixtures.signOffs.voidSignOff(provider.id(), second.id(), "Test reason", STAFF));
+		assertThat(this.fixtures.awardsOf(provider.id()))
+			.anyMatch(found -> found.status() == CertificationAwardStatus.ACTIVE);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isEqualTo("level-1");
+	}
+
 	@Test
 	void aVoidedAttemptNoLongerCountsAndItsCompletionIsWithdrawn() {
 		TrainingModuleView module = this.fixtures.published(true, false);

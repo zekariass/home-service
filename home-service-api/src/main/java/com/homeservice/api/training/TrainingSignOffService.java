@@ -31,7 +31,10 @@ import com.homeservice.api.training.persistence.TrainingModuleRepository;
  * {@code recordAdminPracticalSignOff}, {@code voidAdminPracticalSignOff},
  * {@code voidAdminProviderQuizAttempt}). Each runs under the provider's training lock, in the
  * module's lock order: training's lock, then the award rows and the provider record's row (when a
- * completion makes an award), then the AuditLog, then the timers.
+ * completion makes an award), then the AuditLog, then the timers. One exception, as on a quiz
+ * submission: voiding an ISSUED attempt cancels its expiry timer before the AuditLog entry. That
+ * cannot deadlock, because the expiry handler, which holds the timer's row, only tries the
+ * training lock and gives way ({@code QuizAttemptExpiry}).
  * <p>
  * Q1 (decided 2026-12-31): trainers and training leads sign off, through the permission
  * {@code training.record-sign-offs}, whichever roles hold it; the signed-in staff user is the
@@ -104,6 +107,10 @@ public class TrainingSignOffService {
 	 * @throws com.homeservice.api.shared.market.MarketScopeRequiredException without a current market
 	 */
 	// A final refusal commits its key: every refusal is thrown before anything else is written.
+	// noRollbackFor would also commit a half-done sign-off if one of these exceptions came later, so
+	// nothing after checkRecordable may throw them: the market's settings (TrainingRecords.timeZone)
+	// are read there first, and the completion and award steps create records without a transition
+	// table, which is what throws TrainingStateConflictException.
 	@Transactional(noRollbackFor = { ProviderNotFoundException.class, TrainingModuleNotFoundException.class,
 			TrainingStateConflictException.class, TrainingInvalidInputException.class })
 	public PracticalSignOffView record(UUID providerId, UUID moduleId, SignOffOutcome outcome, LocalDate assessedOn,

@@ -6943,7 +6943,7 @@ export interface paths {
         put?: never;
         /**
          * Void a quiz attempt (staff)
-         * @description An ISSUED or SUBMITTED attempt becomes VOIDED, for example one taken by someone else: it no longer counts, as a pass, a failure or a retake, and a completion resting on it is WITHDRAWN. Refused with 409 `training-state-conflict` while an ACTIVE award rests on that completion (revoke it first), and for an EXPIRED or VOIDED attempt. Recorded in the AuditLog with the reason. Staff, in the market named by `X-Market` (400 without the header): `training.manage-certifications` and `training.view-records`.
+         * @description An ISSUED or SUBMITTED attempt becomes VOIDED, for example one taken by someone else: it no longer counts, as a pass, a failure or a retake, and a completion resting on it is WITHDRAWN. Refused with 409 `training-state-conflict` while an ACTIVE award rests on that completion (revoke it first), and for an EXPIRED or VOIDED attempt. The reason is kept on the attempt, and the voiding is recorded in the AuditLog without it. Staff, in the market named by `X-Market` (400 without the header): `training.manage-certifications` and `training.view-records`.
          */
         post: operations["voidAdminProviderQuizAttempt"];
         delete?: never;
@@ -6988,7 +6988,7 @@ export interface paths {
         put?: never;
         /**
          * Void a practical sign-off recorded in error (staff)
-         * @description A RECORDED sign-off becomes VOIDED, and a completion resting on it is WITHDRAWN. Refused with 409 `training-state-conflict` while an ACTIVE award rests on that completion (revoke it first), and for a VOIDED sign-off. Recorded in the AuditLog with the reason. Staff, in the market named by `X-Market` (400 without the header): `training.record-sign-offs` and `training.view-records`.
+         * @description A RECORDED sign-off becomes VOIDED, and a completion resting on it is WITHDRAWN. Refused with 409 `training-state-conflict` while an ACTIVE award rests on that completion (revoke it first), and for a VOIDED sign-off. The reason is kept on the sign-off, and the voiding is recorded in the AuditLog without it. Staff, in the market named by `X-Market` (400 without the header): `training.record-sign-offs` and `training.view-records`.
          */
         post: operations["voidAdminPracticalSignOff"];
         delete?: never;

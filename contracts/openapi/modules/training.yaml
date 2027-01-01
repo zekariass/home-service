@@ -311,7 +311,10 @@
 #   revoked or expired level is not awarded again unless one of the completions it would rest on
 #   is newer than the award's end (Q1 and Q14 placeholder, fail closed): a path change that drops
 #   a module, or adds one the provider had already completed, does not give it back, and neither
-#   is any level above it. Awards, revocations and expiries are in the AuditLog.
+#   is any level above it. A completion's time is the time of its evidence (the latest of the
+#   pass's receipt and the sign-off's recording), so a completion made again after a voiding, on
+#   another sign-off or pass from before the end, does not give it back either. Awards,
+#   revocations and expiries are in the AuditLog.
 #   OPEN-QUESTION (P1.T0-C, Q14): what happens to EXISTING AWARDS when the requirements behind them
 #   change is not settled, and it changes pay rates (Design §7.5, §10.8). Two cases: a
 #   certification path changes so that an awarded level now requires more (for example a new
@@ -1582,9 +1585,10 @@ paths:
         An ISSUED or SUBMITTED attempt becomes VOIDED, for example one taken by someone else: it
         no longer counts, as a pass, a failure or a retake, and a completion resting on it is
         WITHDRAWN. Refused with 409 `training-state-conflict` while an ACTIVE award rests on that
-        completion (revoke it first), and for an EXPIRED or VOIDED attempt. Recorded in the
-        AuditLog with the reason. Staff, in the market named by `X-Market` (400 without the
-        header): `training.manage-certifications` and `training.view-records`.
+        completion (revoke it first), and for an EXPIRED or VOIDED attempt. The reason is kept on
+        the attempt, and the voiding is recorded in the AuditLog without it. Staff, in the market
+        named by `X-Market` (400 without the header): `training.manage-certifications` and
+        `training.view-records`.
       security:
         - bearerAuth: []
       parameters:
@@ -1689,9 +1693,9 @@ paths:
       description: >-
         A RECORDED sign-off becomes VOIDED, and a completion resting on it is WITHDRAWN. Refused
         with 409 `training-state-conflict` while an ACTIVE award rests on that completion (revoke
-        it first), and for a VOIDED sign-off. Recorded in the AuditLog with the reason. Staff, in
-        the market named by `X-Market` (400 without the header): `training.record-sign-offs` and
-        `training.view-records`.
+        it first), and for a VOIDED sign-off. The reason is kept on the sign-off, and the voiding
+        is recorded in the AuditLog without it. Staff, in the market named by `X-Market` (400
+        without the header): `training.record-sign-offs` and `training.view-records`.
       security:
         - bearerAuth: []
       parameters:
