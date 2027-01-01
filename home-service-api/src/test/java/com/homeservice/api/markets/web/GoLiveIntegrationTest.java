@@ -483,6 +483,9 @@ class GoLiveIntegrationTest {
 			.doesNotContain(first);
 		assertThat(listRequests("?market=" + code, this.superAdmin)).singleElement()
 			.satisfies(request -> assertThat(request).containsEntry("callerCanDecide", false));
+		String anotherSuperAdmin = token(MarketSetupFixtures.SUPER_ADMIN);
+		assertThat(listRequests("?market=" + code, anotherSuperAdmin)).singleElement()
+			.satisfies(request -> assertThat(request).containsEntry("callerCanDecide", false));
 		String ethiopiaViewer = token("markets.view-setup");
 		assertThat(listRequests("?market=" + code, ethiopiaViewer)).isEmpty();
 		assertThat(listRequests("", ethiopiaViewer)).extracting(request -> request.get("marketCode"))
