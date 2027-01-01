@@ -346,12 +346,22 @@
 #   (`MyTrainingProgress.refresherDue`), and a trainer may record a new sign-off; newer evidence
 #   (the latest counted pass and the latest COMPETENT sign-off the module needs, at least one of
 #   them newer than the expiry, the latest end of the EXPIRED awards resting on the completion)
-#   WITHDRAWS the completion and records a new one, whose time is the new evidence's, so it earns
-#   the level again. Evidence from before the expiry (a failed refresher try, with a second
-#   sign-off recorded before the expiry) changes nothing, and the module stays due. For a module
-#   with a quiz and a sign-off, a new pass alone is a refresher; the sign-off may be old. A module
-#   on the paths of two skills is not due while the other skill's award resting on the same
-#   completion is still ACTIVE (fail-closed). A new module version does not ask for retraining.
+#   WITHDRAWS the completion and records a new one, whose time is the new evidence's. Evidence
+#   from before the expiry, or exactly at it (a failed refresher try, with a second sign-off
+#   recorded before the expiry), changes nothing, and the module stays due. A module on the paths
+#   of two skills is not due while the other skill's award resting on the same completion is
+#   still ACTIVE (fail-closed). A new module version does not ask for retraining.
+#   OPEN-QUESTION (Q6, https://github.com/zekariass/home-service/pull/94): what a refresher must
+#   cover to give back an expired level: (a) any one of its modules, (b) every module the level
+#   rests on, or (c) a dedicated refresher module. Fail-closed placeholder (b): an expired level
+#   comes back only when every module it rests on (its own and the cumulative ones below it) has
+#   a completion newer than that level's end, so refreshing one module never gives back the
+#   levels above it, nor a level of several modules.
+#   OPEN-QUESTION (Q6, https://github.com/zekariass/home-service/pull/94): whether a refresher of
+#   a module with a quiz and a sign-off needs a new sign-off. Today a new pass alone is one, and
+#   the sign-off may be old. Fail-closed placeholder: for a refresher the provider's latest
+#   RECORDED sign-off of the module must be COMPETENT, so a NOT_YET_COMPETENT sign-off recorded at
+#   the refresher holds it until a later COMPETENT one.
 #
 # Status domains. Design §8.5 lists no training status domain; these are proposed, the input to
 # P1.T1's transition tables (event and actor in brackets; "system" is the training module reacting
@@ -2525,8 +2535,8 @@ components:
           type: boolean
           description: >-
             True when a level this completion earned has EXPIRED and the module can be taken again
-            to earn it back (Q6, file header "CERTIFICATION EXPIRY AND REFRESHERS"). Absent
-            otherwise.
+            as a refresher (Q6, file header "CERTIFICATION EXPIRY AND REFRESHERS": the level comes
+            back once every module it rests on is refreshed, a placeholder). Absent otherwise.
     MyTrainingDownloadSize:
       type: object
       required: [language, sizeBytes]

@@ -512,6 +512,133 @@ class CertificationIntegrationTest {
 		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
 	}
 
+	/**
+	 * Q6 placeholder (OPEN-QUESTION): an expired level comes back only when every module it rests on
+	 * is refreshed. Two expired levels on one completion end at E1 and E2: a sign-off between them is
+	 * no refresher after E2, a refresher of the lower module gives back the lower level only, and
+	 * refreshing the upper module as well gives back the upper one.
+	 */
+	@Test
+	void aRefresherOfTheLowerModuleGivesBackOnlyTheLowerLevel() {
+		TrainingModuleView a = this.fixtures.published(true, true);
+		TrainingModuleView b = this.fixtures.published(true, false);
+		this.fixtures.path(SKILL, level("level-1", 12, a.id()), level("level-2", 12, b.id()));
+		Provider provider = this.fixtures.provider();
+		this.fixtures.pass(provider, a.id());
+		this.fixtures.signOff(provider, a.id(), SignOffOutcome.COMPETENT);
+		this.fixtures.pass(provider, b.id());
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isEqualTo("level-2");
+		UUID firstA = completionOf(provider, a.id());
+		UUID firstB = completionOf(provider, b.id());
+		Timer one = this.fixtures.expiryTimersOf(award(provider, "level-1").id()).getFirst();
+		Timer two = this.fixtures.expiryTimersOf(award(provider, "level-2").id()).getFirst();
+		Instant e1 = one.dueAt();
+		Instant e2 = two.dueAt().plusSeconds(3600);
+		this.clock.fixAt(e1);
+		this.fixtures.fire(one);
+		this.clock.fixAt(e1.plusSeconds(1800));
+		this.fixtures.signOff(provider, a.id(), SignOffOutcome.COMPETENT);
+		this.clock.fixAt(e2);
+		this.fixtures.fire(two);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
+
+		// The sign-off between E1 and E2 is older than the latest expiry: no refresher.
+		this.clock.fixAt(e2.plusSeconds(600));
+		this.fixtures.submit(provider, this.fixtures.issue(provider, a.id(), 1).attemptId(), TrainingFixtures.FAILING);
+		assertThat(completionOf(provider, a.id())).isEqualTo(firstA);
+		assertThat(progress(provider, a.id()).refresherDue()).isTrue();
+
+		this.clock.fixAt(e2.plusSeconds(1200));
+		this.fixtures.pass(provider, a.id());
+		assertThat(completionOf(provider, a.id())).isNotEqualTo(firstA);
+		assertThat(completionOf(provider, b.id())).isEqualTo(firstB);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isEqualTo("level-1");
+		assertThat(progress(provider, b.id()).refresherDue()).isTrue();
+
+		this.clock.fixAt(e2.plusSeconds(1800));
+		this.fixtures.pass(provider, b.id());
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isEqualTo("level-2");
+	}
+
+	/** Q6 placeholder (OPEN-QUESTION): a level of two modules comes back only when both are refreshed. */
+	@Test
+	void anExpiredLevelOfTwoModulesComesBackOnlyWhenBothAreRefreshed() {
+		TrainingModuleView a = this.fixtures.published(true, false);
+		TrainingModuleView b = this.fixtures.published(true, false);
+		this.fixtures.path(SKILL, level("level-1", 12, a.id(), b.id()));
+		Provider provider = this.fixtures.provider();
+		this.fixtures.pass(provider, a.id());
+		this.fixtures.pass(provider, b.id());
+		UUID firstB = completionOf(provider, b.id());
+		Timer timer = this.fixtures.expiryTimersOf(award(provider, "level-1").id()).getFirst();
+		this.clock.fixAt(timer.dueAt());
+		this.fixtures.fire(timer);
+
+		this.clock.fixAt(timer.dueAt().plusSeconds(600));
+		this.fixtures.pass(provider, a.id());
+		assertThat(completionOf(provider, b.id())).isEqualTo(firstB);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
+		assertThat(progress(provider, b.id()).refresherDue()).isTrue();
+
+		this.clock.fixAt(timer.dueAt().plusSeconds(1200));
+		this.fixtures.pass(provider, b.id());
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isEqualTo("level-1");
+	}
+
+	/** Q6: evidence exactly at the expiry is no refresher and leaves the module due; a second later it is. */
+	@Test
+	void evidenceExactlyAtTheExpiryIsNoRefresher() {
+		TrainingModuleView module = this.fixtures.published(false, true);
+		this.fixtures.path(SKILL, level("level-1", 12, module.id()));
+		Provider provider = this.fixtures.provider();
+		this.fixtures.signOff(provider, module.id(), SignOffOutcome.COMPETENT);
+		UUID first = completionOf(provider, module.id());
+		Timer timer = this.fixtures.expiryTimersOf(award(provider, "level-1").id()).getFirst();
+		this.clock.fixAt(timer.dueAt());
+		this.fixtures.fire(timer);
+		assertThat(award(provider, "level-1").endedAt()).isEqualTo(timer.dueAt());
+
+		this.fixtures.signOff(provider, module.id(), SignOffOutcome.COMPETENT);
+		assertThat(completionOf(provider, module.id())).isEqualTo(first);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
+		assertThat(progress(provider, module.id()).refresherDue()).isTrue();
+
+		this.clock.fixAt(timer.dueAt().plusSeconds(1));
+		this.fixtures.signOff(provider, module.id(), SignOffOutcome.COMPETENT);
+		assertThat(completionOf(provider, module.id())).isNotEqualTo(first);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isEqualTo("level-1");
+	}
+
+	/**
+	 * Q6 placeholder (OPEN-QUESTION): for a refresher the latest sign-off must be COMPETENT, so a
+	 * NOT_YET_COMPETENT one at the refresher holds the level even after a new pass.
+	 */
+	@Test
+	void aNotYetCompetentSignOffAtTheRefresherHoldsTheLevel() {
+		TrainingModuleView module = this.fixtures.published(true, true);
+		this.fixtures.path(SKILL, level("level-1", 12, module.id()));
+		Provider provider = this.fixtures.provider();
+		this.fixtures.pass(provider, module.id());
+		this.fixtures.signOff(provider, module.id(), SignOffOutcome.COMPETENT);
+		UUID first = completionOf(provider, module.id());
+		Timer timer = this.fixtures.expiryTimersOf(award(provider, "level-1").id()).getFirst();
+		this.clock.fixAt(timer.dueAt());
+		this.fixtures.fire(timer);
+
+		this.clock.fixAt(timer.dueAt().plusSeconds(600));
+		this.fixtures.signOff(provider, module.id(), SignOffOutcome.NOT_YET_COMPETENT);
+		this.clock.fixAt(timer.dueAt().plusSeconds(1200));
+		this.fixtures.pass(provider, module.id());
+		assertThat(completionOf(provider, module.id())).isEqualTo(first);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
+		assertThat(progress(provider, module.id()).refresherDue()).isTrue();
+
+		this.clock.fixAt(timer.dueAt().plusSeconds(1800));
+		this.fixtures.signOff(provider, module.id(), SignOffOutcome.COMPETENT);
+		assertThat(completionOf(provider, module.id())).isNotEqualTo(first);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isEqualTo("level-1");
+	}
+
 	private UUID completionOf(Provider provider, UUID moduleId) {
 		return this.fixtures.jdbc
 			.sql("select id from training_completions where provider_id = :provider and module_id = :module "

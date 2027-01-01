@@ -83,7 +83,7 @@ class TrainingCompletionRecorder {
 		if (existing.isPresent() && !refresh) {
 			return Optional.empty();
 		}
-		// The earliest evidence for a first completion; the latest for a refresher.
+		// The earliest pass for a first completion; the latest for a refresher.
 		Comparator<Instant> pick = refresh ? Comparator.reverseOrder() : Comparator.naturalOrder();
 		UUID attemptId = null;
 		Instant evidenceAt = Instant.MIN;
@@ -101,10 +101,21 @@ class TrainingCompletionRecorder {
 		}
 		UUID signOffId = null;
 		if (current.practicalSignOffRequired()) {
-			Optional<PracticalSignOffEntity> competent = this.signOffs.findByProviderIdOrderByRecordedAtDescIdDesc(providerId)
+			// Newest first.
+			List<PracticalSignOffEntity> recorded = this.signOffs.findByProviderIdOrderByRecordedAtDescIdDesc(providerId)
 				.stream()
-				.filter(signOff -> signOff.getModuleId().equals(moduleId) && signOff.isRecordedCompetent())
-				.min(Comparator.comparing(PracticalSignOffEntity::getRecordedAt, pick));
+				.filter(signOff -> signOff.getModuleId().equals(moduleId)
+						&& signOff.getStatus() == PracticalSignOffStatus.RECORDED)
+				.toList();
+			// OPEN-QUESTION (Q6; https://github.com/zekariass/home-service/pull/94): whether a refresher of a
+			// module with a quiz and a sign-off needs a new sign-off is not settled; a new pass alone is one,
+			// and the sign-off may be old. Fail-closed placeholder: for a refresher the provider's latest
+			// sign-off of the module must be COMPETENT, so a NOT_YET_COMPETENT one at the refresher holds it.
+			Optional<PracticalSignOffEntity> competent = refresh
+					? recorded.stream().findFirst().filter(PracticalSignOffEntity::isRecordedCompetent)
+					: recorded.stream()
+						.filter(PracticalSignOffEntity::isRecordedCompetent)
+						.min(Comparator.comparing(PracticalSignOffEntity::getRecordedAt));
 			if (competent.isEmpty()) {
 				return Optional.empty();
 			}
@@ -143,7 +154,8 @@ class TrainingCompletionRecorder {
 	/**
 	 * Whether the completion is due for a refresher (Q6, training.yaml "CERTIFICATION EXPIRY AND
 	 * REFRESHERS"): an EXPIRED award rests on it, and no ACTIVE or REVOKED award does, so newer
-	 * evidence may replace it and earn the expired level again, and a revoked level stays ended.
+	 * evidence may replace it (the expired level comes back once every module it rests on is
+	 * refreshed, CertificationAwards), and a revoked level stays ended.
 	 * @param providerAwards the provider's awards
 	 */
 	static boolean refresherDue(TrainingCompletionEntity completion, List<CertificationAwardEntity> providerAwards) {

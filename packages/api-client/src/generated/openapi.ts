@@ -17504,7 +17504,7 @@ export interface components {
              * @description When the module was completed. Absent unless COMPLETED.
              */
             completedAt?: string;
-            /** @description True when a level this completion earned has EXPIRED and the module can be taken again to earn it back (Q6, file header "CERTIFICATION EXPIRY AND REFRESHERS"). Absent otherwise. */
+            /** @description True when a level this completion earned has EXPIRED and the module can be taken again as a refresher (Q6, file header "CERTIFICATION EXPIRY AND REFRESHERS": the level comes back once every module it rests on is refreshed, a placeholder). Absent otherwise. */
             refresherDue?: boolean;
         };
         /** @description A module in the provider app's academy list. */
