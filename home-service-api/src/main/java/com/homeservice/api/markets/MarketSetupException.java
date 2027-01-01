@@ -93,6 +93,23 @@ public class MarketSetupException extends ErrorResponseException {
 				"The record was changed by another request while this one was being handled. Reload it and retry.");
 	}
 
+	/** 409: the version's status does not allow this; retrying does not help. */
+	public static MarketSetupException configVersionStateConflict(String detail) {
+		return of(HttpStatus.CONFLICT, URN + "config-version-state-conflict", "Not allowed in the current status", detail);
+	}
+
+	/** 409: the section already has an open version (a draft or one awaiting approval). */
+	public static MarketSetupException configVersionConflict() {
+		return of(HttpStatus.CONFLICT, URN + "config-version-conflict", "Another version is open",
+				"This configuration already has an open version. Finish or discard it first.");
+	}
+
+	/** 409: the section needs a checker's approval now; submit the version instead. */
+	public static MarketSetupException configApprovalRequired() {
+		return of(HttpStatus.CONFLICT, URN + "config-approval-required", "Approval required",
+				"Changes to this section of a live market need a checker's approval. Submit the version.");
+	}
+
 	public static MarketSetupException marketPackIncomplete(List<MarketPackItem> items) {
 		MarketSetupException exception = of(HttpStatus.CONFLICT, URN + "market-pack-incomplete", "Market Pack incomplete",
 				"Some Market Pack items are not done. Finish them and try again.");

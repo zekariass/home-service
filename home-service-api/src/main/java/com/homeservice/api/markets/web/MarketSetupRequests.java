@@ -8,6 +8,8 @@ import java.util.UUID;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.homeservice.api.markets.GeneralSettings;
+import com.homeservice.api.markets.SettingsRoundingMode;
+import com.homeservice.api.markets.SettingsText;
 import com.homeservice.api.markets.GoLiveService;
 import com.homeservice.api.markets.MarketGeographyService;
 import com.homeservice.api.markets.MarketSetupException;
@@ -47,16 +49,49 @@ final class MarketSetupRequests {
 			if (!nulls.isEmpty()) {
 				throw MarketSetupException.invalid("The market is not acceptable.", nulls);
 			}
+			List<MarketSetupException.InputError> choices = new ArrayList<>();
+			SettingsRoundingMode mode = choice(SettingsRoundingMode.class, this.customerRounding.mode(),
+					"/general/customerRounding/mode", choices);
+			GeneralSettings.CurrencyDisplay display = choice(GeneralSettings.CurrencyDisplay.class,
+					this.currencyDisplay, "/general/currencyDisplay", choices);
+			List<GeneralSettings.Calendar> calendars = choices(GeneralSettings.Calendar.class,
+					this.calendarDisplay.calendars(), "/general/calendarDisplay/calendars", choices);
+			List<GeneralSettings.TimeOfDayConvention> conventions = choices(GeneralSettings.TimeOfDayConvention.class,
+					this.timeOfDay.conventions(), "/general/timeOfDay/conventions", choices);
+			GeneralSettings.Clock clock = choice(GeneralSettings.Clock.class, this.timeOfDay.clock(),
+					"/general/timeOfDay/clock", choices);
+			if (!choices.isEmpty()) {
+				throw MarketSetupException.invalid("The market is not acceptable.", choices);
+			}
 			return new GeneralSettings(this.section, this.name,
 					this.names.stream()
-						.map(text -> new GeneralSettings.Text(text.language(), text.text(), text.needsReview()))
+						.map(text -> new SettingsText(text.language(), text.text(), text.needsReview()))
 						.toList(),
-					this.defaultCurrency,
-					new GeneralSettings.Rounding(this.customerRounding.mode(), this.customerRounding.increment()),
-					this.currencyDisplay, this.languages, this.defaultLanguage, this.timeZone,
-					new GeneralSettings.CalendarDisplay(this.calendarDisplay.calendars(),
-							this.calendarDisplay.gregorianAlongside()),
-					new GeneralSettings.TimeOfDay(this.timeOfDay.conventions(), this.timeOfDay.clock()));
+					this.defaultCurrency, new GeneralSettings.CustomerRounding(mode, this.customerRounding.increment()),
+					display, this.languages, this.defaultLanguage, this.timeZone,
+					new GeneralSettings.CalendarDisplay(calendars, this.calendarDisplay.gregorianAlongside()),
+					new GeneralSettings.TimeOfDay(conventions, clock));
+		}
+
+		/** The enum constant of that name, or null with 422 {@code invalid} at the pointer. */
+		private static <E extends Enum<E>> E choice(Class<E> type, String value, String at,
+				List<MarketSetupException.InputError> errors) {
+			for (E constant : type.getEnumConstants()) {
+				if (constant.name().equals(value)) {
+					return constant;
+				}
+			}
+			errors.add(new MarketSetupException.InputError(at, "invalid"));
+			return type.getEnumConstants()[0];
+		}
+
+		private static <E extends Enum<E>> List<E> choices(Class<E> type, List<String> values, String at,
+				List<MarketSetupException.InputError> errors) {
+			List<E> constants = new ArrayList<>();
+			for (int i = 0; i < values.size(); i++) {
+				constants.add(choice(type, values.get(i), at + "/" + i, errors));
+			}
+			return constants;
 		}
 
 	}

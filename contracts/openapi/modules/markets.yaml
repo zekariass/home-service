@@ -1,6 +1,7 @@
 # Contract of the markets module (market configuration). Owned by the markets module.
 # Implemented by com.homeservice.api.markets.web.MarketController, CoverageController and
-# LegalDocumentController (the public reference data at the top of `paths`).
+# LegalDocumentController (the public reference data at the top of `paths`), MarketSetupController
+# and GoLiveController (market set-up and go-live) and MarketSettingsController (settings versions).
 #
 # ==================================================================================================
 # MARKET SET-UP IN ADMIN (Plan P1.Y0-C; Design §5.6, §8.5, §9.1, §9.2, §10.2, §10.6, §10.11, §11,
@@ -1322,7 +1323,6 @@ paths:
       - $ref: '#/components/parameters/MarketCode'
     get:
       operationId: getAdminMarketSettings
-      x-implementation: planned
       tags: [markets]
       summary: The market's settings sections and their versions (staff)
       description: >-
@@ -1366,7 +1366,6 @@ paths:
       - $ref: '#/components/parameters/SettingsSection'
     get:
       operationId: listAdminMarketSettingsVersions
-      x-implementation: planned
       tags: [markets]
       summary: The version history of one settings section (staff)
       description: >-
@@ -1403,7 +1402,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     post:
       operationId: createAdminMarketSettingsDraft
-      x-implementation: planned
       tags: [markets]
       summary: Start the next version of a settings section as a draft (staff)
       description: >-
@@ -1422,6 +1420,14 @@ paths:
         version: another is 409 `config-version-conflict`. Nothing changes until a version is
         published. Idempotency-Key required. Staff: `markets.manage-setup` and `markets.view-setup`
         in the market.
+        PROVISIONAL (P1.Y1-2a, fail closed): the content of `tax`, `invoice-numbering`, `payments`,
+        `payouts` and `messaging` is not validated yet, so a draft of those sections is refused with
+        422 `not_supported` at `/content/section` until their validation is built (P1.Y1-2b). A
+        `general` version keeps the market's name, currency, languages, default language and time
+        zone as the market has them (422 `not_supported` at the field otherwise) until the market's
+        record follows the `general` version in effect (Follow-ups); on a LIVE market a different
+        `defaultCurrency` is 422 `fixed_when_live` (Q3, decided: the currency and the code never
+        change).
       security:
         - bearerAuth: []
       parameters:
@@ -1491,7 +1497,6 @@ paths:
       - $ref: '#/components/parameters/SettingsVersionId'
     get:
       operationId: getAdminMarketSettingsVersion
-      x-implementation: planned
       tags: [markets]
       summary: Read one version of a settings section (staff)
       description: >-
@@ -1529,7 +1534,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     put:
       operationId: updateAdminMarketSettingsDraft
-      x-implementation: planned
       tags: [markets]
       summary: Replace the content of a draft settings version (staff)
       description: >-
@@ -1584,7 +1588,6 @@ paths:
       - $ref: '#/components/parameters/SettingsVersionId'
     post:
       operationId: publishAdminMarketSettingsVersion
-      x-implementation: planned
       tags: [markets]
       summary: Publish a draft settings version (staff)
       description: >-
@@ -1645,7 +1648,6 @@ paths:
       - $ref: '#/components/parameters/SettingsVersionId'
     post:
       operationId: submitAdminMarketSettingsVersion
-      x-implementation: planned
       tags: [markets]
       summary: Send a draft settings version for approval (staff, maker)
       description: >-
@@ -1704,7 +1706,6 @@ paths:
       - $ref: '#/components/parameters/SettingsVersionId'
     post:
       operationId: decideAdminMarketSettingsVersion
-      x-implementation: planned
       tags: [markets]
       summary: Approve or reject a settings version awaiting approval (staff, checker)
       description: >-
@@ -1773,7 +1774,6 @@ paths:
       - $ref: '#/components/parameters/SettingsVersionId'
     post:
       operationId: discardAdminMarketSettingsDraft
-      x-implementation: planned
       tags: [markets]
       summary: Abandon a draft settings version (staff)
       description: >-
@@ -1827,7 +1827,6 @@ paths:
       - $ref: '#/components/parameters/SettingsVersionId'
     post:
       operationId: cancelAdminMarketSettingsVersion
-      x-implementation: planned
       tags: [markets]
       summary: Cancel a published settings version before it takes effect (staff)
       description: >-
@@ -4285,6 +4284,10 @@ components:
           description: The adapter's code, or the secret's name (and `#keyId` when one is given).
         available:
           type: boolean
+          description: >-
+            PROVISIONAL (P1.Y1-2a, OPEN-QUESTION): false for every reference until the cell's
+            secrets-manager port and adapter registry can answer (fail closed: nothing is reported
+            present that was not checked).
     AdminMarketSettingsVersionSummary:
       type: object
       description: >-

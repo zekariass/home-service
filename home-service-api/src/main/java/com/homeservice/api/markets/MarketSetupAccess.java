@@ -32,6 +32,15 @@ class MarketSetupAccess {
 
 	static final String MANAGE_SETUP = "markets.manage-setup";
 
+	static final String PUBLISH_SETTINGS = "markets.publish-settings";
+
+	/**
+	 * Approve or reject a settings version awaiting approval (maker-checker). Decision register,
+	 * Market set-up Q1 (accepted): a finance lead approves money settings; which role holds it is
+	 * role configuration.
+	 */
+	static final String APPROVE_SETTINGS = "markets.approve-settings";
+
 	static final String RECORD_PACK_EVIDENCE = "markets.record-pack-evidence";
 
 	static final String REQUEST_GO_LIVE = "markets.request-go-live";

@@ -28,7 +28,6 @@ import com.homeservice.api.markets.persistence.PackEvidenceEntity;
 import com.homeservice.api.markets.persistence.PackEvidenceRepository;
 import com.homeservice.api.shared.market.MarketScope;
 import org.jspecify.annotations.Nullable;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
@@ -59,7 +58,7 @@ class MarketPackEvaluator {
 
 	private final ConfigVersions versions;
 
-	private final ConfigType general;
+	private final MarketSettingsTypes types;
 
 	private final PackEvidenceRepository evidence;
 
@@ -69,10 +68,10 @@ class MarketPackEvaluator {
 
 	private final Map<MarketPackItem, MarketPackCheck> checks;
 
-	MarketPackEvaluator(ConfigVersions versions, @Qualifier(MarketSetupConfiguration.GENERAL_TYPE_BEAN) ConfigType general,
-			PackEvidenceRepository evidence, JdbcClient jdbc, Clock clock, List<MarketPackCheck> checks) {
+	MarketPackEvaluator(ConfigVersions versions, MarketSettingsTypes types, PackEvidenceRepository evidence,
+			JdbcClient jdbc, Clock clock, List<MarketPackCheck> checks) {
 		this.versions = versions;
-		this.general = general;
+		this.types = types;
 		this.evidence = evidence;
 		this.jdbc = jdbc;
 		this.clock = clock;
@@ -101,10 +100,19 @@ class MarketPackEvaluator {
 			throw new IllegalArgumentException("The Market Pack is evaluated in its own market's scope");
 		}
 		Instant now = this.clock.instant();
-		List<ConfigVersion> generalHistory = this.versions.history(this.general, MarketSetupConfiguration.KEY);
-		Optional<ConfigVersion> generalInEffect = this.versions.activeAt(this.general, MarketSetupConfiguration.KEY,
-				now);
-		List<ConfigVersion> generalScheduled = generalHistory.stream().filter(version -> version.scheduledAt(now)).toList();
+		// Every settings section's version in effect and its published versions not yet in effect, in
+		// the sections' order: NO_SCHEDULED_SETTINGS_VERSIONS and the fingerprint cover them all.
+		Map<MarketSettingsSection, Optional<ConfigVersion>> inEffect = new EnumMap<>(MarketSettingsSection.class);
+		Map<MarketSettingsSection, List<ConfigVersion>> scheduled = new EnumMap<>(MarketSettingsSection.class);
+		for (MarketSettingsSection section : MarketSettingsSection.values()) {
+			ConfigType type = this.types.of(section);
+			inEffect.put(section, this.versions.activeAt(type, MarketSetupConfiguration.KEY, now));
+			scheduled.put(section, this.versions.history(type, MarketSetupConfiguration.KEY)
+				.stream()
+				.filter(version -> version.scheduledAt(now))
+				.toList());
+		}
+		Optional<ConfigVersion> generalInEffect = inEffect.get(MarketSettingsSection.GENERAL);
 		Map<String, PackEvidenceEntity> evidenceByItem = this.evidence.findAllByOrderByItem()
 			.stream()
 			.collect(Collectors.toMap(PackEvidenceEntity::getItem, Function.identity()));
@@ -114,23 +122,27 @@ class MarketPackEvaluator {
 				items.add(evidenceItem(code, evidenceByItem.get(code.name())));
 			}
 			else {
-				items.add(automatic(code, failures(code, marketId, generalInEffect, generalScheduled)));
+				items.add(automatic(code, failures(code, marketId, generalInEffect, scheduled)));
 			}
 		}
 		boolean complete = items.stream().allMatch(Item::done);
-		String fingerprint = fingerprint(marketId, generalInEffect, generalScheduled, evidenceByItem);
+		String fingerprint = fingerprint(marketId, inEffect, scheduled, evidenceByItem);
 		return new MarketPackView(market.getCode(), MarketStatus.of(market.isActive()), complete, now, fingerprint,
 				items);
 	}
 
 	private List<Failure> failures(MarketPackItem code, UUID marketId, Optional<ConfigVersion> generalInEffect,
-			List<ConfigVersion> generalScheduled) {
+			Map<MarketSettingsSection, List<ConfigVersion>> scheduled) {
 		return switch (code) {
 			case CURRENCY_AND_ROUNDING -> generalInEffect.isPresent() ? List.of()
 					: List.of(Failure.inSection("section_not_in_effect", GeneralSettings.SECTION, null));
 			case COVERAGE_ZONES -> coverageZoneFailures(marketId);
-			case NO_SCHEDULED_SETTINGS_VERSIONS -> generalScheduled.stream()
-				.map(version -> Failure.inSection("scheduled_version", GeneralSettings.SECTION, version.ref().toString()))
+			case NO_SCHEDULED_SETTINGS_VERSIONS -> scheduled.entrySet()
+				.stream()
+				.flatMap(section -> section.getValue()
+					.stream()
+					.map(version -> Failure.inSection("scheduled_version", section.getKey().code(),
+							version.ref().toString())))
 				.toList();
 			default -> {
 				MarketPackCheck check = this.checks.get(code);
@@ -170,11 +182,13 @@ class MarketPackEvaluator {
 		return new Item(code, code.kind(), outcome, List.of(), evidence);
 	}
 
-	private String fingerprint(UUID marketId, Optional<ConfigVersion> generalInEffect,
-			List<ConfigVersion> generalScheduled, Map<String, PackEvidenceEntity> evidenceByItem) {
+	private String fingerprint(UUID marketId, Map<MarketSettingsSection, Optional<ConfigVersion>> inEffect,
+			Map<MarketSettingsSection, List<ConfigVersion>> scheduled, Map<String, PackEvidenceEntity> evidenceByItem) {
 		StringBuilder inputs = new StringBuilder();
-		generalInEffect.ifPresent(version -> line(inputs, "in-effect", version.ref(), version.effectiveFrom()));
-		generalScheduled.forEach(version -> line(inputs, "scheduled", version.ref(), version.effectiveFrom()));
+		for (MarketSettingsSection section : MarketSettingsSection.values()) {
+			inEffect.get(section).ifPresent(version -> line(inputs, "in-effect", version.ref(), version.effectiveFrom()));
+			scheduled.get(section).forEach(version -> line(inputs, "scheduled", version.ref(), version.effectiveFrom()));
+		}
 		for (String table : List.of("cities", "sub_cities", "coverage_zones")) {
 			this.jdbc.sql("select id, version from " + table + " where market_id = :marketId order by id")
 				.param("marketId", marketId)

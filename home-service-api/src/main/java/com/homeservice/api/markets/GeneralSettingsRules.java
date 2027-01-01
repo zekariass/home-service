@@ -25,16 +25,6 @@ import org.springframework.stereotype.Component;
 @Component
 class GeneralSettingsRules {
 
-	static final Set<String> ROUNDING_MODES = Set.of("UP", "DOWN", "HALF_UP", "HALF_EVEN");
-
-	static final Set<String> CURRENCY_DISPLAYS = Set.of("CODE", "SYMBOL", "NARROW_SYMBOL");
-
-	static final Set<String> CALENDARS = Set.of("GREGORIAN", "ETHIOPIAN");
-
-	static final Set<String> TIME_OF_DAY_CONVENTIONS = Set.of("INTERNATIONAL", "ETHIOPIAN");
-
-	static final Set<String> CLOCKS = Set.of("H12", "H24");
-
 	/** At most 18 digits before and after the point: bounded, so a long string is refused cheaply. */
 	private static final Pattern INCREMENT = Pattern.compile("[0-9]{1,18}(\\.[0-9]{1,18})?");
 
@@ -65,27 +55,17 @@ class GeneralSettingsRules {
 			errors.add(new InputError(prefix + "/defaultCurrency", "unknown_currency"));
 		}
 		checkRounding(general.customerRounding(), currency, prefix + "/customerRounding", errors);
-		if (!CURRENCY_DISPLAYS.contains(general.currencyDisplay())) {
-			errors.add(new InputError(prefix + "/currencyDisplay", INVALID));
-		}
 		checkLanguages(general, prefix, errors);
 		if (!isRegionZone(general.timeZone())) {
 			errors.add(new InputError(prefix + "/timeZone", "unknown_time_zone"));
 		}
-		checkChoices(general.calendarDisplay().calendars(), CALENDARS, prefix + "/calendarDisplay/calendars", errors);
-		checkChoices(general.timeOfDay().conventions(), TIME_OF_DAY_CONVENTIONS, prefix + "/timeOfDay/conventions",
-				errors);
-		if (!CLOCKS.contains(general.timeOfDay().clock())) {
-			errors.add(new InputError(prefix + "/timeOfDay/clock", INVALID));
-		}
+		checkChoices(general.calendarDisplay().calendars(), prefix + "/calendarDisplay/calendars", errors);
+		checkChoices(general.timeOfDay().conventions(), prefix + "/timeOfDay/conventions", errors);
 		return errors;
 	}
 
-	private static void checkRounding(GeneralSettings.Rounding rounding, Optional<CurrencyEntity> currency, String at,
+	private static void checkRounding(GeneralSettings.CustomerRounding rounding, Optional<CurrencyEntity> currency, String at,
 			List<InputError> errors) {
-		if (!ROUNDING_MODES.contains(rounding.mode())) {
-			errors.add(new InputError(at + "/mode", INVALID));
-		}
 		if (!INCREMENT.matcher(rounding.increment()).matches()
 				|| new BigDecimal(rounding.increment()).signum() <= 0) {
 			errors.add(new InputError(at + "/increment", INVALID));
@@ -115,31 +95,34 @@ class GeneralSettingsRules {
 		if (!enabled.contains(general.defaultLanguage())) {
 			errors.add(new InputError(prefix + "/defaultLanguage", "default_language_not_enabled"));
 		}
+		checkTexts(general.names(), enabled, prefix + "/names", errors);
+	}
+
+	/**
+	 * A list of texts (markets.yaml AdminMarketTexts): at most one per language, each a language of
+	 * the market ({@code language_not_enabled}), each 1 to 200 characters and not blank.
+	 */
+	static void checkTexts(List<SettingsText> texts, java.util.Collection<String> enabled, String at,
+			List<InputError> errors) {
 		Set<String> named = new HashSet<>();
-		for (int i = 0; i < general.names().size(); i++) {
-			GeneralSettings.Text text = general.names().get(i);
-			String at = prefix + "/names/" + i;
+		for (int i = 0; i < texts.size(); i++) {
+			SettingsText text = texts.get(i);
+			String item = at + "/" + i;
 			if (!named.add(text.language())) {
-				errors.add(new InputError(at + "/language", INVALID));
+				errors.add(new InputError(item + "/language", INVALID));
 			}
 			else if (!enabled.contains(text.language())) {
-				errors.add(new InputError(at + "/language", "language_not_enabled"));
+				errors.add(new InputError(item + "/language", "language_not_enabled"));
 			}
 			if (text.text().isBlank() || text.text().length() > 200) {
-				errors.add(new InputError(at + "/text", INVALID));
+				errors.add(new InputError(item + "/text", INVALID));
 			}
 		}
 	}
 
-	private static void checkChoices(List<String> values, Set<String> allowed, String at, List<InputError> errors) {
+	private static void checkChoices(List<?> values, String at, List<InputError> errors) {
 		if (values.isEmpty() || new HashSet<>(values).size() != values.size()) {
 			errors.add(new InputError(at, INVALID));
-			return;
-		}
-		for (int i = 0; i < values.size(); i++) {
-			if (!allowed.contains(values.get(i))) {
-				errors.add(new InputError(at + "/" + i, INVALID));
-			}
 		}
 	}
 
