@@ -188,7 +188,7 @@ public class FirstVisitReviewService {
 				: statuses.stream().map(Enum::name).toList();
 		Instant now = this.clock.instant();
 		List<FirstVisitReviewEntity> found = this.reviews.findPage(providerId, customerId, statuses.isEmpty(), codes,
-				overdueOnly ? now : null, PageRequest.of(0, offset + limit + 1));
+				overdueOnly, now, PageRequest.of(0, offset + limit + 1));
 		List<FirstVisitReviewView> page = found.stream()
 			.skip(offset)
 			.limit(limit)
@@ -389,9 +389,7 @@ public class FirstVisitReviewService {
 					context);
 		}
 		catch (TransitionRejectedException rejection) {
-			SafeguardingStateConflictException conflict = new SafeguardingStateConflictException();
-			conflict.initCause(rejection);
-			throw conflict;
+			throw new SafeguardingStateConflictException(rejection);
 		}
 	}
 

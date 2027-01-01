@@ -42,17 +42,18 @@ public interface FirstVisitReviewRepository extends JpaRepository<FirstVisitRevi
 			where r.providerId in :providerIds and r.status = 'AWAITING_APPROVAL' and r.result = 'CONCERNS'""")
 	List<UUID> findProvidersWithOpenConcerns(@Param("providerIds") Collection<UUID> providerIds);
 
-	/** Reviews, soonest {@code dueBy} first, with optional filters; {@code overdueAt} keeps only PENDING ones due before it. */
+	/** Reviews, soonest {@code dueBy} first, with optional filters; {@code overdueOnly} keeps only PENDING ones due before {@code now}. */
 	@Query("""
 			select r from FirstVisitReviewEntity r
 			where (:providerId is null or r.providerId = :providerId)
 			    and (:customerId is null or r.customerId = :customerId)
 			    and (:anyStatus = true or r.status in :statuses)
-			    and (:overdueAt is null or (r.status = 'PENDING' and r.dueBy < :overdueAt))
+			    and (:overdueOnly = false or (r.status = 'PENDING' and r.dueBy < :now))
 			order by r.dueBy asc, r.id asc""")
 	List<FirstVisitReviewEntity> findPage(@Param("providerId") @Nullable UUID providerId,
 			@Param("customerId") @Nullable UUID customerId, @Param("anyStatus") boolean anyStatus,
-			@Param("statuses") Collection<String> statuses, @Param("overdueAt") @Nullable Instant overdueAt,
+			@Param("statuses") Collection<String> statuses, @Param("overdueOnly") boolean overdueOnly,
+			@Param("now") Instant now,
 			Pageable page);
 
 	/** Reviews in these statuses (the safeguarding queue). */

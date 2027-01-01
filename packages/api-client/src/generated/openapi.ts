@@ -14973,7 +14973,7 @@ export interface components {
          */
         AssignmentStatus: "CANDIDATE_IDENTIFIED" | "OFFERED" | "AWAITING_RESPONSE" | "ACCEPTED" | "DECLINED" | "EXPIRED" | "CANCELLED" | "RELEASED";
         /**
-         * @description Why an assignment reached a final status. DECLINED: PROVIDER_DECLINED. EXPIRED: RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED. CANCELLED: WITHDRAWN_BY_STAFF, OCCURRENCE_ENDED, OCCURRENCE_RETIMED (a plan change moved the visit), AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED, SLOT_REMOVED, SAFEGUARDING_REVOKED. RELEASED: RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, PROVIDER_OFFBOARDED, SAFEGUARDING_REVOKED. SAFEGUARDING_REVOKED: the officer revoked the provider's meet-and-greet with the household, and the provider's pending work and accepted work of visits that have not begun with that household ended [system]; the visits stay, for staff to staff again (support.yaml Q9, P1.S1-1; OPEN-QUESTION).
+         * @description Why an assignment reached a final status. DECLINED: PROVIDER_DECLINED. EXPIRED: RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED. CANCELLED: WITHDRAWN_BY_STAFF, OCCURRENCE_ENDED, OCCURRENCE_RETIMED (a plan change moved the visit), AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED, SLOT_REMOVED, SAFEGUARDING_REVOKED. RELEASED: RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, PROVIDER_OFFBOARDED, SAFEGUARDING_REVOKED. SAFEGUARDING_REVOKED: the officer revoked the provider's meet-and-greet with the household, and the provider's pending work and accepted work of visits that have not begun with that household ended [system]; or the provider's safeguarding clearance lapsed by time (a check or training past its re-verification date), and their pending work and accepted enhanced-tier work of visits from the lapse date on, with every household, ended [system]. The visits stay, for staff to staff again (support.yaml, IMPLEMENTATION STATUS P1.S1-1 and P1.S1-2).
          * @enum {string}
          */
         AssignmentEndReason: "PROVIDER_DECLINED" | "RESPONSE_WINDOW_PASSED" | "CANDIDATE_HOLD_LAPSED" | "NO_RESPONSE_RECORDED" | "WITHDRAWN_BY_STAFF" | "RELEASED_BY_STAFF" | "PROVIDER_WITHDREW" | "REPLACED" | "OCCURRENCE_ENDED" | "OCCURRENCE_RETIMED" | "AGREEMENT_ENDED" | "PROVIDER_NOT_ELIGIBLE" | "PROVIDER_SUSPENDED" | "PROVIDER_OFFBOARDED" | "SLOT_REMOVED" | "SAFEGUARDING_REVOKED";
@@ -19252,6 +19252,8 @@ export interface components {
             reviewedVisitCount?: number;
             /** @description FIRST_VISIT_REVIEW: hours after the visit's end by which the review is due (Q7). */
             reviewDueHoursAfterVisit?: number;
+            /** @description FIRST_VISIT_REVIEW: hours after a review's `dueBy` from which a review still PENDING blocks the provider's visits with the household in the category (Q7, owner 2026-12-31: "block the next visit when a review is more than 48 hours overdue"; ILLUSTRATIVE, seeded 48). Absent counts as 0 (fail closed). Added by P1.S1-2. */
+            reviewOverdueBlockHours?: number;
             illustrative: boolean;
         };
         /** @description The requirement items of a set; each `code` once. */
@@ -19281,6 +19283,8 @@ export interface components {
             accessLogRetentionIllustrative: boolean;
             /** @description The service categories whose FIRST meet-and-greet of a provider with a household for a PLACEMENT must be in person (owner decision on Q6, 2026-12-31; ILLUSTRATIVE, seeded [childcare]), and only an APPROVED in-person one clears a provider for such a placement (owner decision 2027-01-01); video counts for every other category and for visits that are not placements. "First" means the provider has no APPROVED or EXPIRED in-person meet-and-greet with the household in the category, whatever visit it was held for, so one after a revocation is in person too. Added by P1.S1. */
             inPersonFirstPlacementCategoryCodes: components["schemas"]["Code"][];
+            /** @description How many days before a PROVIDER_CHECK or TRAINING_MODULE item lapses by time (its `validUntil` passes, or its re-verification falls due) the provider is reminded (owner decision 2027-01-01; ILLUSTRATIVE, seeded 30). Absent: no reminder. Added by P1.S1-2. */
+            clearanceLapseReminderDays?: number;
         };
         /**
          * @description MET; NOT_MET (with `reason`); NOT_EVALUATED: a MEET_AND_GREET item without a household given (HOUSEHOLD_NOT_GIVEN), which never counts as met.
@@ -19672,10 +19676,10 @@ export interface components {
             performedBy: string;
             recorded: components["schemas"]["SafeguardingStaffAction"];
         };
-        /** @description The safeguarding officer's latest decision on the record. */
+        /** @description The safeguarding officer's latest decision on a first-visit review. */
         SafeguardingDecision: {
             /** @enum {string} */
-            decision: "APPROVE" | "REJECT" | "RETURN" | "ESCALATE";
+            decision: "APPROVE" | "RETURN" | "ESCALATE";
             decided: components["schemas"]["SafeguardingStaffAction"];
         };
         /** @description A first-visit review as staff see it. `notes` only from `getAdminFirstVisitReview`, for staff with `support.view-safeguarding-notes` (each such response is in the access log); other responses leave it out, and `getAdminFirstVisitReview` then lists SAFEGUARDING_NOTES in `withheld`. `finding` is the latest one; a returned review keeps earlier findings in its history. */

@@ -43,18 +43,18 @@ import com.homeservice.api.training.TrainingModuleCompleted;
  * provider from enhanced-tier visits starting on or after the lapse day for which they are no longer
  * cleared, as it does after a revocation; the visits stay open for staff to staff again, and nothing
  * is cancelled;</li>
- * <li>the reminder timer publishes {@link SafeguardingClearanceLapsing}, and {@link #on(SafeguardingClearanceLapsing)}
- * sends the provider notification {@value #REMINDER_TYPE} through the communications module, with the
- * event's ID as its idempotency key, so it is sent once.</li>
+ * <li>the reminder timer sends the provider notification {@value #REMINDER_TYPE} through the
+ * communications module, in the timer's transaction, with the timer's ID as its idempotency key
+ * (source event ID), so it is sent once: the notification commits with the fired timer, and a timer
+ * run again finds it (the sending itself happens after commit, in communications).</li>
  * </ul>
  * Each handler re-checks that the day is still a lapse day of the provider (a renewal moves it, and
- * the old timer then does nothing). The handlers only read and publish: they write no row of this
- * module, so they take no lock beyond the timer's own.
+ * the old timer then does nothing). The handlers write no row of this module, so they take no lock
+ * beyond the timer's own (the reminder inserts only the communications module's notification rows).
  * <p>
  * OPEN-QUESTION (owner decision 2027-01-01, https://github.com/zekariass/home-service/pull/122): staff
  * are to be reminded as well, but the communications module has no staff recipient yet. Placeholder:
- * {@link SafeguardingClearanceLapsing} is published (IDs only) for a staff notice to hear once one
- * exists; staff see the dates in the provider's clearance ({@code validUntil}).
+ * no staff notice; staff see the dates in the provider's clearance ({@code validUntil}).
  */
 @Component
 class SafeguardingLapses {
@@ -140,7 +140,12 @@ class SafeguardingLapses {
 				this.clearances.startOf(day)));
 	}
 
-	/** The reminder timer: the check still lapses on that day, and the day is still ahead. */
+	/**
+	 * The reminder timer: the check still lapses on that day, and the day is still ahead. Tells the
+	 * provider (notification {@value #REMINDER_TYPE}, argument {@code lapseDate}, the market-local day);
+	 * names no check, which the provider sees in their app's checks. The timer's ID is the
+	 * notification's idempotency key: dispatch is idempotent per source, type and recipient.
+	 */
 	void remind(Timer timer) {
 		UUID providerId = timer.target().id();
 		LocalDate day = LocalDate.parse(timer.payload().get(DAY));
@@ -148,20 +153,8 @@ class SafeguardingLapses {
 		if (!lapsesAt.isAfter(this.clock.instant()) || !this.clearances.lapseDays(providerId, false).contains(day)) {
 			return;
 		}
-		this.events.publishEvent(new SafeguardingClearanceLapsing(UuidV7.next(), MarketScope.require(), providerId, day));
-	}
-
-	/**
-	 * Tells the provider that a safeguarding check lapses soon (notification {@value #REMINDER_TYPE},
-	 * argument {@code lapseDate}, the market-local day). Dispatch is idempotent per event, type and
-	 * recipient: a redelivered event sends nothing new. Names no check: the provider sees which in
-	 * their app's checks.
-	 */
-	@ApplicationModuleListener
-	void on(SafeguardingClearanceLapsing event) {
-		this.notifications.dispatch(new NotificationRequest(event.eventId(), REMINDER_TYPE,
-				Recipient.provider(event.providerId()), null,
-				Map.of("lapseDate", TemplateArgument.date(event.lapsesOn()))));
+		this.notifications.dispatch(new NotificationRequest(timer.id(), REMINDER_TYPE, Recipient.provider(providerId),
+				null, Map.of("lapseDate", TemplateArgument.date(day))));
 	}
 
 	/** The lapse timer's handler. */

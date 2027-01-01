@@ -3643,13 +3643,13 @@ components:
           $ref: '#/components/schemas/SafeguardingStaffAction'
     SafeguardingDecision:
       type: object
-      description: The safeguarding officer's latest decision on the record.
+      description: The safeguarding officer's latest decision on a first-visit review.
       required: [decision, decided]
       additionalProperties: false
       properties:
         decision:
           type: string
-          enum: [APPROVE, REJECT, RETURN, ESCALATE]
+          enum: [APPROVE, RETURN, ESCALATE]
         decided:
           $ref: '#/components/schemas/SafeguardingStaffAction'
     MeetAndGreetCancellation:
