@@ -1,5 +1,6 @@
 package com.homeservice.api.identity.persistence;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -26,6 +27,16 @@ public interface StaffRoleAssignmentRepository extends JpaRepository<StaffRoleAs
 			select count(a) from StaffRoleAssignmentEntity a join a.staffUser u
 			where u.id = :staffUserId and u.status = :active""")
 	long countAssignments(UUID staffUserId, StaffUserEntity.Status active);
+
+	/**
+	 * The active staff users who hold all {@code count} of these permissions in the current market,
+	 * through one role or several.
+	 */
+	@Query("""
+			select u.id from StaffRoleAssignmentEntity a join a.staffUser u join a.role r join r.permissions p
+			where u.status = :active and p in :permissions
+			group by u.id having count(distinct p) = :count""")
+	List<UUID> findHoldingAll(Collection<String> permissions, long count, StaffUserEntity.Status active);
 
 	/** Whether an active staff user holds any role in the current market. */
 	default boolean holdsAnyRole(UUID staffUserId) {

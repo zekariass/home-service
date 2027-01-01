@@ -291,6 +291,10 @@
 #                                  module configuration check registered through the SPI passing
 #                                  (MODULE SECTIONS; the SLAs of §13.4 item 13 are booking's)
 #   14 SUPPORT_READY E             "support phone line and ops team ready"
+#      SOS_RESPONDERS_ASSIGNED A   at least one active staff user in the market holds both
+#                                  `support.view-sos-alerts` and `support.respond-to-sos`
+#                                  (`no_sos_responder`; support's check, support.yaml NOBODY TO
+#                                  ANSWER, P1.G3-1)
 #   -  NO_SCHEDULED_SETTINGS_VERSIONS A  no settings section has a PUBLISHED version not yet in
 #                                  effect (`scheduled_version`, one failure per version, with its
 #                                  section; GO-LIVE). A guard of this contract, not a §13.4 entry.
@@ -3349,8 +3353,9 @@ components:
         PAYMENT_METHODS_ROUTED, TEST_PAYMENT_RECONCILED, PAYOUT_CHANNELS_ROUTED,
         MESSAGING_SENDERS_CONFIGURED, CRITICAL_TEMPLATES, PRICE_TEST_CASES_PASSING, ID_TYPES,
         TAXES_AND_NUMBERING_SET, LEGAL_DOCUMENTS_PUBLISHED, HOLIDAYS_CURRENT_YEAR, BUSINESS_HOURS_SET,
-        MODULE_SETTINGS_PUBLISHED, NO_SCHEDULED_SETTINGS_VERSIONS (a guard of this contract, not a
-        §13.4 entry). EVIDENCE: the others. A placeholder value (`illustrative`) fails its automatic
+        MODULE_SETTINGS_PUBLISHED, SOS_RESPONDERS_ASSIGNED (support's check, support.yaml NOBODY TO
+        ANSWER), NO_SCHEDULED_SETTINGS_VERSIONS (a guard of this contract, not a §13.4 entry).
+        EVIDENCE: the others. A placeholder value (`illustrative`) fails its automatic
         item (fail closed).
       enum: [LEGAL_ENTITY, LICENCES, BANKING, CURRENCY_AND_ROUNDING, TRANSLATIONS_COMPLETE,
         ADDRESS_SCHEMA, GEOCODING_TESTED, COVERAGE_ZONES, GATEWAYS_CONTRACTED, PAYMENT_METHODS_ROUTED,
@@ -3358,7 +3363,8 @@ components:
         SENDER_ID_APPROVED, CRITICAL_TEMPLATES, PRICE_TEST_CASES_PASSING, CATALOGUE_REVIEWED, ID_TYPES,
         PROVIDER_CHECKS_AND_TRAINING_REVIEWED, TAXES_AND_NUMBERING_SET, TAX_ADVISOR_APPROVED,
         LEGAL_DOCUMENTS_PUBLISHED, LEGAL_REVIEW, DATA_PROTECTION_REGISTRATION, HOLIDAYS_CURRENT_YEAR,
-        BUSINESS_HOURS_SET, MODULE_SETTINGS_PUBLISHED, SUPPORT_READY, NO_SCHEDULED_SETTINGS_VERSIONS]
+        BUSINESS_HOURS_SET, MODULE_SETTINGS_PUBLISHED, SUPPORT_READY, SOS_RESPONDERS_ASSIGNED,
+        NO_SCHEDULED_SETTINGS_VERSIONS]
     MarketPackFingerprint:
       type: string
       description: >-
@@ -5028,7 +5034,8 @@ components:
         (the notification type as `subject`, with `language`), `test_cases_failing` (the service code
         as `subject`, with `count`), `no_holiday_this_year`, `holiday_dates_missing` (the holiday
         code as `subject`), `document_missing` (the section as `section`, with `language`),
-        `check_unavailable` (its source could not answer), `not_available_yet` (no check exists for the
+        `no_sos_responder` (nobody in the market may answer an SOS), `check_unavailable` (its source
+        could not answer), `not_available_yet` (no check exists for the
         item yet: P1.Y1 adds them module by module, and until then the item fails, so no market goes
         live without it); placeholders failing closed:
         `zone_illustrative` (the zone's ID as `subject`), `tax_illustrative`, `numbering_illustrative`, `holiday_illustrative` (the holiday code as

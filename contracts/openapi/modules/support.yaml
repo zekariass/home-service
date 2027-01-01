@@ -8,7 +8,9 @@
 # and the lapse timers (IMPLEMENTATION STATUS, below). The guarantee claims stay
 # `x-implementation: planned` for P1.S1-3. Cases (complaints, incidents, safety, safeguarding,
 # disputes) and provider SOS alerts (P1.G0-C, for P1.G3) are in the section CASES AND PROVIDER SOS at
-# the end of this header; unsafe-household flags (P1.G3) are still to come.
+# the end of this header; P1.G3-1 implements the SOS alerts (IMPLEMENTATION STATUS (P1.G3-1), below),
+# and cases stay `x-implementation: planned` for P1.G3-2. Unsafe-household flags (P1.G3) are still
+# to come.
 # Service-guarantee claims (P1.V0-C) are in the section GUARANTEE CLAIMS at the end of this header.
 #
 # IMPLEMENTATION STATUS (P1.S1-1). Kept simple (owner: "make a simple system"); where the text
@@ -109,6 +111,36 @@
 #   OPEN-QUESTION (P1.S1-2): the staff reminder and the officer's notifications are not sent: the
 #   communications module has no staff recipients yet. The events are published for them.
 #   A meet-and-greet's own expiry is not timed: no market sets `reverifyAfterMonths` on it (Q3).
+#
+# IMPLEMENTATION STATUS (P1.G3-1). The provider SOS operations run as CASES AND PROVIDER SOS below
+# says. Kept simple (owner: "make a simple system"); where that section proposes more, this is what
+# runs:
+# - The natural key is the signed-in PROVIDER ACCOUNT: one alert per account is not RESOLVED (a
+#   partial unique index; a raise that loses the race reads the winner's alert in a new
+#   transaction). `providerId` is the account's provider record (its open one, or else its latest);
+#   an account with none (it has not applied or been linked) still raises its alert, without
+#   `providerId`. A visit (`occurrenceId`) is kept when the provider holds an ACCEPTED assignment on
+#   it (assignment's staffing record); anything that cannot be checked is dropped.
+# - A body that cannot be read at all (not JSON, a wrong type, an unsupported media type) raises the
+#   alert without a body. A fix dated after its receipt is stored with the receipt time, so a wrong
+#   phone clock cannot keep later fixes out. An `X-Market` header naming another market is still
+#   answered by identity's filter with 403, and one naming no market by the shared filter with 400
+#   (Follow-ups: let the raise ignore it); the provider app sends none.
+# - The CONFIGURATION values are application configuration (`home-service.support.sos`): defaults for
+#   every market, with optional per-market values by market code, every one ILLUSTRATIVE; the API
+#   limits are constants. A market without its own values uses the defaults, so a raise never fails
+#   on configuration.
+# - The location-free list is `listAdminSosAlerts` itself, for staff with `fulfilment.view-visits`
+#   but without `support.view-sos-alerts`. Every alert shown with coordinates (the list, the
+#   acknowledge and resolve answers) is one AuditLog entry `support.sos-location.read` per alert,
+#   at most once per staff user and alert per `sosLocationAccessAuditMinutes`.
+# - Cases arrive with P1.G3-2: until then a resolution naming `caseId` is 422 `case_not_found` (no
+#   case exists in any market).
+# - Nobody is notified (Q13): `SosAlertRaised` is published, and support has no listener for it until
+#   communications has a staff recipient. The Market Pack item SOS_RESPONDERS_ASSIGNED (markets.yaml)
+#   is support's `MarketPackCheck`, through identity's `MarketPermissions.anyStaffHoldsAll`; it fails
+#   with `no_sos_responder`. No migration grants the SOS permissions (identity keeps no catalogue of
+#   permission codes and seeds no roles).
 #
 # MODULE OWNERSHIP (proposed by P1.S0-C, for the owner to confirm in review)
 # - The support module owns: the market's SAFEGUARDING REQUIREMENTS (seeded configuration, below),
@@ -708,9 +740,10 @@
 # ==================================================================================================
 # CASES AND PROVIDER SOS (Plan P1.G0-C, for P1.G3; Design §6.7, §8.3, §8.5, §9.1, §9.2, §12.2,
 # §12.3, §12.4, §13.4, §15.2, §15.5, §15.8, Appendix A "Case"). P1.G3 implements these operations,
-# and Admin and the provider app (P1.K2's SOS button) build against the mock server meanwhile. Every
-# operation here is `x-implementation: planned`, and every call to another module named below is
-# planned work of P1.G3 unless it says it exists on main. Unsafe-household flags (Design §12.3,
+# and Admin and the provider app (P1.K2's SOS button) build against the mock server meanwhile. The
+# SOS operations are implemented (P1.G3-1, IMPLEMENTATION STATUS (P1.G3-1) above); the case
+# operations are `x-implementation: planned` for P1.G3-2, and every call to another module named
+# below is planned work of P1.G3 unless it says it exists on main. Unsafe-household flags (Design §12.3,
 # P1.G3) are not here yet (Follow-ups).
 #
 # MODULE. Design §15.2 gives "complaints, incidents, SOS, safeguarding cases, disputes" to reviews,
@@ -2495,7 +2528,6 @@ paths:
   /api/v1/provider/sos-alerts:
     post:
       operationId: raiseMySosAlert
-      x-implementation: planned
       tags: [support]
       summary: "Raise an SOS alert (provider)"
       description: >-
@@ -2557,7 +2589,6 @@ paths:
       - $ref: '#/components/parameters/SosAlertId'
     get:
       operationId: getMySosAlert
-      x-implementation: planned
       tags: [support]
       summary: "Get the status of the signed-in provider's SOS alert"
       description: >-
@@ -2594,7 +2625,6 @@ paths:
   /api/v1/admin/sos-alerts:
     get:
       operationId: listAdminSosAlerts
-      x-implementation: planned
       tags: [support]
       summary: "List SOS alerts with their location, for the live board (staff)"
       description: >-
@@ -2641,7 +2671,6 @@ paths:
       - $ref: '#/components/parameters/SosAlertId'
     post:
       operationId: acknowledgeAdminSosAlert
-      x-implementation: planned
       tags: [support]
       summary: "Take an SOS alert (staff)"
       description: >-
@@ -2693,7 +2722,6 @@ paths:
       - $ref: '#/components/parameters/SosAlertId'
     post:
       operationId: resolveAdminSosAlert
-      x-implementation: planned
       tags: [support]
       summary: "Resolve an SOS alert with its outcome (staff)"
       description: >-
@@ -4695,7 +4723,7 @@ components:
         deleted (`locationDeletedAt`), and for staff without `support.view-sos-alerts` (the
         location-free indicator), who also get no `resolutionNote`. The provider's name and phone
         number are on the provider record (provider.yaml), not here.
-      required: [id, providerId, status, raisedAt, escalated, lockVersion]
+      required: [id, status, raisedAt, escalated, lockVersion]
       additionalProperties: false
       properties:
         id:
@@ -4704,6 +4732,10 @@ components:
         providerId:
           type: string
           format: uuid
+          description: >-
+            The provider record of the account that raised it. Absent when the account has no
+            provider record yet (it has not applied or been linked, provider.yaml Q10): the alert is
+            raised all the same (file header, IMPLEMENTATION STATUS (P1.G3-1)).
         occurrenceId:
           type: string
           format: uuid
