@@ -28,6 +28,7 @@ import com.homeservice.api.training.TrainingSecrets.Purpose;
 import com.homeservice.api.training.persistence.LessonViewEntity;
 import com.homeservice.api.training.persistence.LessonViewRepository;
 import com.homeservice.api.training.persistence.ProviderTrainingLocks;
+import com.homeservice.api.training.persistence.PracticalSignOffRepository;
 import com.homeservice.api.training.persistence.QuizAttemptEntity;
 import com.homeservice.api.training.persistence.QuizAttemptRepository;
 import com.homeservice.api.training.persistence.TrainingCompletionRepository;
@@ -64,6 +65,8 @@ public class MyTrainingService {
 
 	private final TrainingCompletionRepository completions;
 
+	private final PracticalSignOffRepository signOffs;
+
 	private final TrainingProviders providers;
 
 	private final ProviderTrainingLocks locks;
@@ -84,7 +87,7 @@ public class MyTrainingService {
 			LessonViewRepository views, QuizAttemptRepository attempts, TrainingCompletionRepository completions,
 			TrainingProviders providers, ProviderTrainingLocks locks, TrainingIdempotency idempotency,
 			TrainingSecrets secrets, TrainingRecords records,
-			TrainingTransitions transitions, Timers timers, CertificationPaths paths) {
+			TrainingTransitions transitions, Timers timers, CertificationPaths paths, PracticalSignOffRepository signOffs) {
 		this.modules = modules;
 		this.versions = versions;
 		this.views = views;
@@ -98,6 +101,7 @@ public class MyTrainingService {
 		this.transitions = transitions;
 		this.timers = timers;
 		this.paths = paths;
+		this.signOffs = signOffs;
 	}
 
 	/**
@@ -312,7 +316,7 @@ public class MyTrainingService {
 			}
 			// Past its expiry, but the timer has not run yet: it expires now, by the server's clock.
 			this.transitions.changeAttempt(issued.get(), Event.EXPIRE, TrainingRecords.system(),
-					new QuizAttemptLifecycle.Context(false));
+					new QuizAttemptLifecycle.Context(false, true));
 			QuizAttemptExpiry.cancel(this.timers, issued.get().id());
 		}
 		TrainingSettingsEntity settings = this.records.settings();
@@ -399,7 +403,7 @@ public class MyTrainingService {
 				submission.startedAt(), submission.completedAt(), submission.takenOffline()));
 		// The grade is stored first, so the completion the transition evaluates sees it.
 		this.transitions.changeAttempt(attempt, Event.SUBMIT, actor,
-				new QuizAttemptLifecycle.Context(now.isBefore(attempt.getExpiresAt())));
+				new QuizAttemptLifecycle.Context(now.isBefore(attempt.getExpiresAt()), true));
 		return view(attempt);
 	}
 
@@ -429,8 +433,8 @@ public class MyTrainingService {
 	private ProviderTrainingState state(UUID providerId, TrainingSettingsEntity settings, Instant now) {
 		return new ProviderTrainingState(this.views.findByProviderIdOrderByReceivedAtAscLessonIdAsc(providerId),
 				this.attempts.findByProviderIdOrderByIssuedAtDesc(providerId),
-				this.completions.findByProviderIdAndStatus(providerId, TrainingCompletionStatus.COMPLETED), settings,
-				now);
+				this.completions.findByProviderIdAndStatus(providerId, TrainingCompletionStatus.COMPLETED),
+				this.signOffs.findByProviderIdOrderByRecordedAtDescIdDesc(providerId), settings, now);
 	}
 
 	/** The module, or 404 when it was never published (a DRAFT). */

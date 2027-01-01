@@ -11,5 +11,5 @@ import org.jspecify.annotations.Nullable;
  */
 public record TrainingCompletionView(UUID id, UUID providerId, UUID moduleId, String moduleCode,
 		TrainingCompletionStatus status, Instant completedAt, @Nullable UUID attemptId,
-		@Nullable Instant withdrawnAt) {
+		@Nullable Instant withdrawnAt, @Nullable UUID signOffId) {
 }

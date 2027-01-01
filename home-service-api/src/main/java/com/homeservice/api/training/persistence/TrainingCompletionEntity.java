@@ -15,7 +15,10 @@ import org.jspecify.annotations.Nullable;
 import com.homeservice.api.shared.persistence.MarketScopedEntity;
 import com.homeservice.api.training.TrainingCompletionStatus;
 
-/** A provider's completion of a module, recorded by the system, and the attempt it rests on. */
+/**
+ * A provider's completion of a module, recorded by the system, and the attempt and practical
+ * sign-off it rests on.
+ */
 @Entity
 @Table(name = "training_completions")
 public class TrainingCompletionEntity extends MarketScopedEntity {
@@ -33,6 +36,9 @@ public class TrainingCompletionEntity extends MarketScopedEntity {
 	@Column(name = "attempt_id", updatable = false)
 	private @Nullable UUID attemptId;
 
+	@Column(name = "sign_off_id", updatable = false)
+	private @Nullable UUID signOffId;
+
 	@Column(name = "completed_at", nullable = false, updatable = false)
 	private Instant completedAt;
 
@@ -46,12 +52,30 @@ public class TrainingCompletionEntity extends MarketScopedEntity {
 		this.completedAt = Instant.EPOCH;
 	}
 
-	public TrainingCompletionEntity(UUID providerId, UUID moduleId, @Nullable UUID attemptId, Instant completedAt) {
+	public TrainingCompletionEntity(UUID providerId, UUID moduleId, @Nullable UUID attemptId, @Nullable UUID signOffId,
+			Instant completedAt) {
 		this.providerId = Objects.requireNonNull(providerId, "providerId");
 		this.moduleId = Objects.requireNonNull(moduleId, "moduleId");
 		this.status = TrainingCompletionStatus.COMPLETED;
+		if (attemptId == null && signOffId == null) {
+			throw new IllegalArgumentException("A completion rests on an attempt, a sign-off or both");
+		}
 		this.attemptId = attemptId;
+		this.signOffId = signOffId;
 		this.completedAt = Objects.requireNonNull(completedAt, "completedAt");
+	}
+
+	/**
+	 * Records when the completion was withdrawn. The status changes separately, through the
+	 * transition table.
+	 */
+	public void withdrawn(Instant at) {
+		this.withdrawnAt = Objects.requireNonNull(at, "at");
+	}
+
+	/** Stores a status the completion's transition table returned. */
+	public void changeStatus(TrainingCompletionStatus status) {
+		this.status = Objects.requireNonNull(status, "status");
 	}
 
 	public UUID id() {
@@ -72,6 +96,10 @@ public class TrainingCompletionEntity extends MarketScopedEntity {
 
 	public @Nullable UUID getAttemptId() {
 		return attemptId;
+	}
+
+	public @Nullable UUID getSignOffId() {
+		return signOffId;
 	}
 
 	public Instant getCompletedAt() {

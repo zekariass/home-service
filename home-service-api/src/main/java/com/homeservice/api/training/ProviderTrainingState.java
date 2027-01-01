@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 
 import com.homeservice.api.training.persistence.LessonViewEntity;
+import com.homeservice.api.training.persistence.PracticalSignOffEntity;
 import com.homeservice.api.training.persistence.QuizAttemptEntity;
 import com.homeservice.api.training.persistence.TrainingCompletionEntity;
 import com.homeservice.api.training.persistence.TrainingSettingsEntity;
@@ -30,18 +31,38 @@ final class ProviderTrainingState {
 
 	private final Map<UUID, TrainingCompletionEntity> completions;
 
+	private final Map<UUID, List<PracticalSignOffEntity>> signOffs;
+
 	private final TrainingSettingsEntity settings;
 
 	private final Instant now;
 
+	/** @param signOffsNewestFirst the provider's practical sign-offs, newest first */
 	ProviderTrainingState(List<LessonViewEntity> views, List<QuizAttemptEntity> attempts,
-			List<TrainingCompletionEntity> completions, TrainingSettingsEntity settings, Instant now) {
+			List<TrainingCompletionEntity> completions, List<PracticalSignOffEntity> signOffsNewestFirst,
+			TrainingSettingsEntity settings, Instant now) {
 		this.views = views.stream().collect(Collectors.groupingBy(LessonViewEntity::getModuleId));
 		this.attempts = attempts.stream().collect(Collectors.groupingBy(QuizAttemptEntity::getModuleId));
 		this.completions = completions.stream()
 			.collect(Collectors.toMap(TrainingCompletionEntity::getModuleId, completion -> completion));
+		this.signOffs = signOffsNewestFirst.stream().collect(Collectors.groupingBy(PracticalSignOffEntity::getModuleId));
 		this.settings = settings;
 		this.now = now;
+	}
+
+	/** The module's latest RECORDED (not voided) sign-off, if any. */
+	Optional<PracticalSignOffEntity> latestSignOff(UUID moduleId) {
+		return this.signOffs.getOrDefault(moduleId, List.of())
+			.stream()
+			.filter(signOff -> signOff.getStatus() == PracticalSignOffStatus.RECORDED)
+			.findFirst();
+	}
+
+	/** Whether the module has a RECORDED, COMPETENT sign-off. */
+	boolean signedOff(UUID moduleId) {
+		return this.signOffs.getOrDefault(moduleId, List.of())
+			.stream()
+			.anyMatch(PracticalSignOffEntity::isRecordedCompetent);
 	}
 
 	List<String> viewedLessonIds(UUID moduleId) {
@@ -134,14 +155,16 @@ final class ProviderTrainingState {
 		else if (viewed.isEmpty() && attempts(moduleId).isEmpty()) {
 			status = TrainingProgressStatus.NOT_STARTED;
 		}
-		else if (content.practicalSignOffRequired() && (passed || !hasQuiz)) {
+		else if (content.practicalSignOffRequired() && (passed || !hasQuiz) && !signedOff(moduleId)) {
 			status = TrainingProgressStatus.AWAITING_SIGN_OFF;
 		}
 		else {
 			status = TrainingProgressStatus.IN_PROGRESS;
 		}
-		// Practical sign-offs arrive with P1.T1b-2: until then there is no latest sign-off to show.
-		return new MyTrainingProgressView(moduleId, status, viewed, quiz, null,
+		MyTrainingProgressView.SignOffSummary signOff = latestSignOff(moduleId)
+			.map(latest -> new MyTrainingProgressView.SignOffSummary(latest.getOutcome(), latest.getAssessedOn()))
+			.orElse(null);
+		return new MyTrainingProgressView(moduleId, status, viewed, quiz, signOff,
 				completion.map(TrainingCompletionEntity::getCompletedAt).orElse(null));
 	}
 
