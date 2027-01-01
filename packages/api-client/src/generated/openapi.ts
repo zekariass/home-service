@@ -21253,6 +21253,7 @@ export interface components {
             /** @enum {string} */
             kind: "VAT" | "WITHHOLDING" | "OTHER";
             names: components["schemas"]["AdminMarketTexts"];
+            /** @description A decimal with no leading zero, for example `15` or `0.5`, never `015`. */
             ratePercent: string;
             /** @enum {string} */
             appliesTo: "CUSTOMER_CHARGES" | "PROVIDER_PAYOUTS";
@@ -21338,7 +21339,7 @@ export interface components {
             gateway: components["schemas"]["SettingCode"];
             gatewayMethod?: string;
         };
-        /** @description A payment method of the market (Design §10.2, §10.3, §10.5), as billing's `PaymentMethod` shows it to customers, plus `enabled` and its `routes` in failover order (Q11: the first route whose gateway is enabled and available is used). Amounts are greater than 0, in the market's currency (422 `currency_mismatch`) with exactly its decimals (422 `invalid`), and the minimum is not above the maximum (422 `invalid` at `maximumAmount`). As billing needs them: at least one name, and `customerActionTimeoutSeconds` for APPROVE_ON_PHONE methods only (422 `invalid`). Codes unique in the section, and each route's gateway once (422 `duplicate_code`). Checkout renders whatever methods this returns, in this order; nothing hardcodes a list (§10.3). */
+        /** @description A payment method of the market (Design §10.2, §10.3, §10.5), as billing's `PaymentMethod` shows it to customers, plus `enabled` and its `routes` in failover order (Q11: the first route whose gateway is enabled and available is used). Amounts are greater than 0, in the market's currency (422 `currency_mismatch`) with exactly its decimals and no leading zero (422 `invalid`), and the minimum is not above the maximum (422 `invalid` at `maximumAmount`). As billing needs them: at least one name, and `customerActionTimeoutSeconds` for APPROVE_ON_PHONE methods only (422 `invalid`). Codes unique in the section, and each route's gateway once (422 `duplicate_code`). Checkout renders whatever methods this returns, in this order; nothing hardcodes a list (§10.3). */
         AdminPaymentMethodSetting: {
             code: components["schemas"]["PaymentMethodCode"];
             enabled: boolean;
@@ -21346,7 +21347,7 @@ export interface components {
             names: components["schemas"]["AdminMarketTexts"];
             /**
              * Format: uri
-             * @description An absolute `https` URL (422 `invalid` otherwise).
+             * @description An absolute `https` URL with a host and no user info, query or fragment (422 `invalid` otherwise: keys leak there, for example `?key=`). Its host and path are checked for secret-looking runs like every other string (`looks_like_secret`), strictly: a content-hashed file name such as `wallet.3f9a2b7c1d4e5f6a7b8c9d0e.svg` is refused too, so use a short hash. Clients load it; no server fetches it. A server that ever does needs an SSRF check first.
              */
             iconUrl?: string;
             customerAction: components["schemas"]["PaymentCustomerAction"];
@@ -21387,7 +21388,7 @@ export interface components {
             /** @enum {string} */
             channel: "SMS" | "WHATSAPP" | "TELEGRAM" | "EMAIL" | "PUSH";
             adapter: components["schemas"]["AdapterCode"];
-            /** @description In the channel's form (422 `invalid` otherwise): SMS an international number (`+` and 7 to 15 digits), a short code (3 to 8 digits) or an alphanumeric ID of at most 11 letters, digits and spaces; WHATSAPP an international number; EMAIL an address; TELEGRAM a bot name (`@` optional, 5 to 32 characters); PUSH the app's sender ID (letters, digits, `.`, `_`, `:` and `-`). */
+            /** @description In the channel's form (422 `invalid` otherwise): SMS an international number (`+` and 7 to 15 digits), a short code (3 to 8 digits) or an alphanumeric ID of at most 11 letters, digits and spaces, with a letter and no leading or trailing space; WHATSAPP an international number; EMAIL an address; TELEGRAM a bot name (`@` optional, 5 to 32 characters); PUSH the app's sender ID (letters, digits, `.`, `_`, `:` and `-`). */
             senderId?: string;
             enabled: boolean;
             credentials: components["schemas"]["SecretReference"];

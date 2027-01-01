@@ -27,8 +27,11 @@ import org.springframework.stereotype.Component;
  * is the market's configuration, not a rule of this class.
  * <ul>
  * <li>Every string of these sections is refused as {@code looks_like_secret} when it holds a run of
- * 24 or more letters, digits, {@code +} or {@code =} with both a letter and a digit (an API key, a
- * token, a hash): a credential is only ever NAMED, by a secret reference (SECRETS).</li>
+ * 24 or more letters, digits, {@code +} or {@code =} with both a letter and a digit (a token, a
+ * hash); a run of 32 or more of those and {@code /}, {@code _} or {@code -} with an upper-case
+ * letter, a lower-case letter and a digit (AWS- and Google-style keys, base64url); or a UUID (except
+ * a secret reference's {@code keyId}). A credential is only ever NAMED, by a secret reference
+ * (SECRETS). A short password cannot be told from a word, so it is not detected.</li>
  * <li>A secret reference names an entry under the market's namespace {@code markets/<code>/}, with
  * no empty, {@code .} or {@code ..} segment ({@code secret_outside_market}).</li>
  * <li>An adapter is one of this cell's ({@link IntegrationAdapters}; {@code unknown_adapter}) of the
@@ -69,7 +72,8 @@ class MoneySettingsRules {
 	/** SettingCode, AdapterCode and billing's PaymentMethodCode. */
 	private static final Pattern CODE = Pattern.compile("[a-z0-9][a-z0-9-]{0,39}");
 
-	private static final Pattern RATE = Pattern.compile("[0-9]{1,3}(\\.[0-9]{1,4})?");
+	/** No leading zero: {@code 0.5} and {@code 15}, never {@code 000.5}. */
+	private static final Pattern RATE = Pattern.compile("(0|[1-9][0-9]{0,2})(\\.[0-9]{1,4})?");
 
 	private static final Pattern REGISTRATION_NUMBER = Pattern.compile("[A-Za-z0-9][A-Za-z0-9 ./-]{0,39}");
 
@@ -78,7 +82,7 @@ class MoneySettingsRules {
 	private static final Pattern GATEWAY_METHOD = Pattern.compile("[A-Za-z0-9._-]{1,64}");
 
 	/** At most numeric(19,4): 15 digits before the point and 4 after. */
-	private static final Pattern AMOUNT = Pattern.compile("[0-9]{1,15}(\\.[0-9]{1,4})?");
+	private static final Pattern AMOUNT = Pattern.compile("(0|[1-9][0-9]{0,14})(\\.[0-9]{1,4})?");
 
 	private static final Pattern SECRET_NAME = Pattern.compile("markets/[a-z]{2}/[a-z0-9][a-z0-9/_.-]{0,114}[a-z0-9]");
 
@@ -86,10 +90,16 @@ class MoneySettingsRules {
 
 	private static final Pattern SECRET_LIKE = Pattern.compile("[A-Za-z0-9+=]{24,}");
 
+	private static final Pattern LONG_KEY_LIKE = Pattern.compile("[A-Za-z0-9+/=_-]{32,}");
+
+	private static final Pattern UUID_LIKE = Pattern
+		.compile("[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}");
+
 	private static final Pattern E164 = Pattern.compile("\\+[1-9][0-9]{6,14}");
 
 	/** An SMS sender: an international number, a short code, or an alphanumeric ID of at most 11 characters. */
-	private static final Pattern SMS_SENDER = Pattern.compile("\\+[1-9][0-9]{6,14}|[0-9]{3,8}|(?=.*[A-Za-z])[A-Za-z0-9 ]{1,11}");
+	private static final Pattern SMS_SENDER = Pattern
+		.compile("\\+[1-9][0-9]{6,14}|[0-9]{3,8}|(?=.*[A-Za-z])[A-Za-z0-9](?:[A-Za-z0-9 ]{0,9}[A-Za-z0-9])?");
 
 	private static final Pattern EMAIL_SENDER = Pattern
 		.compile("[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)+");
@@ -149,6 +159,9 @@ class MoneySettingsRules {
 			}
 			else {
 				BigDecimal rate = new BigDecimal(each.ratePercent());
+				// OPEN-QUESTION: P1.Y0-C Q6, https://github.com/zekariass/home-service/pull/109. Whether a
+				// zero rate (a zero-rated or exempt supply) is a tax is open; placeholder: refused, an
+				// untaxed supply simply has no tax.
 				if (rate.signum() <= 0 || rate.compareTo(BigDecimal.valueOf(100)) > 0) {
 					errors.add(new InputError(at + "/ratePercent", "rate_out_of_range"));
 				}
@@ -230,7 +243,8 @@ class MoneySettingsRules {
 			errors.add(new InputError(AT + "/feeTreatment", "not_supported"));
 		}
 		Set<String> gateways = new HashSet<>();
-		if (!tooMany(payments.gateways(), MAX_GATEWAYS, AT + "/gateways", errors)) {
+		boolean gatewaysChecked = !tooMany(payments.gateways(), MAX_GATEWAYS, AT + "/gateways", errors);
+		if (gatewaysChecked) {
 			for (int i = 0; i < payments.gateways().size(); i++) {
 				PaymentsSettings.PaymentGateway gateway = payments.gateways().get(i);
 				String at = AT + "/gateways/" + i;
@@ -247,11 +261,13 @@ class MoneySettingsRules {
 		}
 		Set<String> methods = new HashSet<>();
 		for (int i = 0; i < payments.methods().size(); i++) {
-			method(payments.methods().get(i), gateways, methods, market, AT + "/methods/" + i, errors);
+			method(payments.methods().get(i), gatewaysChecked ? gateways : null, methods, market, AT + "/methods/" + i,
+					errors);
 		}
 	}
 
-	private void method(PaymentsSettings.PaymentMethodSetting method, Set<String> gateways, Set<String> methods,
+	/** {@code gateways} null: the gateway list was refused, so routes are not checked against it. */
+	private void method(PaymentsSettings.PaymentMethodSetting method, @Nullable Set<String> gateways, Set<String> methods,
 			MarketSettingsRules.Market market, String at, List<InputError> errors) {
 		code(CODE, method.code(), methods, at + "/code", errors);
 		if (method.names().isEmpty()) {
@@ -282,7 +298,7 @@ class MoneySettingsRules {
 		for (int k = 0; k < routes.size(); k++) {
 			PaymentsSettings.PaymentRoute route = routes.get(k);
 			String routeAt = at + "/routes/" + k;
-			if (!gateways.contains(route.gateway())) {
+			if (gateways != null && !gateways.contains(route.gateway())) {
 				errors.add(new InputError(routeAt + "/gateway", "unknown_gateway"));
 			}
 			else if (!routed.add(route.gateway())) {
@@ -427,10 +443,13 @@ class MoneySettingsRules {
 		}
 	}
 
-	/** Every string of the content that looks like a credential, at its pointer. */
+	/**
+	 * Every string of the content that looks like a credential, at its pointer. A secret reference's
+	 * {@code keyId} may be a UUID: it identifies a key, it is not one.
+	 */
 	static void secretLike(@Nullable Object value, String at, List<InputError> errors) {
 		if (value instanceof String text) {
-			if (looksLikeSecret(text)) {
+			if (looksLikeSecret(text, !at.endsWith("/keyId"))) {
 				errors.add(new InputError(at, "looks_like_secret"));
 			}
 		}
@@ -446,8 +465,8 @@ class MoneySettingsRules {
 		}
 	}
 
-	/** A run of 24 or more letters, digits, {@code +} or {@code =} holding both a letter and a digit. */
-	static boolean looksLikeSecret(String text) {
+	/** Whether the text holds a credential-like run or, if {@code uuids}, a UUID (see the class). */
+	static boolean looksLikeSecret(String text, boolean uuids) {
 		Matcher run = SECRET_LIKE.matcher(text);
 		while (run.find()) {
 			String token = run.group();
@@ -455,7 +474,15 @@ class MoneySettingsRules {
 				return true;
 			}
 		}
-		return false;
+		Matcher longRun = LONG_KEY_LIKE.matcher(text);
+		while (longRun.find()) {
+			String token = longRun.group();
+			if (token.chars().anyMatch(Character::isUpperCase) && token.chars().anyMatch(Character::isLowerCase)
+					&& token.chars().anyMatch(Character::isDigit)) {
+				return true;
+			}
+		}
+		return uuids && UUID_LIKE.matcher(text).find();
 	}
 
 	private static @Nullable Object read(RecordComponent component, Record record) {
@@ -467,13 +494,21 @@ class MoneySettingsRules {
 		}
 	}
 
+	/**
+	 * An absolute {@code https} URL with a host and no user info, query or fragment (where keys
+	 * leak, for example {@code ?key=}). Its host and path are checked like every other string
+	 * ({@link #secretLike}), strictly: a content-hashed file name such as
+	 * {@code wallet.3f9a2b7c1d4e5f6a7b8c9d0e.svg} is refused too. No server fetches it; one that ever
+	 * does needs an SSRF check first.
+	 */
 	private static boolean isHttpsUrl(String value) {
 		if (value.length() > MAX_URL_LENGTH) {
 			return false;
 		}
 		try {
 			URI uri = new URI(value);
-			return "https".equals(uri.getScheme()) && uri.getHost() != null;
+			return "https".equals(uri.getScheme()) && uri.getHost() != null && uri.getRawUserInfo() == null
+					&& uri.getRawQuery() == null && uri.getRawFragment() == null;
 		}
 		catch (URISyntaxException ex) {
 			return false;

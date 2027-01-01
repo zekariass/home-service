@@ -33,7 +33,16 @@ class MoneySettingsRulesTests {
 			new IntegrationAdapters.Adapter("fake", IntegrationAdapters.Kind.PAYMENT_GATEWAY, List.of()),
 			new IntegrationAdapters.Adapter("fake-payout", IntegrationAdapters.Kind.PAYOUT_CHANNEL, List.of()),
 			new IntegrationAdapters.Adapter("fake-sms", IntegrationAdapters.Kind.MESSAGING,
-					List.of(MessagingSettings.Channel.SMS))));
+					List.of(MessagingSettings.Channel.SMS)),
+			new IntegrationAdapters.Adapter("fake-push", IntegrationAdapters.Kind.MESSAGING,
+					List.of(MessagingSettings.Channel.PUSH))));
+
+	/** Built at run time, so no scanner takes the test sources for real keys. */
+	static final String UUID_PROBE = String.join("-", "3f2a1b4c", "5d6e", "4f80", "9a1b", "2c3d4e5f6a7b");
+
+	static final String AWS_STYLE_PROBE = String.join("/", "wJalrXUtnFEMI", "K7MDENG", "bPxRfiCY" + "EXAMPLEKEY");
+
+	static final String GOOGLE_STYLE_PROBE = "AIza" + "SyD-9tSrke72PouQMnMX-a7eZSW0jkFMBWY";
 
 	final MoneySettingsRules rules = new MoneySettingsRules(ADAPTERS,
 			code -> Optional.ofNullable(CURRENCIES.get(code)));
@@ -258,14 +267,79 @@ class MoneySettingsRulesTests {
 
 	@Test
 	void onlyLongRunsMixingLettersAndDigitsLookLikeSecrets() {
-		assertThat(MoneySettingsRules.looksLikeSecret("xY9".repeat(12) + ".e30")).isTrue();
-		assertThat(MoneySettingsRules.looksLikeSecret("EXAMPLE_TEST-" + "Ab12".repeat(6))).isTrue();
-		assertThat(MoneySettingsRules.looksLikeSecret("markets/xa/payments/fake/api-key-2027-01")).isFalse();
-		assertThat(MoneySettingsRules.looksLikeSecret("Example Services Private Limited Company")).isFalse();
-		assertThat(MoneySettingsRules.looksLikeSecret("https://static.example.test/v2/payment-methods/fake-wallet.svg"))
+		assertThat(MoneySettingsRules.looksLikeSecret("xY9".repeat(12) + ".e30", true)).isTrue();
+		assertThat(MoneySettingsRules.looksLikeSecret("EXAMPLE_TEST-" + "Ab12".repeat(6), true)).isTrue();
+		assertThat(MoneySettingsRules.looksLikeSecret("markets/xa/payments/fake/api-key-2027-01", true)).isFalse();
+		assertThat(MoneySettingsRules.looksLikeSecret("Example Services Private Limited Company", true)).isFalse();
+		assertThat(MoneySettingsRules.looksLikeSecret("https://static.example.test/v2/payment-methods/fake-wallet.svg", true))
 			.isFalse();
-		assertThat(MoneySettingsRules.looksLikeSecret("ABCDEFGHIJKLMNOPQRSTUVWXYZ")).isFalse();
-		assertThat(MoneySettingsRules.looksLikeSecret("123456789012345678901234567890")).isFalse();
+		assertThat(MoneySettingsRules.looksLikeSecret("ABCDEFGHIJKLMNOPQRSTUVWXYZ", true)).isFalse();
+		assertThat(MoneySettingsRules.looksLikeSecret("123456789012345678901234567890", true)).isFalse();
+	}
+
+	@Test
+	void uuidsAndLongMixedCaseKeysAreRefusedButAKeyIdMayBeAUuid() {
+		PaymentGateway uuidName = new PaymentGateway("main", "fake", true,
+				new SecretReference("markets/xa/" + UUID_PROBE, UUID_PROBE), null);
+		assertThat(problems(payments(List.of(uuidName), List.of())))
+			.containsExactly(error("/content/gateways/0/credentials/secretName", "looks_like_secret"));
+		TaxSettings.MarketTax labelled = new TaxSettings.MarketTax("VAT", TaxSettings.Kind.VAT,
+				List.of(new SettingsText("en", "VAT " + UUID_PROBE, false)), "15", TaxSettings.AppliesTo.CUSTOMER_CHARGES,
+				true, null, true);
+		assertThat(problems(tax(labelled))).containsExactly(error("/content/taxes/0/names/0/text", "looks_like_secret"));
+		MessagingSettings.MessagingSender push = new MessagingSettings.MessagingSender(MessagingSettings.Channel.PUSH,
+				"fake-push", UUID_PROBE, true, credentials("messaging/push"));
+		assertThat(problems(messaging(push))).containsExactly(error("/content/senders/0/senderId", "looks_like_secret"));
+		for (String probe : List.of(AWS_STYLE_PROBE, GOOGLE_STYLE_PROBE)) {
+			assertThat(MoneySettingsRules.looksLikeSecret(probe, false)).as(probe).isTrue();
+			assertThat(problems(new TaxSettings("tax", true, new TaxSettings.TaxSeller("Example " + probe, null),
+					List.of()))).as(probe).containsExactly(error("/content/seller/legalName", "looks_like_secret"));
+		}
+		assertThat(MoneySettingsRules.looksLikeSecret(UUID_PROBE, false)).isFalse();
+	}
+
+	@Test
+	void anIconUrlHasNoUserInfoQueryOrFragment() {
+		for (String url : List.of("https://user:pass@static.example.test/card.svg",
+				"https://static.example.test/card.svg?key=example", "https://static.example.test/card.svg#example")) {
+			PaymentMethodSetting card = new PaymentMethodSetting("card", true, PaymentsSettings.Group.CARD, texts(), url,
+					CustomerAction.REDIRECT, false, null, null, null, routes());
+			assertThat(problems(payments(List.of(gateway("main", "fake")), List.of(card)))).as(url)
+				.containsExactly(error("/content/methods/0/iconUrl", "invalid"));
+		}
+	}
+
+	@Test
+	void aSecretNameCannotClimbOutOfTheNamespaceFromTheMiddle() {
+		PaymentGateway climbing = new PaymentGateway("main", "fake", true,
+				new SecretReference("markets/xa/a/../../xb/key", null), null);
+		assertThat(problems(payments(List.of(climbing), List.of())))
+			.containsExactly(error("/content/gateways/0/credentials/secretName", "secret_outside_market"));
+	}
+
+	@Test
+	void ratesAndAmountsHaveNoLeadingZeros() {
+		assertThat(problems(tax(vat("VAT", "000.5")))).containsExactly(error("/content/taxes/0/ratePercent", "invalid"));
+		assertThat(problems(tax(vat("VAT", "0.5")))).isEmpty();
+		assertThat(problems(withAmounts(amount("0001.00", "XTS"), null)))
+			.containsExactly(error("/content/methods/0/minimumAmount/amount", "invalid"));
+	}
+
+	@Test
+	void anAlphanumericSmsSenderHasNoLeadingOrTrailingSpace() {
+		assertThat(problems(messaging(sender("fake-sms", " EXAMPLE", true))))
+			.containsExactly(error("/content/senders/0/senderId", "invalid"));
+		assertThat(problems(messaging(sender("fake-sms", "EXAMPLE ", true))))
+			.containsExactly(error("/content/senders/0/senderId", "invalid"));
+	}
+
+	@Test
+	void routesAreNotCheckedAgainstARefusedGatewayList() {
+		List<PaymentGateway> many = new ArrayList<>();
+		for (int i = 0; i <= MoneySettingsRules.MAX_GATEWAYS; i++) {
+			many.add(gateway("gateway-" + i, "fake"));
+		}
+		assertThat(problems(payments(many, List.of(card())))).containsExactly(error("/content/gateways", "invalid"));
 	}
 
 	// --- helpers ---
