@@ -362,7 +362,11 @@ public class CandidateSearch {
 	/**
 	 * The provider's safeguarding blocker for the slot now, or null when cleared or not needed: what
 	 * an assignment step checks again inside its transaction, after its locks, so a revocation
-	 * committed after the assessment still refuses the step (support.yaml Q9). Fail-closed.
+	 * committed after the assessment still refuses the step (support.yaml Q9). Fail-closed. The
+	 * meet-and-greet is read without a lock: a revocation committing in the same milliseconds can be
+	 * missed, and then the revocation's reaction ({@link AssignmentReactions#safeguardingRevoked})
+	 * may read the assignments before this step commits; such work stays flagged PROVIDER_NOT_ELIGIBLE
+	 * with its details withheld until staff act.
 	 */
 	@Nullable CandidateBlockerCode safeguardingNow(SlotAssessment assessment) {
 		SlotAssessment.Safeguarding needed = assessment.safeguarding();

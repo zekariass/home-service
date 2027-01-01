@@ -295,12 +295,33 @@ class SafeguardedAssignmentIntegrationTest {
 		assertThat(inMarket(() -> this.agreements.occurrence(this.occurrence)).status().isOpen())
 			.as("the visit stays, unstaffed")
 			.isTrue();
-		assertThat(inMarket(() -> this.staffing.get(this.occurrence)).slots())
-			.allSatisfy(slot -> assertThat(slot.attention()).doesNotContain(StaffingAttention.PROVIDER_NOT_ELIGIBLE));
+		assertThat(slotAttention()).as("staff see why the slot is open again")
+			.contains(StaffingAttention.PROVIDER_NOT_ELIGIBLE);
 	}
 
 	@Test
-	void theGateFailsClosedWithoutSpoilingTheCallersTransaction() {
+	void aRevocationLeavesTheHouseholdsWorkInAnotherCategoryWithItsOwnApproval() {
+		String otherCategory = this.data.providers.enhancedService(NOW, "test-second");
+		activate(this.provider, "test-second");
+		MeetAndGreetView approved = this.safeguarding.approved(this.provider, this.agreement, RECORDER, OFFICER);
+		UUID second = this.data.occurrence(otherCategory, this.household, VISIT_DAY.plusDays(3), LocalTime.of(10, 0),
+				Duration.ofHours(2), true, "Example", null);
+		this.safeguarding.approved(this.provider, inMarket(() -> this.agreements.occurrence(second)).agreementId(),
+				RECORDER, OFFICER);
+		AssignmentView first = offer(this.provider);
+		AssignmentView covered = offer(this.provider, second);
+
+		inMarket(() -> this.meetAndGreets.revoke(OFFICER, approved.id(), approved.lockVersion(),
+				MeetAndGreetRevocationReason.SAFEGUARDING_CONCERN, null));
+		ListenerCompletion.awaitFinished(this.jdbc, Duration.ofSeconds(30), () -> List.of(approved.id()), () -> true);
+
+		assertThat(status(first.id())).isEqualTo(AssignmentStatus.CANCELLED);
+		assertThat(status(covered.id())).as("the other category's own approval still clears the provider")
+			.isEqualTo(covered.status());
+	}
+
+	@Test
+	void anUnknownServiceIsNotClearedAndTheCallersTransactionCommits() {
 		TransactionTemplate transaction = new TransactionTemplate(this.transactionManager);
 
 		Boolean cleared = inMarket(() -> transaction.execute(status -> this.gate.cleared("test-no-such-service",
@@ -315,6 +336,31 @@ class SafeguardedAssignmentIntegrationTest {
 		this.data.providers.passEnhancedChecks(List.of(id), NOW);
 		this.safeguarding.completeTraining(id, NOW);
 		return id;
+	}
+
+	/** Activates the provider in the category with a skill of it, as provider onboarding would. */
+	private void activate(UUID providerId, String categoryCode) {
+		this.jdbc.sql("""
+				insert into provider_skills (id, market_id, provider_id, skill_code, category_code, certification_level,
+				    recorded_by_type, recorded_at, version, created_at, updated_at)
+				values (:id, :market, :provider, :skill, :category, 'level-1', 'SYSTEM', :now, 0, :now, :now)""")
+			.param("id", UuidV7.next())
+			.param("market", ETHIOPIA)
+			.param("provider", providerId)
+			.param("skill", "test-" + categoryCode)
+			.param("category", categoryCode)
+			.param("now", java.sql.Timestamp.from(NOW))
+			.update();
+		this.jdbc.sql("""
+				insert into provider_category_activations (id, market_id, provider_id, category_code, active,
+				    activated_by_type, activated_at, version, created_at, updated_at)
+				values (:id, :market, :provider, :category, true, 'SYSTEM', :now, 0, :now, :now)""")
+			.param("id", UuidV7.next())
+			.param("market", ETHIOPIA)
+			.param("provider", providerId)
+			.param("category", categoryCode)
+			.param("now", java.sql.Timestamp.from(NOW))
+			.update();
 	}
 
 	/** Removes the provider's training completion, as training withdrawing it would. */

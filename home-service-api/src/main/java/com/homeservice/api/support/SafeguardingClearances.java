@@ -147,11 +147,12 @@ public class SafeguardingClearances {
 	 * of the tiers does. FAIL CLOSED: a tier with no set, or a service not active in the market,
 	 * clears nobody.
 	 * <p>
-	 * It joins the caller's transaction (an assignment step's) and never marks it rollback-only: it
-	 * looks the service up without a lookup that throws, and an exception it throws itself rolls
-	 * nothing back, so assignment's fail-closed handling answers instead of a failed commit.
+	 * It joins the caller's transaction (an assignment step's). It looks the service up without a
+	 * lookup that throws, so an unknown or inactive service answers "not cleared" and the caller's
+	 * transaction commits; a failure it cannot answer (a failed statement) spoils that transaction,
+	 * and the caller fails with an error ({@code SafeguardingGate}).
 	 */
-	@Transactional(readOnly = true, noRollbackFor = RuntimeException.class)
+	@Transactional(readOnly = true)
 	public Map<UUID, Verdict> verdicts(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId,
 			boolean forPlacement, Collection<UUID> providerIds) {
 		MarketScope.require();

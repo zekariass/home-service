@@ -1,6 +1,7 @@
 package com.homeservice.api.assignment;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.Map;
@@ -9,6 +10,7 @@ import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.homeservice.api.assignment.SafeguardingClearanceSource.Verdict;
 import com.homeservice.api.catalogue.CatalogueService;
@@ -42,6 +44,22 @@ class SafeguardingGateTests {
 		assertThat(gate.verdicts("child-minding", "enhanced-safeguarding", UUID.randomUUID(), false, List.of(FIRST, SECOND)))
 			.containsEntry(FIRST, Verdict.REQUIREMENT_NOT_MET)
 			.containsEntry(SECOND, Verdict.REQUIREMENT_NOT_MET);
+	}
+
+	@Test
+	void insideATransactionASourceThatThrowsFailsTheCaller() {
+		IllegalStateException down = new IllegalStateException("down");
+		SafeguardingGate gate = gate((service, tier, household, placement, providers) -> {
+			throw down;
+		});
+		TransactionSynchronizationManager.setActualTransactionActive(true);
+		try {
+			assertThatThrownBy(() -> gate.cleared("child-minding", "enhanced-safeguarding", UUID.randomUUID(), false,
+					FIRST)).as("the transaction is spoilt: the step fails, nothing is written").isSameAs(down);
+		}
+		finally {
+			TransactionSynchronizationManager.setActualTransactionActive(false);
+		}
 	}
 
 	@Test

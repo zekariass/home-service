@@ -3836,7 +3836,8 @@ components:
         LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED: the slot is open after its last offer. PROVIDER_WITHDREW:
         open after the provider withdrew or was offboarded. PROVIDER_NOT_ELIGIBLE,
         PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE: the ACCEPTED provider's
-        situation changed (Q7, Q16). HOLD_CONVERSION_FAILED: a booking hold could not become an
+        situation changed (Q7, Q16); PROVIDER_NOT_ELIGIBLE also shows on a slot left open by a
+        revoked meet-and-greet (end reason SAFEGUARDING_REVOKED). HOLD_CONVERSION_FAILED: a booking hold could not become an
         offer (Q10). OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED: an enhanced-tier
         override. REPLACEMENT_DECLINED: a replacement offer was declined or expired; the current
         provider stays. OCCURRENCE_RETIMED: a plan change moved the visit and its pending offers

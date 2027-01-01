@@ -187,14 +187,25 @@ class AssignmentReactions {
 	// ---- Safeguarding ----
 
 	/**
-	 * A meet-and-greet of the provider with the household was revoked (support.yaml Q9, decided for
-	 * P1.S1-1 as its fail-closed reading, "nothing is cancelled, staff replace them"): every piece of
+	 * A meet-and-greet of the provider with the household was revoked (support.yaml Q9): every piece of
 	 * the provider's work with that household whose visit still needs the safeguarding clearance and
 	 * for which the provider is no longer cleared ({@link SafeguardingGate}) ends. Pending work is
 	 * CANCELLED and ACCEPTED work of occurrences that have not begun is RELEASED [system,
 	 * SAFEGUARDING_REVOKED]; the visits stay, unstaffed, for staff to staff again. Work of occurrences
 	 * that have begun stays, flagged PROVIDER_NOT_ELIGIBLE with its details withheld. Decided on the
-	 * records as they are now, so a later approval with the household leaves new work alone.
+	 * records as they are now, so a later approval with the household leaves new work alone, and work
+	 * with the household in another category that is covered by its own approval stays. Work with the
+	 * household that was already uncleared for another reason (another category's approval lapsed)
+	 * ends here too, with the reason SAFEGUARDING_REVOKED.
+	 * <p>
+	 * A step's in-transaction recheck ({@link CandidateSearch#safeguardingNow}) reads the
+	 * meet-and-greet without a lock, so a step that read it just before the revocation committed can
+	 * still accept in the milliseconds before this reaction reads the assignments; the staffing flag
+	 * (PROVIDER_NOT_ELIGIBLE) and the withheld details still apply to such work until staff act.
+	 * <p>
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/122): ACCEPTED work of a visit
+	 * already EN_ROUTE (begun) is not released; the provider stays, flagged. Should it be released
+	 * too?
 	 * <p>
 	 * Owner decisions 2027-01-01 (support.yaml Q9; https://github.com/zekariass/home-service/pull/122):
 	 * a revocation releases accepted work (built here); a lapse by time is treated like a revocation,
@@ -208,6 +219,7 @@ class AssignmentReactions {
 				.map(AssignmentStatus::name)
 				.toList();
 			Map<UUID, OccurrenceView> occurrences = new HashMap<>();
+			Map<String, String> currentTiers = this.safeguarding.currentTiers();
 			List<Ending> endings = new ArrayList<>();
 			for (AssignmentRow row : this.assignments.forProvider(providerId, held)) {
 				OccurrenceView occurrence = occurrences.computeIfAbsent(row.occurrenceId(), this.agreements::occurrence);
@@ -217,7 +229,7 @@ class AssignmentReactions {
 				}
 				Optional<AgreedServiceView> service = this.agreements.agreedService(occurrence.agreementId());
 				if (service.isPresent() && (!this.safeguarding.applies(service.get().serviceCode(),
-						service.get().riskTierCode())
+						service.get().riskTierCode(), currentTiers)
 						|| this.safeguarding.cleared(service.get().serviceCode(), service.get().riskTierCode(),
 								customerId, agreement.kind() == AgreementKind.PLACEMENT, providerId))) {
 					continue;

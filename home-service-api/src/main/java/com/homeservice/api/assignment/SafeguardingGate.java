@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.homeservice.api.assignment.SafeguardingClearanceSource.Verdict;
 import com.homeservice.api.catalogue.CatalogueService;
@@ -20,8 +21,11 @@ import com.homeservice.api.catalogue.ServiceSummaryView;
  * The safeguarding gate of enhanced-tier work (support.yaml, CLEARANCE; Plan P1.S1: "a provider
  * without the safeguarding module or a recorded meet-and-greet can't be assigned to a childcare
  * visit"): asks the {@link SafeguardingClearanceSource} and FAILS CLOSED. Without a bean, every
- * provider lacks the meet-and-greet (as before P1.S1); when the source throws, and for a provider
- * it leaves out, the requirements are not met.
+ * provider lacks the meet-and-greet (as before P1.S1); for a provider it leaves out, the
+ * requirements are not met. When the source throws outside a transaction, nobody is cleared; inside
+ * one (an assignment step, a reaction) the exception is thrown on, because the source's own
+ * transactional calls have marked that transaction rollback-only, or a failed statement has aborted
+ * it: the step fails with an error, and nothing is written.
  * <p>
  * Used by the candidate search and every assignment step ({@link CandidateSearch}), by the release
  * of job details ({@link JobDetailsRelease}), and by the staffing view, which flags ACCEPTED work
@@ -64,8 +68,20 @@ class SafeguardingGate {
 	 * that is no longer active counts as needing it (fail closed).
 	 */
 	boolean applies(String serviceCode, String recordedRiskTierCode) {
-		return currentTier(serviceCode).map(current -> this.markets.needsMeetAndGreet(recordedRiskTierCode, current))
-			.orElse(true);
+		return applies(serviceCode, recordedRiskTierCode, currentTiers());
+	}
+
+	/** As {@link #applies(String, String)}, with the current tiers read once ({@link #currentTiers}). */
+	boolean applies(String serviceCode, String recordedRiskTierCode, Map<String, String> currentTiers) {
+		String current = currentTiers.get(serviceCode);
+		return (current == null) || this.markets.needsMeetAndGreet(recordedRiskTierCode, current);
+	}
+
+	/** The current risk tier of each active service, by service code, read once for many checks. */
+	Map<String, String> currentTiers() {
+		Map<String, String> tiers = new HashMap<>();
+		this.catalogue.findActiveServices(null, null).forEach(service -> tiers.put(service.code(), service.riskTierCode()));
+		return tiers;
 	}
 
 	/** Each provider's verdict, fail-closed. */
@@ -85,6 +101,9 @@ class SafeguardingGate {
 			answered = source.verdicts(serviceCode, recordedRiskTierCode, customerId, forPlacement, providerIds);
 		}
 		catch (RuntimeException ex) {
+			if (TransactionSynchronizationManager.isActualTransactionActive()) {
+				throw ex;
+			}
 			log.warn("Treating {} providers as not cleared: the safeguarding clearance could not be checked ({})",
 					providerIds.size(), ex.getClass().getName());
 			answered = Map.of();
