@@ -439,6 +439,9 @@ class TrainingTransitionTablesIntegrationTest {
 				if (this.fixtures.expiryTimersOf(id).stream().allMatch(timer -> timer.status() == TimerStatus.CANCELLED)) {
 					observed.add(CertificationAwardLifecycle.CANCEL_EXPIRY_TIMER);
 				}
+				if (graceTimersOf(id).stream().allMatch(timer -> timer.status() == TimerStatus.CANCELLED)) {
+					observed.add(CertificationAwardLifecycle.CANCEL_GRACE_TIMERS);
+				}
 				if (!java.util.Objects.equals(levelBefore,
 						this.fixtures.levelOf(created.providerId(), TrainingFixtures.SKILL))) {
 					observed.add(CertificationAwardLifecycle.SET_PROVIDER_LEVEL);
@@ -462,9 +465,17 @@ class TrainingTransitionTablesIntegrationTest {
 				List.of());
 	}
 
+	private List<com.homeservice.api.shared.timers.Timer> graceTimersOf(UUID awardId) {
+		return inEthiopia(() -> this.fixtures.timers.findByTarget(CertificationGrace.target(awardId)))
+			.stream()
+			.filter(timer -> timer.action().equals(CertificationGrace.ACTION))
+			.toList();
+	}
+
 	/**
-	 * An award of level-1 of a fresh module, valid for 12 months (so it has an expiry timer), made
-	 * by passing the module, and ended as asked through the engine.
+	 * An award of level-1 of a fresh module, valid for 12 months (so it has an expiry timer) and
+	 * with a grace timer (as after a path change that added a module), made by passing the module,
+	 * and ended as asked through the engine.
 	 */
 	private CertificationAwardView awardIn(CertificationAwardStatus status) {
 		TrainingModuleView module = this.fixtures.published(true, false);
@@ -472,6 +483,8 @@ class TrainingTransitionTablesIntegrationTest {
 		Provider provider = this.fixtures.provider();
 		this.fixtures.pass(provider, module.id());
 		CertificationAwardView award = this.fixtures.awardsOf(provider.id()).getFirst();
+		this.fixtures.inTransaction(() -> this.fixtures.timers
+			.schedule(CertificationGrace.timer(award.id(), 99, NOW.plusSeconds(86_400), List.of(module.id()))));
 		switch (status) {
 			case ACTIVE -> {
 			}

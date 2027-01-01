@@ -243,14 +243,16 @@ class TrainingLibraryIntegrationTest {
 	void theSettingsAreTheMarketsIllustrativeOnes() {
 		TrainingSettingsView seeded = inEthiopia(() -> this.settings.current());
 
-		// Q3 as the owner decided (3 retakes, then a 24-hour wait), and Q14 (a 90-day grace period),
-		// seeded for each market.
-		assertThat(seeded).isEqualTo(new TrainingSettingsView(80, 3, 24, 336, true, 60, 90, true));
+		// Q3 as the owner decided (3 retakes, then a 24-hour wait), Q14 (a 90-day grace period) and Q12
+		// (Amharic and English for every required module), seeded for each market.
+		assertThat(seeded).isEqualTo(new TrainingSettingsView(80, 3, 24, 336, true, 60, 90, List.of("am", "en"), true));
 		TrainingSettingsView uganda = MarketScope.call(UGANDA, () -> this.settings.current());
 		assertThat(uganda.illustrative()).isTrue();
 		assertThat(uganda.quizRetakeLimit()).isEqualTo(3);
 		assertThat(uganda.quizRetakeWaitHours()).isEqualTo(24);
 		assertThat(uganda.certificationGraceDays()).isEqualTo(90);
+		// Q12: the market's certification languages, each one of its languages.
+		assertThat(uganda.certificationLanguages()).containsExactly("en");
 	}
 
 	private List<String> history(UUID moduleId) {

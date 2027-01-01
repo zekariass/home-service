@@ -1,5 +1,7 @@
 package com.homeservice.api.training;
 
+import java.util.List;
+
 import org.jspecify.annotations.Nullable;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -14,9 +16,12 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * @param certificationGraceDays Q14, decided: the days a provider holding a level has to complete
  * the modules a path change adds to it (90 seeded, the register's accepted value); null: not
  * configured
+ * @param certificationLanguages Q12, decided: the languages every module must be in, each with a
+ * native speaker's review recorded, to count for certification (Amharic and English in Ethiopia,
+ * the register's accepted value); null: not configured, and no module counts
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record TrainingSettingsView(int quizPassMarkPercent, @Nullable Integer quizRetakeLimit, int quizRetakeWaitHours,
 		int quizAttemptExpiryHours, boolean offlineAttemptsCount, int onlineSubmissionWindowMinutes,
-		@Nullable Integer certificationGraceDays, boolean illustrative) {
+		@Nullable Integer certificationGraceDays, @Nullable List<String> certificationLanguages, boolean illustrative) {
 }

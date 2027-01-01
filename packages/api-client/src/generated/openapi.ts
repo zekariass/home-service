@@ -18339,6 +18339,7 @@ export interface components {
             illustrative: boolean;
             /** Format: date-time */
             updatedAt?: string;
+            /** @description The staff member who approved the current path version (Q1); its proposer is on the change (`CertificationPathChange.proposedBy`) and in the AuditLog. */
             updatedBy?: components["schemas"]["TrainingActor"];
         };
         CertificationPathList: {
@@ -18402,6 +18403,8 @@ export interface components {
             onlineSubmissionWindowMinutes: number;
             /** @description Days after a path change is approved that a provider holding a level has to complete the modules it added to that level, before the award lapses (Q14: 90, the register's accepted value). Absent: not configured, and a path change that needs a grace period is refused. */
             certificationGraceDays?: number;
+            /** @description The languages every module must be offered in, with a native speaker's review of each recorded, to count for certification (Q12: Amharic and English in Ethiopia, the register's accepted value). Each is one of the market's languages. Absent: not configured, and no module counts. */
+            certificationLanguages?: components["schemas"]["LanguageCode"][];
             illustrative: boolean;
         };
         /** @description A provider waiting for a practical sign-off of a module. Staff only. */

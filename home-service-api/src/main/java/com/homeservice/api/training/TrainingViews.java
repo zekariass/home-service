@@ -51,7 +51,7 @@ final class TrainingViews {
 		return new TrainingSettingsView(settings.getQuizPassMarkPercent(), settings.getQuizRetakeLimit(),
 				settings.getQuizRetakeWaitHours(), settings.getQuizAttemptExpiryHours(),
 				settings.isOfflineAttemptsCount(), settings.getOnlineSubmissionWindowMinutes(),
-				settings.getCertificationGraceDays(), settings.isIllustrative());
+				settings.getCertificationGraceDays(), settings.getCertificationLanguages(), settings.isIllustrative());
 	}
 
 }

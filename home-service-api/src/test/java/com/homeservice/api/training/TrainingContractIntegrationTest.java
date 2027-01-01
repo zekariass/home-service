@@ -185,7 +185,8 @@ class TrainingContractIntegrationTest {
 		// Q3 as the owner decided, seeded per market: 3 retakes, then a 24-hour wait.
 		assertThat(seeded).containsEntry("quizRetakeLimit", 3).containsEntry("quizRetakeWaitHours", 24);
 		// Q14 as the owner decided: a 90-day grace period to take a new required module.
-		assertThat(seeded).containsEntry("certificationGraceDays", 90);
+		assertThat(seeded).containsEntry("certificationGraceDays", 90)
+			.containsEntry("certificationLanguages", List.of("am", "en"));
 		call(HttpMethod.GET, settings, settings, null, this.viewer, 403);
 		call(HttpMethod.GET, settings, settings, null, null, this.admin, 400);
 	}

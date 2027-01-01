@@ -74,7 +74,8 @@ public class ProviderCertifications {
 	 * not yet recorded, of an APPLICANT, ACTIVE or SUSPENDED record: a TRAINING outcome staff recorded,
 	 * PASSED or FAILED, is left to staff. Through the stage outcome table, with its history, the
 	 * AuditLog entry with the award it comes from, and {@link ProviderEligibilityChanged}. Idempotent:
-	 * a second call does nothing.
+	 * a second call does nothing. Only the training module calls it, in the transaction of the award
+	 * that completed the training; staff record the stage through {@code recordProviderStageOutcome}.
 	 * @param awardId the training award that completed the training, for the AuditLog
 	 * @return whether the stage was recorded
 	 * @throws ProviderNotFoundException for a provider that is not the market's

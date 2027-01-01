@@ -379,8 +379,9 @@ final class TrainingFixtures {
 		}
 		this.jdbc.sql("""
 				update training_settings set quiz_retake_limit = 3, quiz_retake_wait_hours = 24,
-				    offline_attempts_count = true, quiz_pass_mark_percent = 80, certification_grace_days = 90
-				""").update();
+				    offline_attempts_count = true, quiz_pass_mark_percent = 80, certification_grace_days = 90,
+				    certification_languages = case when market_id = :ethiopia then '["am","en"]' else '["en"]' end
+				""").param("ethiopia", ETHIOPIA).update();
 		for (String table : List.of("provider_exception_slots", "provider_availability_exceptions",
 				"provider_weekly_slots", "provider_availabilities", "provider_leave_requests", "provider_document_files",
 				"provider_stage_records", "provider_documents", "provider_skills", "provider_category_activations",

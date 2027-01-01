@@ -751,7 +751,8 @@ class CertificationIntegrationTest {
 		assertThat(first.lockVersion()).isEqualTo(1);
 		assertThat(first.illustrative()).isFalse();
 		assertThat(first.updatedAt()).isEqualTo(NOW);
-		assertThat(first.updatedBy()).isEqualTo(TrainingActorView.staff(TrainingFixtures.STAFF_ID));
+		// The approver (Q1); the proposer is on the change.
+		assertThat(first.updatedBy()).isEqualTo(TrainingActorView.staff(TrainingFixtures.CHECKER_ID));
 		assertThat(first.levels()).extracting(level -> level.level().code())
 			.containsExactly("level-1", "level-2", "level-3");
 		assertThat(first.levels().get(1).requiredModules()).singleElement().satisfies(ref -> {

@@ -184,7 +184,7 @@ public class TrainingLibraryService {
 	 * @throws TrainingStateConflictException for a RETIRED module
 	 * @throws TrainingInvalidInputException if the draft is not complete, a reviewed language is not
 	 * one of the draft's ({@code language_not_offered}), or a module a path requires lacks a review
-	 * of one of the market's languages ({@code language_review_required})
+	 * of one of the market's certification languages ({@code language_review_required})
 	 */
 	@Transactional
 	public TrainingModuleView publish(UUID moduleId, long lockVersion, @Nullable String note,
@@ -203,7 +203,13 @@ public class TrainingLibraryService {
 				errors.add(new InputError("/reviewedLanguages/" + i, "language_not_offered"));
 			}
 		}
-		if (!this.paths.requiredBy(moduleId).isEmpty() && !reviewedLanguages.containsAll(marketLanguages)) {
+		// Q12: a module a path requires keeps counting only with a review of each certification
+		// language of the market (none configured: no module counts anyway).
+		// OPEN-QUESTION (Q12, https://github.com/zekariass/home-service/pull/94): the reviewer is the
+		// publisher's own statement; no reviewer identity is recorded. Placeholder: the publishing staff
+		// member records which languages a native speaker reviewed.
+		Set<String> certification = this.paths.certificationLanguages().orElse(Set.of());
+		if (!this.paths.requiredBy(moduleId).isEmpty() && !reviewedLanguages.containsAll(certification)) {
 			errors.add(new InputError("/reviewedLanguages", "language_review_required"));
 		}
 		TrainingInvalidInputException.throwIfAny("The draft is not complete.", errors);

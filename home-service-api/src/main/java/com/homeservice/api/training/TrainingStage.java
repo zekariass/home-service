@@ -31,6 +31,9 @@ import com.homeservice.api.training.persistence.CertificationAwardRepository;
  * Placeholder, from configuration: those of the lowest level the path of each skill on the
  * provider's record awards (any award of the skill includes them, levels being cumulative, Q5). A
  * provider whose skills have no such path is never ticked automatically; staff record the stage.
+ * OPEN-QUESTION (Q8, same link): a later end of the award (revocation, expiry, a grace period's
+ * end) does not untick TRAINING. Placeholder: the stage outcome stays, as an outcome staff record
+ * does; staff change it if needed.
  * <p>
  * Called by {@link CertificationAwards} after the provider record's row is locked (lock order
  * there), so the provider module's AuditLog entry follows it.

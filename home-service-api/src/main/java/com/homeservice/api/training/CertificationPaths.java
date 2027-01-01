@@ -16,6 +16,8 @@ import java.util.stream.Collectors;
 import jakarta.persistence.EntityManager;
 
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -28,6 +30,8 @@ import com.homeservice.api.provider.ProviderRequirementsView.SkillDefinition;
 import com.homeservice.api.training.persistence.CertificationPathEntity;
 import com.homeservice.api.training.persistence.CertificationPathRepository;
 import com.homeservice.api.training.persistence.TrainingModuleEntity;
+import com.homeservice.api.training.persistence.TrainingSettingsEntity;
+import com.homeservice.api.training.persistence.TrainingSettingsRepository;
 import com.homeservice.api.training.persistence.TrainingModuleRepository;
 import com.homeservice.api.training.persistence.TrainingModuleVersionEntity;
 import com.homeservice.api.training.persistence.TrainingModuleVersionRepository;
@@ -45,6 +49,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 class CertificationPaths {
 
+	private static final Logger LOGGER = LoggerFactory.getLogger(CertificationPaths.class);
+
 	private static final JsonMapper MAPPER = JsonMapper.builder()
 		.changeDefaultPropertyInclusion(inclusion -> inclusion.withValueInclusion(JsonInclude.Include.NON_NULL))
 		.build();
@@ -59,16 +65,19 @@ class CertificationPaths {
 
 	private final MarketService markets;
 
+	private final TrainingSettingsRepository settings;
+
 	private final EntityManager entityManager;
 
 	CertificationPaths(CertificationPathRepository paths, ProviderEligibilityService providers,
 			TrainingModuleRepository modules, TrainingModuleVersionRepository versions, MarketService markets,
-			EntityManager entityManager) {
+			TrainingSettingsRepository settings, EntityManager entityManager) {
 		this.paths = paths;
 		this.providers = providers;
 		this.modules = modules;
 		this.versions = versions;
 		this.markets = markets;
+		this.settings = settings;
 		this.entityManager = entityManager;
 	}
 
@@ -131,25 +140,50 @@ class CertificationPaths {
 		return levels;
 	}
 
-	/** The codes of the market's configured languages. */
-	Set<String> marketLanguages() {
-		return this.markets.currentMarket()
+	/**
+	 * Q12, decided ("Amharic and English for every required module"): the market's
+	 * {@code certificationLanguages} training setting, not its UI languages, so a language the
+	 * market adds for its apps does not stop every module counting. Empty when the setting is not
+	 * configured, or names a language the market does not support (a configuration fault): then no
+	 * module counts (fail closed).
+	 */
+	Optional<Set<String>> certificationLanguages() {
+		List<String> configured = this.settings.findCurrent()
+			.map(TrainingSettingsEntity::getCertificationLanguages)
+			.orElse(null);
+		if (configured == null || configured.isEmpty()) {
+			return Optional.empty();
+		}
+		Set<String> supported = this.markets.currentMarket()
 			.languages()
 			.stream()
 			.map(LanguageView::code)
 			.collect(Collectors.toSet());
+		if (!supported.containsAll(configured)) {
+			LOGGER.warn("The training setting certificationLanguages names a language the market does not support;"
+					+ " no module counts for certification until it is corrected");
+			return Optional.empty();
+		}
+		return Optional.of(Set.copyOf(configured));
 	}
 
 	/**
 	 * Q12, decided: the modules, of those given, that count for certification: their current
-	 * version is offered in every language of the market, and a native speaker's review of each
-	 * of them is recorded on it. A module never published, or unknown, does not count.
+	 * version is offered in every certification language of the market, and a native speaker's
+	 * review of each of them is recorded on it. A module never published, or unknown, does not
+	 * count, and none counts while the market has no valid certification languages.
+	 * <p>
+	 * OPEN-QUESTION (Q12, https://github.com/zekariass/home-service/pull/94): versions published before
+	 * reviews were recorded (migration V20270102_0700) have none, so those modules stop counting for
+	 * new awards until they are republished with reviews; existing awards stay. Placeholder: fail
+	 * closed, as the decision requires a recorded review.
 	 */
 	Set<UUID> counting(Collection<UUID> moduleIds) {
-		if (moduleIds.isEmpty()) {
+		Optional<Set<String>> certification = certificationLanguages();
+		if (moduleIds.isEmpty() || certification.isEmpty()) {
 			return Set.of();
 		}
-		Set<String> languages = marketLanguages();
+		Set<String> languages = certification.get();
 		Set<UUID> counting = new HashSet<>();
 		for (TrainingModuleVersionEntity version : this.versions.findCurrentVersions(Set.copyOf(moduleIds))) {
 			if (version.reviewedLanguages().containsAll(languages)

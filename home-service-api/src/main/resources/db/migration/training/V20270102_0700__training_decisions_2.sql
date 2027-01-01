@@ -7,6 +7,14 @@
 ALTER TABLE training_settings
     ADD COLUMN certification_grace_days integer CHECK (certification_grace_days >= 0);
 
+-- Q12: the languages every module must be offered in, each with a native speaker's review
+-- recorded, to count for certification (a JSON array of language codes, each one of the market's
+-- languages; the training module checks that when it reads it). Per market; seeded by each
+-- market's own migration. Null: not configured, and no module counts. Not the market's app
+-- languages, so a language the market adds for its apps does not stop modules counting.
+ALTER TABLE training_settings
+    ADD COLUMN certification_languages text;
+
 -- Q14: an award also expires when a path change's grace period ends with an added module not
 -- completed, whether or not the award has a validity of its own (expires_on stays what it was; the
 -- end is ended_at, which training_certification_awards_ended_complete requires).
@@ -14,7 +22,11 @@ ALTER TABLE training_certification_awards DROP CONSTRAINT training_certification
 
 -- Q12: the languages of a published version a native speaker reviewed (a JSON array of language
 -- codes), recorded when it is published. A module counts for certification only when its current
--- version has every language of the market here. Versions published before this have none.
+-- version has every certification language of the market here.
+-- OPEN-QUESTION (Q12, https://github.com/zekariass/home-service/pull/94): versions published before
+-- this have none, so those modules stop counting for new awards until they are republished with
+-- reviews (existing awards stay). Placeholder: fail closed, as the decision requires a recorded
+-- review.
 ALTER TABLE training_module_versions
     ADD COLUMN reviewed_languages text NOT NULL DEFAULT '[]';
 

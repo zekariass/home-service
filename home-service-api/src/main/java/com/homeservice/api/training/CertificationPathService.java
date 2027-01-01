@@ -226,14 +226,14 @@ public class CertificationPathService {
 		if (path == null) {
 			try {
 				path = this.stored.saveAndFlush(new CertificationPathEntity(skillCode, change.getLevels(),
-						change.getNote(), change.getProposedByStaffId()));
+						change.getNote(), staffId));
 			}
 			catch (DataIntegrityViolationException ex) {
 				throw new ObjectOptimisticLockingFailureException(CertificationPathEntity.class, skillCode, ex);
 			}
 		}
 		else {
-			path.replace(change.getLevels(), change.getNote(), change.getProposedByStaffId());
+			path.replace(change.getLevels(), change.getNote(), staffId);
 		}
 		change.changeStatus(result.to());
 		change.approved(staffId, now, path.getPathVersion());
@@ -301,7 +301,7 @@ public class CertificationPathService {
 					errors.add(new InputError("/levels/" + i + "/requiredModuleIds/" + j, "module_not_published"));
 				}
 				else if (!counting.contains(required.get(j))) {
-					// Q12, decided: every market language, each reviewed by a native speaker.
+					// Q12, decided: every certification language of the market, each reviewed by a native speaker.
 					errors.add(new InputError("/levels/" + i + "/requiredModuleIds/" + j,
 							"module_languages_not_reviewed"));
 				}

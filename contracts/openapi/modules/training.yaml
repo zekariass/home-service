@@ -164,19 +164,25 @@
 #   video in one language and an illustration with an audio prompt in another).
 #   Q12, DECIDED by the owner on 2026-12-31 (docs/DECISION_REGISTER.md "Training": "Amharic and
 #   English for every required module, with a native speaker's review recorded"; markets are
-#   configuration, so this is EACH OF THE MARKET'S CONFIGURED LANGUAGES, markets `getMarket`
-#   `languages`, never a fixed list). A module COUNTS for certification only when its current
-#   version is offered in every language of the market and a native speaker's review of each of
-#   them is recorded on that version. Staff record the reviews when they publish
-#   (`publishAdminTrainingModule` `reviewedLanguages`, each one of the draft's languages; the
-#   publisher and the time are the version's); a new version needs new reviews. Enforced three
-#   times: a path change may require only modules that count (422
-#   `module_languages_not_reviewed`, on proposal and again on approval); a module a path
-#   requires is published only with every market language reviewed (422
+#   configuration, so the languages are the market's training setting `certificationLanguages`
+#   (`getAdminTrainingSettings`; Amharic and English seeded for Ethiopia, English for Uganda, the
+#   register's accepted value), never a fixed list and not the market's app languages, so a
+#   language the market adds for its apps does not hold back certification). A module COUNTS for
+#   certification only when its current version is offered in every certification language and a
+#   native speaker's review of each of them is recorded on that version. No module counts while
+#   the setting is absent, or names a language the market does not support (fail-closed). Staff
+#   record the reviews when they publish (`publishAdminTrainingModule` `reviewedLanguages`, each
+#   one of the draft's languages; the publisher and the time are the version's); a new version
+#   needs new reviews. Enforced three times: a path change may require only modules that count
+#   (422 `module_languages_not_reviewed`, on proposal and again on approval); a module a path
+#   requires is published only with every certification language reviewed (422
 #   `language_review_required`); and a level is awarded only while every module it rests on
-#   counts, so a language the market adds later holds back new awards of the modules not yet
-#   reviewed in it (fail-closed), while awards already made stand. Modules no path requires may
-#   be published in fewer languages, without reviews, for practice.
+#   counts, while awards already made stand. Modules no path requires may be published in fewer
+#   languages, without reviews, for practice.
+#   OPEN-QUESTION (Q12, https://github.com/zekariass/home-service/pull/94): the reviewer is the
+#   publisher's own statement; no reviewer identity is recorded. And versions published before
+#   reviews were recorded have none, so those modules stop counting for new awards until they are
+#   republished with reviews (fail-closed).
 # - Staff edit one DRAFT per module (`replaceAdminTrainingModuleDraft`, with `lockVersion`) and publish
 #   it as a new VERSION (1, 2, ...). A published version never changes, and its content files are
 #   kept while any version uses them, so an attempt is always graded against exactly the
@@ -3281,6 +3287,9 @@ components:
           format: date-time
         updatedBy:
           $ref: '#/components/schemas/TrainingActor'
+          description: >-
+            The staff member who approved the current path version (Q1); its proposer is on the
+            change (`CertificationPathChange.proposedBy`) and in the AuditLog.
     CertificationPathList:
       type: object
       required: [items]
@@ -3428,6 +3437,17 @@ components:
             the modules it added to that level, before the award lapses (Q14: 90, the
             register's accepted value). Absent: not configured, and a path change that needs a
             grace period is refused.
+        certificationLanguages:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: './provider.yaml#/components/schemas/LanguageCode'
+          description: >-
+            The languages every module must be offered in, with a native speaker's review of each
+            recorded, to count for certification (Q12: Amharic and English in Ethiopia, the
+            register's accepted value). Each is one of the market's languages. Absent: not
+            configured, and no module counts.
         illustrative:
           type: boolean
     PracticalSignOffInput:
@@ -4738,6 +4758,7 @@ components:
         offlineAttemptsCount: true
         onlineSubmissionWindowMinutes: 60
         certificationGraceDays: 90
+        certificationLanguages: [am, en]
         illustrative: true
     CertificationPathChangePending:
       summary: A change awaiting a second staff member's approval (illustrative)

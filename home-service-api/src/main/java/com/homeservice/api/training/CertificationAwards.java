@@ -122,9 +122,9 @@ class CertificationAwards {
 		String skillCode = path.skill().code();
 		List<CertificationAwardEntity> existing = this.awards
 			.findByProviderIdAndSkillCodeOrderByAwardedAtDescIdDesc(providerId, skillCode);
-		// Q12, decided: a module counts only while its current version has every market language,
-		// each reviewed by a native speaker. A level resting on one that does not is not awarded, and
-		// neither is any level above it (fail closed).
+		// Q12, decided: a module counts only while its current version has every certification
+		// language of the market, each reviewed by a native speaker. A level resting on one that does
+		// not is not awarded, and neither is any level above it (fail closed).
 		Set<UUID> counting = this.paths.counting(path.levels()
 			.stream()
 			.flatMap(level -> level.requiredModuleIds().stream())
@@ -406,6 +406,9 @@ class CertificationAwards {
 						award.getLevelCode()));
 		if (result.sideEffects().contains(CertificationAwardLifecycle.CANCEL_EXPIRY_TIMER)) {
 			CertificationExpiry.cancel(this.timers, award.id());
+		}
+		if (result.sideEffects().contains(CertificationAwardLifecycle.CANCEL_GRACE_TIMERS)) {
+			this.timers.cancel(CertificationGrace.target(award.id()), CertificationGrace.ACTION);
 		}
 		this.records.publish(new CertificationAwardEnded(UuidV7.next(), MarketScope.require(), award.getProviderId(),
 				award.getSkillCode(), award.getLevelCode(), award.id()));

@@ -100,12 +100,14 @@ final class TrainingResponses {
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record TrainingSettingsResponse(int quizPassMarkPercent, @Nullable Integer quizRetakeLimit, int quizRetakeWaitHours,
 			int quizAttemptExpiryHours, boolean offlineAttemptsCount, int onlineSubmissionWindowMinutes,
-			@Nullable Integer certificationGraceDays, boolean illustrative) {
+			@Nullable Integer certificationGraceDays, @Nullable List<String> certificationLanguages,
+			boolean illustrative) {
 
 		static TrainingSettingsResponse from(TrainingSettingsView view) {
 			return new TrainingSettingsResponse(view.quizPassMarkPercent(), view.quizRetakeLimit(),
 					view.quizRetakeWaitHours(), view.quizAttemptExpiryHours(), view.offlineAttemptsCount(),
-					view.onlineSubmissionWindowMinutes(), view.certificationGraceDays(), view.illustrative());
+					view.onlineSubmissionWindowMinutes(), view.certificationGraceDays(), view.certificationLanguages(),
+					view.illustrative());
 		}
 
 	}

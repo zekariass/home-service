@@ -94,7 +94,7 @@ class CertificationPathChangeIntegrationTest {
 		CertificationPathView applied = inEthiopia(() -> this.fixtures.paths.approve(proposed.id(), CHECKER));
 
 		assertThat(applied.pathVersion()).isEqualTo(1);
-		assertThat(applied.updatedBy()).isEqualTo(TrainingActorView.staff(STAFF_ID));
+		assertThat(applied.updatedBy()).isEqualTo(TrainingActorView.staff(CHECKER_ID));
 		assertThat(applied.levels().get(0).requiredModules()).singleElement()
 			.satisfies(ref -> assertThat(ref.moduleId()).isEqualTo(module.id()));
 		assertThat(this.fixtures.statusOf("training_certification_path_changes", proposed.id())).isEqualTo("APPROVED");
