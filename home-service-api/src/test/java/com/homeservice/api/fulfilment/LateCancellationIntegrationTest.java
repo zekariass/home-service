@@ -34,6 +34,7 @@ import com.homeservice.api.administration.versioning.ConfigType;
 import com.homeservice.api.administration.versioning.ConfigVersion;
 import com.homeservice.api.administration.versioning.ConfigVersionLifecycle.Status;
 import com.homeservice.api.administration.versioning.ConfigVersions;
+import com.homeservice.api.billing.BillingService;
 import com.homeservice.api.billing.InvoiceNumberingNotConfiguredException;
 import com.homeservice.api.billing.InvoiceService;
 import com.homeservice.api.fulfilment.persistence.LateCancellationQueries;
@@ -145,6 +146,9 @@ class LateCancellationIntegrationTest {
 
 	@Autowired
 	InvoiceService invoices;
+
+	@Autowired
+	BillingService billing;
 
 	@Autowired
 	ProviderVisitService providerVisits;
@@ -384,28 +388,26 @@ class LateCancellationIntegrationTest {
 			.containsExactly(replacement);
 	}
 
-	// --- No access (D7): the customer's fee and the providers' shares once a report is confirmed ---
+	// --- No access (D7): the providers' shares once a report is confirmed, and no second charge ---
 
 	@Test
-	void aConfirmedNoAccessVisitInvoicesTheFeeAndPaysTheShareOnce() {
+	void aConfirmedNoAccessVisitOfABilledOrderIsChargedItsPriceOnceAndPaysTheShareOnce() {
 		ConfigVersion payBook = publish("ledger.pay-book", "test-e1b-" + UuidV7.next(), PAY_BOOK);
-		Visit visit = visit(payBook);
+		Visit visit = visit(payBook, false, "test-cleaner", true);
+		// Billed as booking bills every agreement it creates: the order's invoice charges the visit.
+		MarketScope.run(ETHIOPIA, () -> this.billing.startBilling(visit.agreementId(), "customer-app"));
+		assertThat(chargedFor(visit)).isEqualByComparingTo("1250.00");
 
 		confirmNoAccess(visit);
 
 		LateCancellationQueries.LateCancellationRow row = awaitNoAccess(visit);
-		// ILLUSTRATIVE 100% of the visit's agreed price, ETB 1250.00 (no-access-fee-percent, D7).
-		assertThat(row.fee()).isEqualTo(Money.of("1250.00", "ETB"));
 		assertThat(row.changeRequestId()).isNull();
 		assertThat(row.providerCompensated()).isTrue();
-		List<Map<String, Object>> invoices = invoicesOf(visit.agreementId());
-		assertThat(invoices).singleElement().satisfies(invoice -> {
-			assertThat(invoice.get("id")).isEqualTo(row.invoiceId());
-			assertThat((BigDecimal) invoice.get("total_amount")).isEqualByComparingTo("1250.00");
-		});
-		assertThat(linesOf(row.invoiceId())).singleElement()
-			.satisfies(line -> assertThat(line).containsEntry("item", "LATE_CANCELLATION_FEE")
-				.containsEntry("occurrence_id", visit.occurrenceId()));
+		// The customer pays the full price of the visit (D7), already invoiced: nothing more.
+		assertThat(row.fee()).isNull();
+		assertThat(row.invoiceId()).isNull();
+		assertThat(invoicesOf(visit.agreementId())).isEmpty();
+		assertThat(chargedFor(visit)).isEqualByComparingTo("1250.00");
 		// The pay book's LATE_CANCELLED share ("cancels or denies access late"), as for a late skip.
 		assertThat(earningsOf(visit.leadProviderId())).singleElement()
 			.satisfies(earning -> assertThat(earning.gross()).isEqualTo(Money.of("90.00", "ETB")));
@@ -415,23 +417,27 @@ class LateCancellationIntegrationTest {
 
 		// A second delivery, or a redelivery whose ProcessedEvents record is gone, records nothing.
 		assertThat(recordNoAccessAgain(visit)).isFalse();
-		assertThat(invoicesOf(visit.agreementId())).hasSize(1);
+		assertThat(chargedFor(visit)).isEqualByComparingTo("1250.00");
 		assertThat(earningsOf(visit.leadProviderId())).hasSize(1);
 	}
 
 	@Test
-	void aPlacementsNoAccessVisitChargesNoFeeButStillPaysTheShare() {
+	void aLeadReleasedForAnEarlierRetimingIsNotOwedTheNoAccessShare() {
 		ConfigVersion payBook = publish("ledger.pay-book", "test-e1b-" + UuidV7.next(), PAY_BOOK);
-		Visit visit = visit(payBook, false, "test-cleaner", true);
+		Visit visit = visit(payBook);
+		UUID replacementAccount = UuidV7.next();
+		UUID replacementProvider = this.data.provider(replacementAccount, "Bekele");
+		// Released when an earlier change retimed the visit, three days before the confirmation.
+		UUID replacement = this.data.replace(visit.leadAssignmentId(), replacementProvider, "OCCURRENCE_RETIMED",
+				this.clock.instant());
 
-		confirmNoAccess(visit);
+		confirmNoAccess(visit, replacementAccount);
 
-		// A placement's agreed price is a month's, not a visit's: no fee (OPEN-QUESTION D7).
 		LateCancellationQueries.LateCancellationRow row = awaitNoAccess(visit);
-		assertThat(row.fee()).isNull();
-		assertThat(row.invoiceId()).isNull();
-		assertThat(invoicesOf(visit.agreementId())).isEmpty();
-		assertThat(earningsOf(visit.leadProviderId())).hasSize(1);
+		assertThat(earningsOf(visit.leadProviderId())).isEmpty();
+		assertThat(MarketScope.call(ETHIOPIA, () -> this.queries.shares(row.id())))
+			.extracting(LateCancellationQueries.ShareRow::assignmentId)
+			.containsExactly(replacement);
 	}
 
 	@Test
@@ -561,9 +567,9 @@ class LateCancellationIntegrationTest {
 		return visit(payBook, withHelper, skill, false);
 	}
 
-	private Visit visit(ConfigVersion payBook, boolean withHelper, String skill, boolean placement) {
+	private Visit visit(ConfigVersion payBook, boolean withHelper, String skill, boolean oneTimeOrder) {
 		UUID payer = UuidV7.next();
-		UUID occurrence = placement ? this.data.placementOccurrence(payer, START, LENGTH, this.policyKey)
+		UUID occurrence = oneTimeOrder ? this.data.occurrence(payer, payer, null, START, LENGTH, this.policyKey)
 				: this.data.planOccurrence(payer, START, LENGTH, this.policyKey);
 		UUID leadAccount = UuidV7.next();
 		UUID lead = this.data.provider(leadAccount, "Abebe");
@@ -607,15 +613,24 @@ class LateCancellationIntegrationTest {
 
 	/** The lead reports no access 20 minutes after the start, and staff confirm it. */
 	private void confirmNoAccess(Visit visit) {
+		confirmNoAccess(visit, visit.leadAccountId());
+	}
+
+	/** As above, reported by the lead with this account. */
+	private void confirmNoAccess(Visit visit, UUID leadAccountId) {
 		this.clock.fixAt(START.plus(Duration.ofMinutes(20)));
-		reportNoAccess(visit);
+		reportNoAccess(visit, leadAccountId);
 		long version = MarketScope.call(ETHIOPIA, () -> this.staffVisits.get(visit.occurrenceId())).lockVersion();
 		MarketScope.call(ETHIOPIA, () -> this.staffVisits.decideNoAccess(visit.occurrenceId(), version,
 				NoAccessDecision.CONFIRM, "Customer did not answer", STAFF_USER));
 	}
 
 	private void reportNoAccess(Visit visit) {
-		MarketScope.call(ETHIOPIA, () -> this.providerVisits.reportNoAccess(visit.leadAccountId(), visit.occurrenceId(),
+		reportNoAccess(visit, visit.leadAccountId());
+	}
+
+	private void reportNoAccess(Visit visit, UUID leadAccountId) {
+		MarketScope.call(ETHIOPIA, () -> this.providerVisits.reportNoAccess(leadAccountId, visit.occurrenceId(),
 				NoAccessReason.NO_ONE_HOME, null, null, null, UUID.randomUUID().toString(),
 				"/api/v1/provider/visits/" + visit.occurrenceId() + "/no-access-report"));
 	}
@@ -650,7 +665,7 @@ class LateCancellationIntegrationTest {
 				this.context.getBean(CurrencyDefinitions.class), this.context.getBeanProvider(MeterRegistry.class),
 				this.context.getBean(com.homeservice.api.scheduling.agreement.AgreementService.class),
 				this.context.getBean(VisitRepository.class), this.context.getBean(NoAccessReportRepository.class),
-				this.context.getBean(VisitSettings.class), this.clock, this.transactionManager);
+				this.clock, this.transactionManager);
 	}
 
 	private boolean record(LateCancellations recorder, UUID changeRequestId) {
@@ -702,6 +717,17 @@ class LateCancellationIntegrationTest {
 			.param("id", agreementId)
 			.query()
 			.listOfRows();
+	}
+
+	/** What the agreement's invoices, void ones excepted, charge for the visit in all. */
+	private BigDecimal chargedFor(Visit visit) {
+		return this.jdbc.sql("""
+				SELECT coalesce(sum(l.amount), 0) FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
+				WHERE i.agreement_id = :agreement AND l.occurrence_id = :occurrence AND i.status <> 'VOID'""")
+			.param("agreement", visit.agreementId())
+			.param("occurrence", visit.occurrenceId())
+			.query(BigDecimal.class)
+			.single();
 	}
 
 	private List<Map<String, Object>> linesOf(UUID invoiceId) {

@@ -43,8 +43,8 @@ class VisitListeners {
 	@ApplicationModuleListener
 	void on(OccurrenceStatusChanged event) {
 		if (event.to() == OccurrenceStatus.NO_ACCESS) {
-			// Staff confirmed the lead's no-access report (fulfilment's own transition): its fee invoice
-			// and the providers' shares, after that decision committed (D7; LateCancellations).
+			// Staff confirmed the lead's no-access report (fulfilment's own transition): the providers'
+			// shares, after that decision committed; no fee (D7; LateCancellations).
 			this.processed.processOnce(NO_ACCESS_CHARGE_CONSUMER, event,
 					() -> this.lateCancellations.recordNoAccess(event.occurrenceId()));
 			return;

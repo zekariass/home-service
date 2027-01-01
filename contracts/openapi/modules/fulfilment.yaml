@@ -385,24 +385,23 @@
 # - A customer who denies access or is absent is NO_ACCESS, a visit-day exception that is
 #   fulfilment's, and explicitly "not a cancellation under this policy" (scheduling's PolicyKind
 #   CANCELLATION). Decided (D7, Q8; docs/DECISION_REGISTER.md): the customer pays for a no-access
-#   visit, and part of it goes to the provider. When staff confirm a no-access report
-#   (`decideAdminNoAccessReport` CONFIRM), the occurrence becomes NO_ACCESS, and fulfilment (P1.E1c)
-#   listens for that status change and, exactly once per occurrence, with the same mechanism as a
-#   late skip above (a row keyed by the occurrence, refusals recorded and alerted, never retried):
-#   - issues the customer's fee invoice through billing (one LATE_CANCELLATION_FEE line):
-#     `noAccessFeePercent` of the agreement's agreed price for one visit, rounded to the currency's
-#     minor unit with `noAccessFeeRounding`. A placement's agreed price is for a month, not a visit,
-#     so a placement's no-access visit is charged nothing (OPEN-QUESTION D7);
-#   - records each owed provider's share as for a late skip: the assignment's pay-book version
-#     evaluated with outcome LATE_CANCELLED ("cancels or denies access late"), the owed
-#     assignments judged at the time of the confirmation.
+#   visit, and part of it goes to the provider. The customer's part needs no new charge: every
+#   agreement is billed before its visits (the one-time order's invoice, or the plan's cycle
+#   invoice), and billing does not credit a NO_ACCESS occurrence, so the visit's full price is
+#   already paid, once. When staff confirm a no-access report (`decideAdminNoAccessReport`
+#   CONFIRM), the occurrence becomes NO_ACCESS, and fulfilment (P1.E1c) listens for that status
+#   change and, exactly once per occurrence, with the same mechanism as a late skip above (a row
+#   keyed by the occurrence, with no fee; refusals recorded and alerted, never retried), records
+#   each owed provider's share as for a late skip: the assignment's pay-book version evaluated with
+#   outcome LATE_CANCELLED ("cancels or denies access late"), the owed assignments judged at the
+#   time of the confirmation.
 #   The NO_ACCESS_CHARGE_UNDECIDED alert is still raised, now for finance to review the charge
 #   (resolved with `fulfilment.decide-no-access` and `fulfilment.view-visits`, by a staff user other
 #   than the one who confirmed the no-access; Q1); a wrong charge is put right with billing's
 #   refunds and credits.
-#   OPEN-QUESTION (D7): the fee percentage and its rounding are per-market configuration,
-#   ILLUSTRATIVE (the register recommends the full price) until the owner sets the numbers; the
-#   provider's share is the pay book's. Also open: that the report is possible only from
+#   OPEN-QUESTION (D7): charging less than the full price would need a partial credit on the paid
+#   invoice, which is not built; the provider's share is the pay book's. Also open: that the
+#   report is possible only from
 #   `noAccessReportAfterMinutes` after `startsAt` (the customer was due to be home), and that there
 #   is at most one PENDING report at a time (after a rejection the lead can report again).
 #
@@ -545,8 +544,6 @@
 #   gpsFixMaxClockSkewMinutes               2    (Q5)
 #   gpsLocationRetentionDays                14   after the decision (Q5)
 #   gpsLocationMaxRetentionDays             30   after storing, decided or not (Q5)
-#   noAccessFeePercent                      100  of the agreed price of the visit (D7, Q8)
-#   noAccessFeeRounding                     HALF_UP, to the currency's minor unit (D7, Q8)
 #   completionPhotoServiceCategories        cleaning (Q9, decided)
 #   completionPhotoMaxCount                 6    (Q9)
 #   ratingWindowDays                        14   (Q11)
@@ -2354,9 +2351,9 @@ paths:
       summary: "Confirm or reject a provider's no-access report (staff)"
       description: >-
         Decides the visit's PENDING no-access report. CONFIRM moves the occurrence to NO_ACCESS
-        (Design §8.5) and deletes any uploads; the customer's no-access fee and the providers'
-        shares are then recorded once, after the decision commits (D7, Q8; see LATE CANCELLATION,
-        LATE SKIP AND NO ACCESS), and a NO_ACCESS_CHARGE_UNDECIDED alert asks finance to review
+        (Design §8.5) and deletes any uploads; the providers' shares are then recorded once, after
+        the decision commits, with no second charge to the customer, whose invoice for the visit
+        already covers it (D7, Q8; see LATE CANCELLATION, LATE SKIP AND NO ACCESS), and a NO_ACCESS_CHARGE_UNDECIDED alert asks finance to review
         the charge. REJECT leaves the occurrence as it is, so the provider can still
         check in or report again. Either resolves the NO_ACCESS_REPORTED alert and brings the
         report's GPS purge forward. No PENDING report, or an occurrence no longer

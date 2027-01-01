@@ -144,16 +144,6 @@ public final class FulfilmentTestData {
 				policyKey);
 	}
 
-	/** As {@link #planOccurrence}, for a PLACEMENT (its agreed price is a month's). */
-	public UUID placementOccurrence(UUID payerCustomerId, Instant startsAt, Duration length, String policyKey) {
-		LocalDate date = startsAt.atZone(ADDIS_ABABA).toLocalDate();
-		LocalTime start = startsAt.atZone(ADDIS_ABABA).toLocalTime();
-		return occurrence(payerCustomerId, payerCustomerId, null, AgreementKind.PLACEMENT,
-				new ScheduleRule.Weekly(date, date.plusDays(6), java.util.EnumSet.of(date.getDayOfWeek()), start, length,
-						1),
-				policyKey);
-	}
-
 	private UUID occurrence(UUID payerCustomerId, UUID recipientCustomerId, @Nullable String requestRecipient,
 			AgreementKind kind, ScheduleRule schedule, String policyKey) {
 		UUID offerId = UuidV7.next();
@@ -165,10 +155,8 @@ public final class FulfilmentTestData {
 		AgreementView agreement = MarketScope.call(ETHIOPIA,
 				() -> this.agreements.createFromAcceptedOffer(order, STAFF, "test"));
 		this.agreementIds.add(agreement.id());
-		// A placement starts its trial on payment; the others become ACTIVE.
-		AgreementEvent paid = (kind == AgreementKind.PLACEMENT) ? AgreementEvent.START_TRIAL
-				: AgreementEvent.CONFIRM_PAYMENT;
-		MarketScope.run(ETHIOPIA, () -> this.agreements.transition(agreement.id(), paid, STAFF, "test", null));
+		MarketScope.run(ETHIOPIA,
+				() -> this.agreements.transition(agreement.id(), AgreementEvent.CONFIRM_PAYMENT, STAFF, "test", null));
 		UUID occurrenceId = MarketScope.call(ETHIOPIA, () -> this.agreements.occurrences(agreement.id()))
 			.getFirst()
 			.id();

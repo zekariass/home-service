@@ -471,12 +471,6 @@ home-service:
         # aspects and the privacy values of the provider's rating summary (minimum, batch, slot,
         # period, bands).
         no-access-report-after: 15m
-        # OPEN-QUESTION (D7, Q8; docs/DECISION_REGISTER.md): the customer pays for a confirmed
-        # no-access visit and part goes to the provider (decided); the percentage of the visit's
-        # agreed price and its rounding are ILLUSTRATIVE (the register recommends the full price)
-        # until the owner sets them. The provider's share is the pay book's.
-        no-access-fee-percent: 100
-        no-access-fee-rounding: HALF_UP
         # Decided (Q9): completion photos for cleaning, with consent per visit; the risk-tier
         # allow-list above keeps childcare and elderly care off.
         completion-photo-service-categories: [cleaning]
@@ -511,12 +505,6 @@ home-service:
         # aspects and the privacy values of the provider's rating summary (minimum, batch, slot,
         # period, bands).
         no-access-report-after: 15m
-        # OPEN-QUESTION (D7, Q8; docs/DECISION_REGISTER.md): the customer pays for a confirmed
-        # no-access visit and part goes to the provider (decided); the percentage of the visit's
-        # agreed price and its rounding are ILLUSTRATIVE (the register recommends the full price)
-        # until the owner sets them. The provider's share is the pay book's.
-        no-access-fee-percent: 100
-        no-access-fee-rounding: HALF_UP
         # Decided (Q9): completion photos for cleaning, with consent per visit; the risk-tier
         # allow-list above keeps childcare and elderly care off.
         completion-photo-service-categories: [cleaning]

@@ -1,6 +1,5 @@
 package com.homeservice.api.fulfilment;
 
-import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.EnumSet;
@@ -40,9 +39,7 @@ import com.homeservice.api.ledger.LedgerIdempotencyConflictException;
 import com.homeservice.api.ledger.LedgerReference;
 import com.homeservice.api.ledger.NewEarning;
 import com.homeservice.api.ledger.payrules.PayResult;
-import com.homeservice.api.scheduling.agreement.AgreementKind;
 import com.homeservice.api.scheduling.agreement.AgreementService;
-import com.homeservice.api.scheduling.agreement.AgreementView;
 import com.homeservice.api.scheduling.agreement.ChangeRequestKind;
 import com.homeservice.api.scheduling.agreement.ChangeRequestService;
 import com.homeservice.api.scheduling.agreement.ChangeRequestStatus;
@@ -52,7 +49,6 @@ import com.homeservice.api.scheduling.agreement.OccurrenceView;
 import com.homeservice.api.scheduling.policy.ChargeOutcome;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.money.Money;
-import com.homeservice.api.shared.money.MoneyRounding;
 import com.homeservice.api.shared.statemachine.Actor;
 
 import io.micrometer.core.instrument.MeterRegistry;
@@ -82,7 +78,8 @@ import io.micrometer.core.instrument.MeterRegistry;
  * attempt back, the row included, and the event is delivered again.
  * <p>
  * <b>No access</b> (decided, D7 and Q8; P1.E1c): a visit staff confirm as NO_ACCESS is settled the
- * same way, once per occurrence ({@link #recordNoAccess}), with a fee from the market's configuration.
+ * same way, once per occurrence ({@link #recordNoAccess}), with the providers' shares and no fee:
+ * the customer already pays the visit's full price on the agreement's own invoice.
  * <p>
  * OPEN-QUESTION (fulfilment.yaml Q8; P1.E1b): whether the provider's share waits for the customer
  * to pay the fee is not settled. Placeholder: the earning is recorded when the change is applied,
@@ -119,8 +116,6 @@ class LateCancellations {
 	/** The kind of a confirmed no-access visit's row (D7). */
 	static final String NO_ACCESS = "NO_ACCESS";
 
-	private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
-
 	private static final Set<ChangeRequestKind> KINDS = EnumSet.of(ChangeRequestKind.SKIP,
 			ChangeRequestKind.RESCHEDULE);
 
@@ -144,8 +139,6 @@ class LateCancellations {
 
 	private final NoAccessReportRepository reports;
 
-	private final VisitSettings settings;
-
 	private final Clock clock;
 
 	private final TransactionTemplate attempts;
@@ -153,12 +146,11 @@ class LateCancellations {
 	LateCancellations(ChangeRequestService changeRequests, InvoiceService invoices, EarningsService earnings,
 			LateCancellationPay pay, LateCancellationQueries queries, CurrencyDefinitions currencies,
 			ObjectProvider<MeterRegistry> meters, AgreementService agreements, VisitRepository visits,
-			NoAccessReportRepository reports, VisitSettings settings, Clock clock,
+			NoAccessReportRepository reports, Clock clock,
 			PlatformTransactionManager transactionManager) {
 		this.agreements = agreements;
 		this.visits = visits;
 		this.reports = reports;
-		this.settings = settings;
 		this.changeRequests = changeRequests;
 		this.invoices = invoices;
 		this.earnings = earnings;
@@ -205,16 +197,17 @@ class LateCancellations {
 	}
 
 	/**
-	 * Invoices the customer's fee and records the providers' shares of a confirmed no-access visit
-	 * (decided, D7 and Q8, docs/DECISION_REGISTER.md: the customer pays for a no-access visit and part
-	 * of it goes to the provider), exactly as {@link #record} does for a late skip, once per
-	 * occurrence. The fee is {@code noAccessFeePercent} of the agreed price of one visit, rounded to
-	 * the currency's minor unit with {@code noAccessFeeRounding}; the shares are the pay rules'
-	 * LATE_CANCELLED shares of the assignments owed at the confirmation.
+	 * Records the providers' shares of a confirmed no-access visit (decided, D7 and Q8,
+	 * docs/DECISION_REGISTER.md: the customer pays the full price of a no-access visit and part of it
+	 * goes to the provider), exactly as {@link #record} does for a late skip, once per occurrence. The
+	 * shares are the pay rules' LATE_CANCELLED shares of the assignments owed at the confirmation.
 	 * <p>
-	 * OPEN-QUESTION (D7): the percentage and the rounding are per-market configuration, ILLUSTRATIVE
-	 * until the owner sets them. A placement's agreed price is for a month, not a visit, so a
-	 * placement's no-access visit is charged nothing (its providers' shares are still recorded).
+	 * No fee is invoiced: every agreement is billed before its visits (the one-time order's invoice,
+	 * or the plan's cycle invoice), and billing does not credit a NO_ACCESS occurrence, so the
+	 * customer has already paid the full price. A second invoice would charge the visit twice.
+	 * <p>
+	 * OPEN-QUESTION (D7): charging less than the full price would mean a partial credit on the paid
+	 * invoice; not built unless the owner asks for it.
 	 * @return whether anything was recorded now
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
@@ -234,8 +227,7 @@ class LateCancellations {
 		if (occurrence.status() != OccurrenceStatus.NO_ACCESS) {
 			return false;
 		}
-		AgreementView agreement = this.agreements.get(occurrence.agreementId());
-		return settle(new Cancellation(null, NO_ACCESS, agreement.id(), occurrenceId, noAccessFee(agreement), true,
+		return settle(new Cancellation(null, NO_ACCESS, occurrence.agreementId(), occurrenceId, Optional.empty(), true,
 				confirmedAt.get(), confirmedAt.get()));
 	}
 
@@ -323,23 +315,6 @@ class LateCancellations {
 			});
 		}
 		return true;
-	}
-
-	/**
-	 * The no-access fee of one visit of the agreement, if it charges one: the market's percentage of
-	 * the agreed price, rounded to the currency's minor unit; none for a placement (see
-	 * {@link #recordNoAccess}).
-	 */
-	private Optional<Money> noAccessFee(AgreementView agreement) {
-		if (agreement.kind() == AgreementKind.PLACEMENT) {
-			return Optional.empty();
-		}
-		FulfilmentProperties.Market market = this.settings.current();
-		Money price = agreement.agreedPrice();
-		Money fee = price.multipliedBy(market.noAccessFeePercent())
-			.dividedBy(HUNDRED,
-					MoneyRounding.toMinorUnit(this.currencies.require(price.currency()), market.noAccessFeeRounding()));
-		return fee.isPositive() ? Optional.of(fee) : Optional.empty();
 	}
 
 	/** The fee's invoice, issued; billing's refusal as {@link FeeRefused}. */

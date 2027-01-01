@@ -31,7 +31,6 @@ import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatusChanged;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
-import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.time.TestClock;
 
 /**
@@ -179,7 +178,7 @@ class NoAccessIntegrationTest {
 	}
 
 	@Test
-	void staffConfirmingMovesTheOccurrenceToNoAccessAndChargesTheNoAccessFee() {
+	void staffConfirmingMovesTheOccurrenceToNoAccessAndRecordsTheSharesWithoutAFee() {
 		at(START.plus(Duration.ofMinutes(20)));
 		report(key());
 		long version = inMarket(() -> this.staffVisits.get(this.occurrence)).lockVersion();
@@ -193,17 +192,17 @@ class NoAccessIntegrationTest {
 		assertThat(alerts()).containsEntry("NO_ACCESS_REPORTED", "RESOLVED")
 			.containsEntry("NO_ACCESS_CHARGE_UNDECIDED", "OPEN");
 		assertThat(outcome("NO_ACCESS_REPORTED")).isEqualTo("NO_ACCESS_CONFIRMED");
-		// D7: the customer pays the market's share of the visit's price (ILLUSTRATIVE 100% of ETB
-		// 1250.00), invoiced once after the decision commits; the team's test pay book version cannot
-		// pay here, so both providers' shares are recorded as not paid.
+		// D7: the customer pays the visit's full price on the agreement's own invoice, so no fee is
+		// invoiced; the shares are recorded once after the decision commits. The team's test pay book
+		// version cannot pay here, so both providers' shares are recorded as not paid.
 		UUID agreement = inMarket(() -> this.agreements.occurrence(this.occurrence)).agreementId();
 		await().atMost(Duration.ofSeconds(30))
 			.until(() -> inMarket(() -> this.lateCancellations.findNoAccess(this.occurrence)).isPresent());
 		assertThat(inMarket(() -> this.lateCancellations.findNoAccess(this.occurrence))).hasValueSatisfying(row -> {
 			assertThat(row.kind()).isEqualTo("NO_ACCESS");
 			assertThat(row.changeRequestId()).isNull();
-			assertThat(row.fee()).isEqualTo(Money.of("1250.00", "ETB"));
-			assertThat(row.invoiceId()).isNotNull();
+			assertThat(row.fee()).isNull();
+			assertThat(row.invoiceId()).isNull();
 			assertThat(inMarket(() -> this.lateCancellations.shares(row.id())))
 				.extracting(LateCancellationQueries.ShareRow::outcome)
 				.hasSize(2)
@@ -213,7 +212,7 @@ class NoAccessIntegrationTest {
 			.sql("SELECT total_amount FROM invoices WHERE agreement_id = :agreement AND kind = 'ADDITIONAL'")
 			.param("agreement", agreement)
 			.query(java.math.BigDecimal.class)
-			.list()).singleElement().satisfies(total -> assertThat(total).isEqualByComparingTo("1250.00"));
+			.list()).isEmpty();
 
 		// The staff user who confirmed it is not also its finance reviewer (Q1 placeholder).
 		VisitAlertView finance = confirmed.alerts()
