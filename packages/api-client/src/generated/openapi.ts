@@ -23051,7 +23051,7 @@ export interface components {
             requestedAt: string;
             /**
              * Format: uuid
-             * @description The request's entry in identity's approval queue.
+             * @description The request's entry in identity's approval queue. Absent until the mirror is built (file header, ONE DECISION CHANNEL: not built yet).
              */
             approvalId?: string;
             /** Format: uuid */

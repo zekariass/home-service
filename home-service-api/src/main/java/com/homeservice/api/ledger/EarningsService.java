@@ -222,16 +222,17 @@ public class EarningsService {
 	 * @throws EarningNotFoundException if the market has no such earning
 	 * @throws com.homeservice.api.shared.statemachine.TransitionRejectedException if the table
 	 * refuses the event; nothing is written
-	 * @throws IllegalArgumentException for REVERSE by an actor other than SYSTEM; nothing is written
+	 * @throws IllegalArgumentException for REVERSE by a STAFF actor; nothing is written
 	 */
 	@Transactional
 	public EarningTransitionOutcome apply(UUID earningId, EarningEvent event, Actor actor, String source,
 			@Nullable String reason) {
 		Objects.requireNonNull(event, "event");
 		Objects.requireNonNull(actor, "actor");
-		if (event == EarningEvent.REVERSE && actor.type() != ActorType.SYSTEM) {
-			throw new IllegalArgumentException("A " + actor.type() + " reversal needs a second approver: "
-					+ "it goes through EarningAdminService, not apply");
+		if (event == EarningEvent.REVERSE && actor.type() == ActorType.STAFF) {
+			// The table allows STAFF and SYSTEM; every other actor is refused by the table.
+			throw new IllegalArgumentException(
+					"A staff reversal needs a second approver: it goes through EarningAdminService, not apply");
 		}
 		UUID marketId = MarketScope.require();
 		EarningView before = this.earnings.lock(marketId, earningId)
