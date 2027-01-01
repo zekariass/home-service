@@ -267,17 +267,28 @@ class MarketSettingsIntegrationTest {
 		create(code, "address", address(text), 400);
 		assertThat(storedVersions(code, "address")).isZero();
 
-		Map<String, Object> credentials = body("secretName", "markets/" + code + "/example-gateway");
-		Map<String, Object> gateway = body("code", "EXAMPLE_GATEWAY", "adapter", "example-adapter", "enabled", true,
-				"credentials", credentials);
-		Map<String, Object> payments = body("section", "payments", "feeTreatment", "ABSORBED", "gateways", List.of(gateway),
-				"methods", List.of());
-		// Read as written, the section is refused because its validation is not built yet (422) ...
-		assertErrors(create(code, "payments", payments, 422), "/content/section", "not_supported");
-		// ... but a value next to the secret's name is not even read.
-		credentials.put("value", "not-a-real-secret");
+		// A value next to a secret's name is not even read.
+		Map<String, Object> payments = payments(code);
+		secretOf(payments).put("value", "not-a-real-secret");
 		create(code, "payments", payments, 400);
 		assertThat(storedVersions(code, "payments")).isZero();
+	}
+
+	/** A value that looks like a credential is refused wherever it is, and nothing is stored. */
+	@Test
+	@SuppressWarnings("unchecked")
+	void aSecretLookingValueIsRefusedAndNothingIsStored() {
+		String code = newMarket();
+		Map<String, Object> payments = payments(code);
+		secretOf(payments).put("secretName", "markets/" + code.toLowerCase(java.util.Locale.ROOT)
+				+ "/9f86d081884c7d659a2feaa0c55ad015");
+		assertErrors(create(code, "payments", payments, 422), "/content/gateways/0/credentials/secretName",
+				"looks_like_secret");
+		Map<String, Object> tax = tax();
+		((Map<String, Object>) tax.get("seller")).put("legalName", "Example " + "AbC1".repeat(6));
+		assertErrors(create(code, "tax", tax, 422), "/content/seller/legalName", "looks_like_secret");
+		assertThat(storedVersions(code, "payments")).isZero();
+		assertThat(storedVersions(code, "tax")).isZero();
 	}
 
 	/** One 422 lists at most 100 errors (MarketSettingsService.MAX_ERRORS, illustrative). */
@@ -292,21 +303,74 @@ class MarketSettingsIntegrationTest {
 	}
 
 	/**
-	 * The sections whose validation is not built yet (P1.Y1-2b) are refused fail-closed, and a
-	 * module section's code is a section that does not exist.
+	 * The tax, invoice-numbering, payments, payouts and messaging sections: valid content is drafted
+	 * and published in a DRAFT market, with its adapter and secret references (never available yet).
 	 */
 	@Test
-	void sectionsWithoutValidationYetAreRefusedAndUnknownSectionsAreNotFound() {
+	@SuppressWarnings("unchecked")
+	void theMoneyAndMessagingSectionsArePublishedWhenValid() {
 		String code = newMarket();
-		Map<String, Map<String, Object>> contents = Map.of(
-				"tax", body("section", "tax", "illustrative", true, "seller", Map.of("legalName", "Example Seller (example)"),
-						"taxes", List.of()),
-				"invoice-numbering", body("section", "invoice-numbering", "illustrative", true, "series", List.of()),
-				"payments", body("section", "payments", "feeTreatment", "ABSORBED", "gateways", List.of(), "methods", List.of()),
-				"payouts", body("section", "payouts", "channels", List.of()),
-				"messaging", body("section", "messaging", "senders", List.of()));
-		contents.forEach((section, content) -> assertErrors(create(code, section, content, 422), "/content/section",
-				"not_supported"));
+		Map<String, Map<String, Object>> contents = moneySections(code);
+		contents.forEach((section, content) -> {
+			Map<String, Object> draft = create(code, section, content, 201);
+			assertThat(draft).as(section).containsEntry("content", content);
+			Map<String, Object> published = publish(code, section, draft.get("versionId").toString(), 0, null,
+					this.superAdmin, 200)
+				.json();
+			assertThat(published).as(section).containsEntry("status", "PUBLISHED").containsEntry("inEffect", true);
+		});
+		Map<String, Object> payments = this.api
+			.call(HttpMethod.GET, version(code, "payments", inEffectId(code, "payments")), VERSION, null, this.superAdmin,
+					200)
+			.json();
+		String lower = code.toLowerCase(java.util.Locale.ROOT);
+		assertThat((List<Map<String, Object>>) payments.get("references")).containsExactly(
+				Map.of("pointer", "/gateways/0/adapter", "kind", "ADAPTER", "name", "fake", "available", false),
+				Map.of("pointer", "/gateways/0/credentials", "kind", "SECRET", "name",
+						"markets/" + lower + "/payments/fake/api-key", "available", false),
+				Map.of("pointer", "/gateways/0/webhookSigningSecret", "kind", "SECRET", "name",
+						"markets/" + lower + "/payments/fake/webhook", "available", false));
+	}
+
+	/** Each section's key rules over HTTP, each problem at its pointer under /content; nothing is stored. */
+	@Test
+	@SuppressWarnings("unchecked")
+	void theMoneyAndMessagingSectionsAreValidatedAtTheirPointers() {
+		String code = newMarket();
+		Map<String, Object> tax = tax();
+		((List<Map<String, Object>>) tax.get("taxes")).get(0).put("ratePercent", "0");
+		assertErrors(create(code, "tax", tax, 422), "/content/taxes/0/ratePercent", "rate_out_of_range");
+
+		Map<String, Object> numbering = invoiceNumbering();
+		((List<Map<String, Object>>) numbering.get("series")).get(1).put("prefix", "INV-");
+		assertErrors(create(code, "invoice-numbering", numbering, 422), "/content/series/1/prefix", "duplicate_code");
+
+		Map<String, Object> payments = payments(code);
+		Map<String, Object> method = ((List<Map<String, Object>>) payments.get("methods")).get(0);
+		method.put("routes", List.of(body("gateway", "other")));
+		method.put("minimumAmount", body("amount", "1", "currency", "UGX"));
+		Map<String, Object> problem = create(code, "payments", payments, 422);
+		assertErrors(problem, "/content/methods/0/routes/0/gateway", "unknown_gateway");
+		assertErrors(problem, "/content/methods/0/minimumAmount/currency", "currency_mismatch");
+
+		Map<String, Object> payouts = payouts(code);
+		((List<Map<String, Object>>) payouts.get("channels")).get(0).put("adapter", "fake");
+		assertErrors(create(code, "payouts", payouts, 422), "/content/channels/0/adapter", "adapter_kind_mismatch");
+
+		Map<String, Object> messaging = messaging(code);
+		((Map<String, Object>) ((List<Map<String, Object>>) messaging.get("senders")).get(0).get("credentials"))
+			.put("secretName", "markets/zz/messaging/sms");
+		assertErrors(create(code, "messaging", messaging, 422), "/content/senders/0/credentials/secretName",
+				"secret_outside_market");
+
+		List.of("tax", "invoice-numbering", "payments", "payouts", "messaging")
+			.forEach(section -> assertThat(storedVersions(code, section)).as(section).isZero());
+	}
+
+	/** A module section's code is a section that does not exist (no module registers one yet). */
+	@Test
+	void unknownSectionsAreNotFound() {
+		String code = newMarket();
 		this.api.idempotent(HttpMethod.POST, versions(code, "booking"), VERSIONS,
 				draftInput(body("section", "booking", "values", Map.of())), this.superAdmin, 404);
 		this.api.call(HttpMethod.GET, versions(code, "booking"), VERSIONS, null, this.superAdmin, 404);
@@ -452,6 +516,31 @@ class MarketSettingsIntegrationTest {
 				body("lockVersion", 1, "decision", "REJECT", "reason", "Submit again (example)"), laterChecker, 200)
 			.json();
 		assertThat(rejected).containsEntry("status", "REJECTED").containsEntry("decisionReason", "Submit again (example)");
+	}
+
+	/**
+	 * Q4 on a LIVE market: tax, invoice-numbering, payments and payouts are published only through a
+	 * checker's approval; messaging is published directly.
+	 */
+	@Test
+	void onALiveMarketTheMoneySectionsNeedApprovalAndMessagingDoesNot() {
+		String code = newMarket();
+		makeLive(this.fixtures.marketId(code));
+		String maker = token(List.of(code), MAKER);
+		String checker = token(List.of(code), "markets.view-setup", "markets.approve-settings");
+		Map<String, Map<String, Object>> contents = moneySections(code);
+		for (String section : List.of("tax", "invoice-numbering", "payments", "payouts")) {
+			String id = create(code, section, contents.get(section), maker, 201).get("versionId").toString();
+			assertProblem(publish(code, section, id, 0, null, maker, 409).json(), "config-approval-required");
+			submit(code, section, id, 0, "Please check (example)", maker, 200);
+			decide(code, section, id, body("lockVersion", 1, "decision", "APPROVE"), maker, 403);
+			assertThat(decide(code, section, id, body("lockVersion", 1, "decision", "APPROVE"), checker, 200).json())
+				.as(section)
+				.containsEntry("status", "PUBLISHED");
+		}
+		String messaging = create(code, "messaging", contents.get("messaging"), maker, 201).get("versionId").toString();
+		assertProblem(submit(code, "messaging", messaging, 0, null, maker, 409).json(), "config-version-state-conflict");
+		publish(code, "messaging", messaging, 0, null, maker, 200);
 	}
 
 	/**
@@ -687,6 +776,68 @@ class MarketSettingsIntegrationTest {
 		return body("section", section, "texts",
 				List.of(body("language", language, "title", "Example terms", "body", "Example text (illustrative).",
 						"needsReview", true)));
+	}
+
+	/** Valid content of the tax, invoice-numbering, payments, payouts and messaging sections (ILLUSTRATIVE). */
+	private static Map<String, Map<String, Object>> moneySections(String code) {
+		Map<String, Map<String, Object>> contents = new LinkedHashMap<>();
+		contents.put("tax", tax());
+		contents.put("invoice-numbering", invoiceNumbering());
+		contents.put("payments", payments(code));
+		contents.put("payouts", payouts(code));
+		contents.put("messaging", messaging(code));
+		return contents;
+	}
+
+	private static Map<String, Object> tax() {
+		Map<String, Object> vat = body("code", "VAT", "kind", "VAT", "names", texts("am", "en"), "ratePercent", "15",
+				"appliesTo", "CUSTOMER_CHARGES", "includedInPrice", true, "active", true);
+		Map<String, Object> withholding = body("code", "WHT", "kind", "WITHHOLDING", "names", texts("am", "en"),
+				"ratePercent", "2.5", "appliesTo", "PROVIDER_PAYOUTS", "includedInPrice", false, "roundingMode", "HALF_UP",
+				"active", true);
+		return body("section", "tax", "illustrative", true, "seller",
+				body("legalName", "Example Services Ltd (example)", "taxRegistrationNumber", "TIN 0001"), "taxes",
+				new ArrayList<>(List.of(vat, withholding)));
+	}
+
+	private static Map<String, Object> invoiceNumbering() {
+		return body("section", "invoice-numbering", "illustrative", true, "series",
+				new ArrayList<>(List.of(body("series", "INVOICE", "prefix", "INV-", "minimumDigits", 6, "firstNumber", 1),
+						body("series", "CREDIT_NOTE", "prefix", "CN-", "minimumDigits", 6, "firstNumber", 1))));
+	}
+
+	private static Map<String, Object> secret(String code, String name) {
+		return body("secretName", "markets/" + code.toLowerCase(java.util.Locale.ROOT) + "/" + name);
+	}
+
+	private static Map<String, Object> payments(String code) {
+		Map<String, Object> gateway = body("code", "main", "adapter", "fake", "enabled", true, "credentials",
+				secret(code, "payments/fake/api-key"), "webhookSigningSecret", secret(code, "payments/fake/webhook"));
+		Map<String, Object> wallet = body("code", "fake-wallet", "enabled", true, "group", "MOBILE_MONEY", "names",
+				texts("am", "en"), "iconUrl", "https://static.example.test/payment-methods/fake-wallet.svg",
+				"customerAction", "APPROVE_ON_PHONE", "requiresPhoneNumber", true, "customerActionTimeoutSeconds", 180,
+				"minimumAmount", body("amount", "1.00", "currency", "ETB"), "maximumAmount",
+				body("amount", "100000.00", "currency", "ETB"), "routes", List.of(body("gateway", "main")));
+		return body("section", "payments", "feeTreatment", "ABSORBED", "gateways", new ArrayList<>(List.of(gateway)),
+				"methods", new ArrayList<>(List.of(wallet)));
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> secretOf(Map<String, Object> payments) {
+		return (Map<String, Object>) ((List<Map<String, Object>>) payments.get("gateways")).get(0).get("credentials");
+	}
+
+	private static Map<String, Object> payouts(String code) {
+		return body("section", "payouts", "channels", new ArrayList<>(List.of(
+				body("code", "mobile", "kind", "MOBILE_MONEY", "names", texts("am", "en"), "adapter", "fake-payout",
+						"enabled", true, "credentials", secret(code, "payouts/mobile")),
+				body("code", "bank-file", "kind", "BANK_FILE", "names", texts("am", "en"), "adapter", "fake-payout",
+						"enabled", true))));
+	}
+
+	private static Map<String, Object> messaging(String code) {
+		return body("section", "messaging", "senders", new ArrayList<>(List.of(body("channel", "SMS", "adapter", "fake-sms",
+				"senderId", "EXAMPLE", "enabled", true, "credentials", secret(code, "messaging/sms")))));
 	}
 
 	private static Map<String, Map<String, Object>> bySection(List<Map<String, Object>> sections) {

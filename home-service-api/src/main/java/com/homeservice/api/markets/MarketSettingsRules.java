@@ -20,10 +20,11 @@ import org.springframework.stereotype.Component;
  * createAdminMarketSettingsDraft, its 422 codes), each problem with its JSON pointer under
  * {@code /content}. Run under the market row lock, with the market as that lock returned it.
  * <p>
- * Validated: {@code general} ({@link GeneralSettingsRules}, plus what the market's record fixes),
- * {@code phone}, {@code address}, {@code id-types}, {@code calendar} and the legal documents. The
- * other sections are refused fail-closed by {@link MarketSettingsService} until their validation is
- * built (P1.Y1-2b). Missing translations are not refused: the Market Pack shows them.
+ * Every section of the markets module is validated: {@code general} ({@link GeneralSettingsRules},
+ * plus what the market's record fixes), {@code phone}, {@code address}, {@code id-types},
+ * {@code calendar} and the legal documents here, and {@code tax}, {@code invoice-numbering},
+ * {@code payments}, {@code payouts} and {@code messaging} by {@link MoneySettingsRules}. Missing
+ * translations and unset secrets are not refused: the Market Pack shows them.
  */
 @Component
 class MarketSettingsRules {
@@ -42,15 +43,18 @@ class MarketSettingsRules {
 
 	private final GeneralSettingsRules general;
 
-	MarketSettingsRules(GeneralSettingsRules general) {
+	private final MoneySettingsRules money;
+
+	MarketSettingsRules(GeneralSettingsRules general, MoneySettingsRules money) {
 		this.general = general;
+		this.money = money;
 	}
 
 	/**
-	 * The market as the rules need it: its status and what its record holds today, from the row the
-	 * set-up write locked.
+	 * The market as the rules need it: its code, its status and what its record holds today, from
+	 * the row the set-up write locked.
 	 */
-	record Market(MarketStatus status, String name, String defaultCurrency, List<String> languages,
+	record Market(String code, MarketStatus status, String name, String defaultCurrency, List<String> languages,
 			String defaultLanguage, String timeZone) {
 
 		Market {
@@ -69,7 +73,13 @@ class MarketSettingsRules {
 			case IdTypesSettings settings -> idTypes(settings, market, errors);
 			case CalendarSettings settings -> calendar(settings, market, errors);
 			case LegalDocumentSettings settings -> legal(settings, market, errors);
-			default -> errors.add(new InputError(AT + "/section", "not_supported"));
+			case TaxSettings settings -> this.money.check(settings, market, errors);
+			case InvoiceNumberingSettings settings -> this.money.check(settings, market, errors);
+			case PaymentsSettings settings -> this.money.check(settings, market, errors);
+			case PayoutsSettings settings -> this.money.check(settings, market, errors);
+			case MessagingSettings settings -> this.money.check(settings, market, errors);
+			// A module section has no section of this module (404 before this).
+			case ModuleSettings settings -> errors.add(new InputError(AT + "/section", "not_supported"));
 		}
 		return errors;
 	}

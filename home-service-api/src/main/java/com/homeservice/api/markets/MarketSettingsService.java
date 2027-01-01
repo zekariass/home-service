@@ -55,8 +55,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * {@code config-version-state-conflict}. The checker holds {@value MarketSetupAccess#APPROVE_SETTINGS}
  * and is not a maker of the version (403), which is checked here because P0.20's provisional
  * approval authority lets any non-maker approve.</li>
- * <li><b>Content.</b> Validated against the market by {@link MarketSettingsRules}; the sections that
- * are not validated yet are refused fail-closed (422 {@code not_supported}).</li>
+ * <li><b>Content.</b> Validated against the market by {@link MarketSettingsRules}, every section
+ * of this module; a version's stored content is checked again when it is published, submitted or
+ * approved.</li>
  * <li><b>lockVersion.</b> The draft's revision plus the number of status changes since its
  * creation, so it changes with every change; a stale one is 409 {@code concurrent-change}.</li>
  * </ul>
@@ -466,17 +467,10 @@ public class MarketSettingsService {
 		requireAcceptable(section, version.content().read(MarketSettingsContent.class), market);
 	}
 
-	/**
-	 * The content is the path's section and acceptable for the market. A section whose content is
-	 * not validated yet is refused fail-closed (422 {@code not_supported}) until P1.Y1-2b builds its
-	 * validation.
-	 */
+	/** The content is the path's section and acceptable for the market. */
 	private void requireAcceptable(MarketSettingsSection section, MarketSettingsContent content, MarketEntity market) {
 		if (!section.code().equals(content.section())) {
 			throw MarketSetupException.invalid(INVALID, MarketSettingsRules.AT + "/section", "section_mismatch");
-		}
-		if (!section.validated()) {
-			throw MarketSetupException.invalid(INVALID, MarketSettingsRules.AT + "/section", "not_supported");
 		}
 		List<InputError> problems = this.rules.problems(content, rulesMarket(market));
 		if (!problems.isEmpty()) {
@@ -506,7 +500,7 @@ public class MarketSettingsService {
 	}
 
 	private static MarketSettingsRules.Market rulesMarket(MarketEntity market) {
-		return new MarketSettingsRules.Market(MarketStatus.of(market.isActive()), market.getName(),
+		return new MarketSettingsRules.Market(market.getCode(), MarketStatus.of(market.isActive()), market.getName(),
 				market.getDefaultCurrency().getCode(), market.getLanguages().stream().map(LanguageEntity::getCode).toList(),
 				market.getDefaultLanguage().getCode(), market.getTimeZone().getId());
 	}

@@ -6,8 +6,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The {@code payouts} section (markets.yaml PayoutsSettingsContent). Modelled so versions read back
- * as the contract says; writes are refused until its validation is built (P1.Y1-2b).
+ * The {@code payouts} section (markets.yaml PayoutsSettingsContent). Checked by
+ * {@link MoneySettingsRules}.
  */
 public record PayoutsSettings(String section, List<PayoutChannel> channels) implements MarketSettingsContent {
 

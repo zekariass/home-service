@@ -6,8 +6,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The {@code messaging} section (markets.yaml MessagingSettingsContent). Modelled so versions read
- * back as the contract says; writes are refused until its validation is built (P1.Y1-2b).
+ * The {@code messaging} section (markets.yaml MessagingSettingsContent). Checked by {@link MoneySettingsRules}.
  */
 public record MessagingSettings(String section, List<MessagingSender> senders) implements MarketSettingsContent {
 

@@ -492,7 +492,15 @@
 # into the secrets manager outside the API. The backend reports only whether each named secret is
 # present (`references`), never its value, length or a hash of it. A secret name must not contain a
 # credential; every object in the content has `additionalProperties: false`, so a property that
-# could carry a value is refused (400). Webhook signing secrets are referenced the same way.
+# could carry a value is refused (400). Webhook signing secrets are referenced the same way. In the
+# `tax`, `invoice-numbering`, `payments`, `payouts` and `messaging` sections, a string is refused
+# with 422 `looks_like_secret` at its pointer, a secret's name included, when it holds a run of 24
+# or more letters, digits, `+` or `=` with both a letter and a digit (a token, a hash); a run of 32
+# or more of those and `/`, `_` or `-` with an upper-case letter, a lower-case letter and a digit
+# (AWS- and Google-style keys, base64url); or a UUID (except a SecretReference's `keyId`). This is
+# a net, not a guarantee: a short password cannot be told from a word and is not detected, so
+# staff must never type a credential anywhere but the secrets manager. Versions cannot be deleted,
+# so a credential that got into one could never be removed.
 # - EACH MARKET HAS ITS OWN NAMESPACE. A market's content may only name secrets under the prefix
 #   `markets/<the market's code in lower case>/` (for market XA: `markets/xa/...`). Any other name,
 #   another market's or a cell-wide secret (the database's, the signing keys'), is refused with 422
@@ -1414,16 +1422,15 @@ paths:
         `adapter_kind_mismatch`, `unknown_gateway` (a route naming no gateway of the section),
         `duplicate_code`, `currency_mismatch` (an amount not in the market's currency),
         `rounding_not_aligned`, `language_not_enabled` (a text in a language the market does not
-        have), `invalid_rule` (a holiday rule naming no day), `overlapping_hours`, `not_supported`
-        (Q11), `fixed_when_live` and `fixed_when_issued` (Q3)). Missing translations and unset
-        secrets are not refused here: the Market Pack shows them. The section has at most one open
+        have), `invalid_rule` (a holiday rule naming no day), `overlapping_hours`, `rate_out_of_range`
+        and `rounding_required` (a tax), `secret_outside_market` and `looks_like_secret` (SECRETS),
+        `not_supported` (Q11), `fixed_when_live` and `fixed_when_issued` (Q3), and `invalid` for a
+        value of the wrong form or a list longer than its `maxItems`). Missing translations and
+        unset secrets are not refused here: the Market Pack shows them. The section has at most one open
         version: another is 409 `config-version-conflict`. Nothing changes until a version is
         published. Idempotency-Key required. Staff: `markets.manage-setup` and `markets.view-setup`
         in the market.
-        PROVISIONAL (P1.Y1-2a, fail closed): the content of `tax`, `invoice-numbering`, `payments`,
-        `payouts` and `messaging` is not validated yet, so a draft of those sections is refused with
-        422 `not_supported` at `/content/section` until their validation is built (P1.Y1-2b). A
-        `general` version keeps the market's name, currency, languages, default language and time
+        PROVISIONAL (P1.Y1-2a, fail closed): a `general` version keeps the market's name, currency, languages, default language and time
         zone as the market has them (422 `not_supported` at the field otherwise) until the market's
         record follows the `general` version in effect (Follow-ups); on a LIVE market a different
         `defaultCurrency` is 422 `fixed_when_live` (Q3, decided: the currency and the code never
@@ -3426,7 +3433,12 @@ components:
       type: string
       description: >-
         The code of an adapter of this cell (`listAdminIntegrationAdapters`), for example the fake
-        gateway's `fake`. A code no adapter of this cell has is 422 `unknown_adapter`.
+        gateway's `fake`. A code no adapter of this cell has is 422 `unknown_adapter`; an adapter of
+        another kind (a messaging adapter as a gateway, or one that does not send on the sender's
+        channel) is 422 `adapter_kind_mismatch`. PROVISIONAL (P1.Y1-2b): the cell's adapters are
+        listed in its configuration until billing, the ledger and communications report them
+        through the SPI (Follow-ups); staging and production list none yet, so no section there
+        can name an adapter (fail closed).
       pattern: '^[a-z0-9][a-z0-9-]{0,39}$'
       example: fake
     SettingCode:
@@ -3914,7 +3926,9 @@ components:
         `homeservice.ledger.markets.*.withholdingRate` and `.withholdingRounding`). `roundingMode`
         rounds the tax amount to the currency's minor unit; it is required for PROVIDER_PAYOUTS (422
         `rounding_required`), and for CUSTOMER_CHARGES pricing's TAX rule rounds (Q6). No default
-        mode (AGENTS.md). Pricing's TAX rule names a tax by `code` (Follow-ups).
+        mode (AGENTS.md). `includedInPrice` true on a PROVIDER_PAYOUTS tax is 422 `invalid`. The
+        rates are the market's configuration (D6: configurable per country), never a rule of the
+        backend, which checks only their form. Pricing's TAX rule names a tax by `code` (Follow-ups).
       required: [code, kind, names, ratePercent, appliesTo, includedInPrice, active]
       additionalProperties: false
       properties:
@@ -3929,7 +3943,8 @@ components:
           $ref: '#/components/schemas/AdminMarketTexts'
         ratePercent:
           type: string
-          pattern: '^[0-9]{1,3}(\.[0-9]{1,4})?$'
+          description: A decimal with no leading zero, for example `15` or `0.5`, never `015`.
+          pattern: '^(0|[1-9][0-9]{0,2})(\.[0-9]{1,4})?$'
         appliesTo:
           type: string
           enum: [CUSTOMER_CHARGES, PROVIDER_PAYOUTS]
@@ -3957,6 +3972,7 @@ components:
         taxRegistrationNumber:
           type: string
           maxLength: 40
+          pattern: '^[A-Za-z0-9][A-Za-z0-9 ./-]{0,39}$'
     TaxSettingsContent:
       type: object
       description: >-
@@ -3976,6 +3992,8 @@ components:
           $ref: '#/components/schemas/TaxSeller'
         taxes:
           type: array
+          description: At most 20 (an API limit, ILLUSTRATIVE); codes unique (422 `duplicate_code`).
+          maxItems: 20
           items:
             $ref: '#/components/schemas/AdminTax'
     AdminNumberSeries:
@@ -3986,6 +4004,10 @@ components:
         billing does on main; a placeholder, the gap rules are Q7).
         `firstNumber` is where a new series starts and is fixed once a document of the series is
         issued (422 `fixed_when_issued`); billing keeps the counters, which never move back.
+        PROVISIONAL (P1.Y1-2b): billing still numbers from its own series and does not read this
+        section yet, so `fixed_when_issued` is checked once it does (Follow-ups). A number has at most
+        billing's 32 characters: the prefix (at most 16) and at least `minimumDigits` digits, from a
+        `firstNumber` of at most 999999999999.
       required: [series, prefix, minimumDigits, firstNumber]
       additionalProperties: false
       properties:
@@ -4002,12 +4024,15 @@ components:
         firstNumber:
           type: integer
           minimum: 1
+          maximum: 999999999999
     InvoiceNumberingSettingsContent:
       type: object
       description: >-
-        The `invoice-numbering` section: exactly one INVOICE and one CREDIT_NOTE series. A new version
-        changes the format of documents issued after its `effectiveFrom`; issued numbers are never
-        renumbered. `illustrative` is true until D6 confirms the format.
+        The `invoice-numbering` section: exactly one INVOICE and one CREDIT_NOTE series (422
+        `duplicate_code` at the second of a kind). The two prefixes never give the same number: the
+        longer is not the shorter followed by digits only (422 `duplicate_code` at
+        `/content/series/1/prefix`). A new version changes the format of documents issued after its
+        `effectiveFrom`; issued numbers are never renumbered. `illustrative` is true until D6 confirms the format.
       required: [section, illustrative, series]
       additionalProperties: false
       properties:
@@ -4097,9 +4122,14 @@ components:
       description: >-
         A payment method of the market (Design §10.2, §10.3, §10.5), as billing's `PaymentMethod`
         shows it to customers, plus `enabled` and its `routes` in failover order (Q11: the first
-        route whose gateway is enabled and available is used). Amounts are in the market's currency
-        with its exact decimals (422 `currency_mismatch`). Checkout renders whatever methods this
-        returns, in this order; nothing hardcodes a list (§10.3).
+        route whose gateway is enabled and available is used). Amounts are greater than 0, in the
+        market's currency (422 `currency_mismatch`) with exactly its decimals and no leading zero
+        (422 `invalid`), and the
+        minimum is not above the maximum (422 `invalid` at `maximumAmount`). As billing needs them:
+        at least one name, and `customerActionTimeoutSeconds` for APPROVE_ON_PHONE methods only (422
+        `invalid`). Codes unique in the section, and each route's gateway once (422
+        `duplicate_code`). Checkout renders whatever methods this returns, in this order; nothing
+        hardcodes a list (§10.3).
       required: [code, enabled, group, names, customerAction, requiresPhoneNumber, routes]
       additionalProperties: false
       properties:
@@ -4114,6 +4144,14 @@ components:
         iconUrl:
           type: string
           format: uri
+          maxLength: 2000
+          description: >-
+            An absolute `https` URL with a host and no user info, query or fragment (422 `invalid`
+            otherwise: keys leak there, for example `?key=`). Its host and path are checked for
+            secret-looking runs like every other string (`looks_like_secret`), strictly: a
+            content-hashed file name such as `wallet.3f9a2b7c1d4e5f6a7b8c9d0e.svg` is refused too,
+            so use a short hash. Clients load it; no server fetches it. A server that ever does
+            needs an SSRF check first.
         customerAction:
           $ref: './billing.yaml#/components/schemas/PaymentCustomerAction'
         requiresPhoneNumber:
@@ -4121,7 +4159,7 @@ components:
         customerActionTimeoutSeconds:
           type: integer
           minimum: 1
-          description: For APPROVE_ON_PHONE methods.
+          description: Required for APPROVE_ON_PHONE methods, absent for the others.
         minimumAmount:
           $ref: './shared.yaml#/components/schemas/MoneyAmount'
         maximumAmount:
@@ -4129,6 +4167,7 @@ components:
         routes:
           type: array
           minItems: 1
+          maxItems: 10
           items:
             $ref: '#/components/schemas/AdminPaymentRoute'
     PaymentsSettingsContent:
@@ -4136,8 +4175,10 @@ components:
       description: >-
         The `payments` section (Design §10.2, §13.1 "Payment gateways, methods, routing"):
         gateways, methods in display order with their routing, and whether gateway fees are absorbed
-        or passed on. PASSED_ON is refused with 422 `not_supported` until the fee rule is decided
-        (Q11).
+        or passed on. Fees are absorbed (checkout Q5, accepted), so PASSED_ON is refused with 422
+        `not_supported` (Q11). Gateways name this cell's PAYMENT_GATEWAY adapters (D14: an
+        international gateway is one more gateway here). At most 20 gateways and 50 methods (API
+        limits, ILLUSTRATIVE); gateway codes unique (422 `duplicate_code`).
       required: [section, feeTreatment, gateways, methods]
       additionalProperties: false
       properties:
@@ -4149,17 +4190,21 @@ components:
           enum: [ABSORBED, PASSED_ON]
         gateways:
           type: array
+          maxItems: 20
           items:
             $ref: '#/components/schemas/AdminPaymentGateway'
         methods:
           type: array
+          maxItems: 50
           items:
             $ref: '#/components/schemas/AdminPaymentMethodSetting'
     AdminPayoutChannel:
       type: object
       description: >-
-        A payout channel (Design §10.8, §13.1): how provider payouts are paid. A BANK_FILE channel
-        may have no credentials (the file is uploaded to the bank by finance).
+        A payout channel (Design §10.8, §13.1): how provider payouts are paid, through one of this
+        cell's PAYOUT_CHANNEL adapters. A BANK_FILE channel may have no credentials (the file is
+        uploaded to the bank by finance); any other kind needs them (422 `invalid` at
+        `credentials`). Codes unique in the section (422 `duplicate_code`).
       required: [code, kind, names, adapter, enabled]
       additionalProperties: false
       properties:
@@ -4178,7 +4223,9 @@ components:
           $ref: '#/components/schemas/SecretReference'
     PayoutsSettingsContent:
       type: object
-      description: The `payouts` section. Payout schedules and limits are the ledger's (P1.F).
+      description: >-
+        The `payouts` section. Payout schedules and limits are the ledger's (P1.F). At most 20
+        channels (an API limit, ILLUSTRATIVE).
       required: [section, channels]
       additionalProperties: false
       properties:
@@ -4187,6 +4234,7 @@ components:
           enum: [payouts]
         channels:
           type: array
+          maxItems: 20
           items:
             $ref: '#/components/schemas/AdminPayoutChannel'
     AdminMessagingSender:
@@ -4194,8 +4242,10 @@ components:
       description: >-
         A messaging sender (Design §11, §13.4 item 8): the channel, the cell's adapter, the public
         sender identity (an SMS sender ID, a WhatsApp business number, an email sender address: the
-        business's, never a person's) and references to the provider's credentials. At most one
-        enabled sender per channel (placeholder, Q16).
+        business's, never a person's) and references to the provider's credentials. The adapter is
+        one of this cell's MESSAGING adapters that sends on the channel. At most one enabled sender
+        per channel (Q16, accepted; 422 `duplicate_code` at the second one's `channel`), with no
+        failover between providers.
       required: [channel, adapter, enabled, credentials]
       additionalProperties: false
       properties:
@@ -4207,13 +4257,21 @@ components:
         senderId:
           type: string
           maxLength: 100
+          description: >-
+            In the channel's form (422 `invalid` otherwise): SMS an international number (`+` and 7
+            to 15 digits), a short code (3 to 8 digits) or an alphanumeric ID of at most 11 letters,
+            digits and spaces, with a letter and no leading or trailing space; WHATSAPP an international number; EMAIL an address; TELEGRAM a bot
+            name (`@` optional, 5 to 32 characters); PUSH the app's sender ID (letters, digits,
+            `.`, `_`, `:` and `-`).
         enabled:
           type: boolean
         credentials:
           $ref: '#/components/schemas/SecretReference'
     MessagingSettingsContent:
       type: object
-      description: The `messaging` section. Templates are communications' (P0.14).
+      description: >-
+        The `messaging` section. Templates are communications' (P0.14). At most 20 senders (an API
+        limit, ILLUSTRATIVE).
       required: [section, senders]
       additionalProperties: false
       properties:
@@ -4222,6 +4280,7 @@ components:
           enum: [messaging]
         senders:
           type: array
+          maxItems: 20
           items:
             $ref: '#/components/schemas/AdminMessagingSender'
     ModuleSettingsContent:
