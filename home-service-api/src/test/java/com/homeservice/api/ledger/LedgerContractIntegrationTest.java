@@ -4,6 +4,8 @@ import static com.homeservice.api.ledger.LedgerTestSupport.ETHIOPIA;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -36,11 +38,16 @@ import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.OpenApiContract;
 import com.homeservice.api.administration.AuditEntry;
 import com.homeservice.api.administration.AuditLog;
+import com.homeservice.api.administration.StatusHistory;
 import com.homeservice.api.identity.IdentityApi;
 import com.homeservice.api.identity.IdentityTestData;
 import com.homeservice.api.ledger.payrules.PayRuleType;
+import com.homeservice.api.ledger.persistence.EarningHoldJdbcRepository;
+import com.homeservice.api.ledger.persistence.EarningJdbcRepository;
+import com.homeservice.api.ledger.persistence.LedgerJdbcRepository;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.time.TestClock;
@@ -257,6 +264,46 @@ class LedgerContractIntegrationTest {
 		call(HttpMethod.GET, STATEMENT, "/api/v1/admin/providers/" + UuidV7.next() + "/pay-statements/2029-02-01", null,
 				staff, 404);
 		call(HttpMethod.GET, STATEMENTS, admin, null, token, 403);
+	}
+
+	/**
+	 * A market with a withholding rate (a test value, not a business rule), through a service built
+	 * directly with that setting: a reversal's line is minus the net pay and gives the withholding
+	 * back (minus the withheld amount), so the statement's net is zero.
+	 */
+	@Test
+	void aStatementWithWithholdingShowsAReversalAsMinusTheNet() {
+		LedgerProperties withholding = new LedgerProperties(Map.of(ETHIOPIA,
+				new LedgerProperties.Market(new BigDecimal("0.02"), RoundingMode.HALF_UP, null, null)));
+		EarningsService service = new EarningsService(this.context.getBean(EarningJdbcRepository.class),
+				this.context.getBean(EarningHoldJdbcRepository.class), this.context.getBean(LedgerJdbcRepository.class),
+				this.context.getBean(LedgerPoster.class), withholding, this.context.getBean(CurrencyDefinitions.class),
+				this.context.getBean(StatusHistory.class), this.auditLog, this.timers, this.context, this.clock);
+		UUID provider = provider();
+		this.clock.fixAt(FEBRUARY);
+		EarningView earning = LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
+				() -> service.recordEarning(new NewEarning("test:" + UuidV7.next(), provider,
+						LedgerReference.of("assignment.assignment", UuidV7.next()), "pay-rule-v1",
+						Money.of("1000.00", "ETB"), FEBRUARY), Actor.system("test-pay-rules"), "test"));
+		assertThat(earning.withheld()).isEqualTo(Money.of("20.00", "ETB"));
+		this.clock.fixAt(FEBRUARY.plus(Duration.ofHours(1)));
+		LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA, () -> service.apply(earning.id(),
+				EarningEvent.REVERSE, Actor.system("test-dispute-settlement"), "test", "Test reversal"));
+		this.clock.fixAt(NOW);
+
+		Map<String, Object> statement = call(HttpMethod.GET, STATEMENT,
+				"/api/v1/admin/providers/" + provider + "/pay-statements/2029-02-01", null, staffToken(this.viewer), 200);
+
+		assertThat(statement).containsEntry("totals", Map.of("gross", etb("1000.00"), "withheld", etb("20.00"),
+				"reversed", etb("-980.00"), "tips", etb("0.00"), "net", etb("0.00")));
+		assertThat((List<?>) statement.get("lines")).extracting(line -> map(line).get("kind"))
+			.containsExactly("EARNING", "EARNING_REVERSED");
+		assertThat(map(((List<?>) statement.get("lines")).get(0))).containsEntry("amount", etb("980.00"))
+			.containsEntry("gross", etb("1000.00"))
+			.containsEntry("withheld", etb("20.00"));
+		assertThat(map(((List<?>) statement.get("lines")).get(1))).containsEntry("amount", etb("-980.00"))
+			.containsEntry("withheld", etb("-20.00"))
+			.doesNotContainKey("gross");
 	}
 
 	// --- Staff: the hold, its release, and the reversal with a second approver ---

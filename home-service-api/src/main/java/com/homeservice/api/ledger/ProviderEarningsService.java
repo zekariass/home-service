@@ -7,9 +7,10 @@ import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
-import java.util.TreeMap;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -165,25 +166,30 @@ public class ProviderEarningsService {
 		return balances;
 	}
 
+	/**
+	 * One page of statements, newest period first: the periods with at least one line are found
+	 * first, at most one more than the page, and only the page's periods' lines are read.
+	 */
 	private PayStatementPage statements(UUID marketId, UUID providerId, @Nullable LocalDate before, int limit) {
 		Periods periods = periods();
-		// Newest first; every period with at least one line.
-		TreeMap<LocalDate, List<PayStatementLineView>> byPeriod = new TreeMap<>(java.util.Comparator.reverseOrder());
-		for (PayStatementLineView line : lines(marketId, providerId, periods.currency(), null, null)) {
+		Instant beforeAt = (before != null) ? periods.start(before) : null;
+		List<LocalDate> starts = switch (periods.period()) {
+			case CALENDAR_MONTH -> this.earnings.monthsWithLines(marketId, providerId, periods.currency(),
+					periods.zone(), beforeAt, limit + 1);
+		};
+		if (starts.isEmpty()) {
+			return new PayStatementPage(List.of(), null);
+		}
+		List<LocalDate> page = starts.subList(0, Math.min(limit, starts.size()));
+		Map<LocalDate, List<PayStatementLineView>> byPeriod = new HashMap<>();
+		for (PayStatementLineView line : lines(marketId, providerId, periods.currency(), periods.start(page.getLast()),
+				periods.start(periods.next(page.getFirst())))) {
 			byPeriod.computeIfAbsent(periods.startOf(line.recordedAt()), start -> new ArrayList<>()).add(line);
 		}
-		List<PayStatementView> items = new ArrayList<>();
-		String nextCursor = null;
-		for (var period : byPeriod.entrySet()) {
-			if (before != null && !period.getKey().isBefore(before)) {
-				continue;
-			}
-			if (items.size() == limit) {
-				nextCursor = EarningCursor.encode(items.getLast().periodStart().toString());
-				break;
-			}
-			items.add(statement(periods, period.getKey(), period.getValue()));
-		}
+		List<PayStatementView> items = page.stream()
+			.map(start -> statement(periods, start, byPeriod.getOrDefault(start, List.of())))
+			.toList();
+		String nextCursor = (starts.size() > limit) ? EarningCursor.encode(page.getLast().toString()) : null;
 		return new PayStatementPage(items, nextCursor);
 	}
 

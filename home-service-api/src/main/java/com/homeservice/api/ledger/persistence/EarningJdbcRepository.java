@@ -11,6 +11,8 @@ import java.math.RoundingMode;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -58,6 +60,9 @@ public class EarningJdbcRepository {
 			            and r.status = 'PENDING_APPROVAL') as reversal_waiting""";
 
 	private static final String FROM = " from ledger_earnings le join currencies c on c.code = le.currency";
+
+	/** The start of a locking statement: the earnings' IDs only ({@link #lock}). */
+	private static final String LOCK = "select le.id from ledger_earnings le where le.market_id = :marketId";
 
 	private final JdbcClient jdbc;
 
@@ -113,13 +118,22 @@ public class EarningJdbcRepository {
 	 * The earning, locked until the transaction ends, so concurrent transitions of one earning run
 	 * one after the other and the second sees the first's status. Only the earning's row is locked,
 	 * not its currency's.
+	 * <p>
+	 * <b>Lock first, then read.</b> The lock statement returns only the ID, and the earning is read
+	 * in a new statement after the lock is granted. In READ COMMITTED, a statement that waited for
+	 * the lock re-reads only the locked row; subqueries in it (whether the earning is held, whether a
+	 * reversal waits) would still see the snapshot taken before the lock holder committed, and miss a
+	 * hold placed meanwhile. Every writer of holds and reversal requests takes this lock first
+	 * ({@code EarningsService}, {@code EarningAdminService}), so the read after it is exact.
 	 */
 	public Optional<EarningView> lock(UUID marketId, UUID id) {
-		return this.jdbc.sql(SELECT + FROM + " where le.market_id = :marketId and le.id = :id for update of le")
+		boolean locked = !this.jdbc.sql(LOCK + " and le.id = :id for update")
 			.param("marketId", marketId)
 			.param("id", id)
-			.query((rs, rowNum) -> earning(rs))
-			.optional();
+			.query(UUID.class)
+			.list()
+			.isEmpty();
+		return locked ? find(marketId, id) : Optional.empty();
 	}
 
 	/**
@@ -127,33 +141,46 @@ public class EarningJdbcRepository {
 	 * none). For the release timer, which retries later rather than wait.
 	 */
 	public Optional<EarningView> tryLock(UUID marketId, UUID id) {
-		return this.jdbc
-			.sql(SELECT + FROM + " where le.market_id = :marketId and le.id = :id for update of le skip locked")
+		boolean locked = !this.jdbc.sql(LOCK + " and le.id = :id for update skip locked")
 			.param("marketId", marketId)
 			.param("id", id)
-			.query((rs, rowNum) -> earning(rs))
-			.optional();
+			.query(UUID.class)
+			.list()
+			.isEmpty();
+		return locked ? find(marketId, id) : Optional.empty();
 	}
 
-	/** The earnings of a visit, locked in ascending ID order (the ledger's lock order). */
+	/** The earnings of a visit, locked in ascending ID order (the ledger's lock order), then read ({@link #lock}). */
 	public List<EarningView> lockByOccurrence(UUID marketId, UUID occurrenceId) {
-		return this.jdbc.sql(SELECT + FROM
-				+ " where le.market_id = :marketId and le.occurrence_id = :occurrenceId order by le.id for update of le")
+		List<UUID> locked = this.jdbc.sql(LOCK + " and le.occurrence_id = :occurrenceId order by le.id for update")
 			.param("marketId", marketId)
 			.param("occurrenceId", occurrenceId)
-			.query((rs, rowNum) -> earning(rs))
+			.query(UUID.class)
 			.list();
+		return findAll(marketId, locked);
 	}
 
-	/** These earnings, locked in ascending ID order (the ledger's lock order). */
+	/** These earnings, locked in ascending ID order (the ledger's lock order), then read ({@link #lock}). */
 	public List<EarningView> lockAll(UUID marketId, Collection<UUID> ids) {
 		if (ids.isEmpty()) {
 			return List.of();
 		}
-		return this.jdbc
-			.sql(SELECT + FROM + " where le.market_id = :marketId and le.id in (:ids) order by le.id for update of le")
+		List<UUID> locked = this.jdbc.sql(LOCK + " and le.id in (:ids) order by le.id for update")
 			.param("marketId", marketId)
 			.param("ids", List.copyOf(ids))
+			.query(UUID.class)
+			.list();
+		return findAll(marketId, locked);
+	}
+
+	/** These earnings, in ascending ID order, read in a statement of their own. */
+	private List<EarningView> findAll(UUID marketId, List<UUID> ids) {
+		if (ids.isEmpty()) {
+			return List.of();
+		}
+		return this.jdbc.sql(SELECT + FROM + " where le.market_id = :marketId and le.id in (:ids) order by le.id")
+			.param("marketId", marketId)
+			.param("ids", ids)
 			.query((rs, rowNum) -> earning(rs))
 			.list();
 	}
@@ -302,6 +329,46 @@ public class EarningJdbcRepository {
 			.params(params)
 			.query((rs, rowNum) -> new EarningPosting(string(rs, "posting_rule").equals("earning-reversed"),
 					instant(rs, "posted_at"), uuid(rs, "transaction_id"), earning(rs)))
+			.list();
+	}
+
+	/**
+	 * The calendar months in {@code zone} (their first days, newest first) in which the ledger
+	 * posted at least one line of the provider's pay statement in one currency: an accrual or
+	 * reversal of their earnings ({@link #postings}) or a tip ({@link #tips}), posted before
+	 * {@code before} if given; at most {@code limit}.
+	 * @param zone an IANA time zone (markets store one)
+	 */
+	public List<LocalDate> monthsWithLines(UUID marketId, UUID providerId, String currency, ZoneId zone,
+			@Nullable Instant before, int limit) {
+		String beforeCondition = (before != null) ? " and t.posted_at < :before" : "";
+		Map<String, Object> params = new LinkedHashMap<>();
+		params.put("marketId", marketId);
+		params.put("providerId", providerId);
+		params.put("currency", currency);
+		params.put("zone", zone.getId());
+		params.put("limit", limit);
+		if (before != null) {
+			params.put("before", utc(before));
+		}
+		return this.jdbc.sql("""
+				select period_start from (
+				  select cast(date_trunc('month', t.posted_at at time zone :zone) as date) as period_start
+				  from ledger_transactions t
+				  join ledger_earnings le on le.id = t.earning_id and le.market_id = t.market_id
+				  where t.market_id = :marketId and le.provider_id = :providerId and le.currency = :currency
+				    and t.posting_rule in ('earning-accrued', 'earning-reversed')%1$s
+				  union
+				  select cast(date_trunc('month', t.posted_at at time zone :zone) as date)
+				  from ledger_transactions t
+				  join ledger_entries e on e.transaction_id = t.id and e.market_id = t.market_id
+				  join ledger_accounts a on a.id = e.account_id and a.market_id = e.market_id
+				  where t.market_id = :marketId and t.posting_rule = 'tip-received' and e.side = 'CREDIT'
+				    and a.account_type = 'TIPS_PAYABLE' and a.holder_id = :providerId and a.currency = :currency%1$s
+				) periods
+				order by period_start desc limit :limit""".formatted(beforeCondition))
+			.params(params)
+			.query(LocalDate.class)
 			.list();
 	}
 

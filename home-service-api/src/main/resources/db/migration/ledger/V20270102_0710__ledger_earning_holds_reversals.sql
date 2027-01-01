@@ -23,6 +23,11 @@
 --                             never the maker. One request waits per earning at a time.
 -- The free text (a hold's reason and release note, a reversal's reason and decision note) stays on
 -- these rows: the audit log and the status history record IDs and codes only.
+--
+-- Release timers. From P1.F1 on, recording an earning schedules its release timer (shared_timer,
+-- action ledger.earning.release). Earnings recorded before this migration have none, and this
+-- migration adds none: there is no such data yet (no earning is recorded outside tests before
+-- P1.F1). Releasing a hold on one before its available_at schedules it then.
 
 ALTER TABLE ledger_earnings
     ADD COLUMN occurrence_id     uuid,

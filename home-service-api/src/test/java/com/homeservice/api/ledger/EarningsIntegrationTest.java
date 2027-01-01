@@ -49,6 +49,7 @@ import com.homeservice.api.shared.market.MarketScopeRequiredException;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.statemachine.Actor;
+import com.homeservice.api.shared.statemachine.ActorType;
 import com.homeservice.api.shared.statemachine.TransitionRejectedException;
 import com.homeservice.api.shared.statemachine.TransitionTableTestFactory;
 import com.homeservice.api.shared.time.TestClock;
@@ -68,6 +69,9 @@ class EarningsIntegrationTest {
 	private static final Actor PAYOUT_JOB = Actor.system("payout-batch");
 
 	private static final Actor FINANCE = Actor.staff("staff-finance-1");
+
+	/** A system reversal (another module's, through the published service): the only kind apply takes. */
+	private static final Actor DISPUTES = Actor.system("test-dispute-settlement");
 
 	private static final String SOURCE = "test-suite";
 
@@ -142,7 +146,13 @@ class EarningsIntegrationTest {
 				this.clock.fixAt(context.now());
 				EarningTransitionOutcome outcome;
 				try {
-					outcome = inEthiopia(() -> this.earnings.apply(earning.id(), event, actor, SOURCE, context.reason()));
+					outcome = (event == EarningEvent.REVERSE && actor.type() == ActorType.STAFF)
+							// A staff reversal goes through the maker-checker path, never apply: its transition.
+							? LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
+									() -> this.earnings.transition(ETHIOPIA,
+											this.earningRepository.lock(ETHIOPIA, earning.id()).orElseThrow(), event,
+											actor, SOURCE, context.reason(), Map.of()))
+							: inEthiopia(() -> this.earnings.apply(earning.id(), event, actor, SOURCE, context.reason()));
 				}
 				catch (TransitionRejectedException rejected) {
 					assertThat(postings(earning.id())).as("postings after a rejected transition").hasSize(postingsBefore);
@@ -270,7 +280,7 @@ class EarningsIntegrationTest {
 		EarningView earning = record(provider, "600.00");
 		apply(earning, EarningEvent.RELEASE, PAYOUT_JOB, null);
 
-		EarningTransitionOutcome reversed = apply(earning, EarningEvent.REVERSE, FINANCE, "Dispute upheld (test)");
+		EarningTransitionOutcome reversed = apply(earning, EarningEvent.REVERSE, DISPUTES, "Dispute upheld (test)");
 
 		assertThat(reversed.earning().status()).isEqualTo(EarningStatus.REVERSED);
 		assertThat(reversed.posting().postingRule()).isEqualTo("earning-reversed");
@@ -281,18 +291,32 @@ class EarningsIntegrationTest {
 		assertThat(timeline(earning.id()).getLast()).satisfies(entry -> {
 			assertThat(entry.newStatus()).isEqualTo("REVERSED");
 			assertThat(entry.reason()).isEqualTo("Dispute upheld (test)");
-			assertThat(entry.actor()).isEqualTo(FINANCE);
+			assertThat(entry.actor()).isEqualTo(DISPUTES);
 		});
 		List<AuditEntry> audit = inEthiopia(
 				() -> this.auditLog.entriesFor(ETHIOPIA, EarningTransitions.RECORD_TYPE, earning.id().toString()));
 		assertThat(audit).singleElement().satisfies(entry -> {
 			assertThat(entry.action()).isEqualTo("ledger.earning.reversed");
-			assertThat(entry.actor()).isEqualTo(FINANCE);
+			assertThat(entry.actor()).isEqualTo(DISPUTES);
 			// IDs and codes only (ledger.yaml, EVENTS AND AUDIT): never an amount or a reason's text.
 			assertThat(entry.details()).contains(reversed.posting().id().toString())
 				.doesNotContain("600")
 				.doesNotContain("Dispute upheld");
 		});
+	}
+
+	/** A staff reversal needs a second approver, so apply refuses it and writes nothing. */
+	@Test
+	void applyRefusesAStaffReversal() {
+		EarningView earning = record(UuidV7.next(), "90.00");
+		int postingsBefore = postings(earning.id()).size();
+
+		assertThatExceptionOfType(IllegalArgumentException.class)
+			.isThrownBy(() -> apply(earning, EarningEvent.REVERSE, FINANCE, "Dispute upheld (test)"))
+			.withMessageContaining("second approver");
+
+		assertThat(statusOf(earning.id())).isEqualTo(EarningStatus.PENDING);
+		assertThat(postings(earning.id())).hasSize(postingsBefore);
 	}
 
 	@Test
@@ -511,7 +535,7 @@ class EarningsIntegrationTest {
 		LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
 				() -> service.apply(earning.id(), EarningEvent.RELEASE, PAYOUT_JOB, SOURCE, null));
 		EarningTransitionOutcome reversed = LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
-				() -> service.apply(earning.id(), EarningEvent.REVERSE, FINANCE, SOURCE, "Dispute upheld (test)"));
+				() -> service.apply(earning.id(), EarningEvent.REVERSE, DISPUTES, SOURCE, "Dispute upheld (test)"));
 
 		assertThat(reversed.posting().lines()).containsExactly(
 				PostingLine.debit(LedgerAccount.provider(PROVIDER_PAYABLES_AVAILABLE, provider, "ETB"), etb("980.00")),
@@ -602,7 +626,7 @@ class EarningsIntegrationTest {
 			case REVERSED -> List.of(EarningEvent.REVERSE);
 		};
 		for (EarningEvent event : path) {
-			apply(earning, event, FINANCE, EarningTransitionsTests.REASON);
+			apply(earning, event, (event == EarningEvent.REVERSE) ? DISPUTES : FINANCE, EarningTransitionsTests.REASON);
 		}
 		assertThat(statusOf(earning.id())).isEqualTo(state);
 		return earning;

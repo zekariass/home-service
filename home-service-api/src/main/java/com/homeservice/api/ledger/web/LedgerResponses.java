@@ -83,6 +83,10 @@ final class LedgerResponses {
 
 	// Providers
 
+	// OPEN-QUESTION: (P1.F0-C, ledger.yaml Q7) what a provider sees of a hold or a reversal.
+	// Placeholder: only onHold and, for a reversed earning, reversedAt; never the staff reason or the
+	// record that holds it (they may hold a customer's complaint).
+
 	/** ledger.yaml MyEarningSummary. */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record MyEarningSummaryResponse(UUID id, EarningReferenceResponse reference, @Nullable UUID occurrenceId,

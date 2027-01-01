@@ -30,9 +30,12 @@ import com.homeservice.api.shared.money.CurrencyDefinition;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.statemachine.Actor;
+import com.homeservice.api.shared.statemachine.ActorType;
 import com.homeservice.api.shared.statemachine.SideEffect;
 import com.homeservice.api.shared.statemachine.TransitionResult;
+import com.homeservice.api.shared.timers.Timer;
 import com.homeservice.api.shared.timers.TimerRequest;
+import com.homeservice.api.shared.timers.TimerStatus;
 import com.homeservice.api.shared.timers.TimerTarget;
 import com.homeservice.api.shared.timers.Timers;
 
@@ -50,6 +53,12 @@ import com.homeservice.api.shared.timers.Timers;
  * hold or a waiting reversal request stops it. Whenever the last thing stopping a PENDING earning
  * ends after {@code availableAt}, the earning is released in that same transaction
  * ({@link #releaseIfDue}); before it, the timer releases it as usual.
+ * <p>
+ * OPEN-QUESTION: (P1.F0-C, ledger.yaml Q2) whether a missing customer confirmation, or an issue
+ * the customer reports, should start the window later or hold the earning, and whether a
+ * late-cancellation share's window should start at the visit's scheduled time instead.
+ * Placeholder: no; only the holds stop an earning, and the window starts at the
+ * {@code workCompletedAt} the caller gives (for a share, when it is recorded).
  * <p>
  * <b>Holds by record</b> ({@link #holdForRecord}, {@link #releaseRecordHold}): another module's
  * record (support's open guarantee claim, fulfilment's check-in awaiting verification) holds the
@@ -161,10 +170,34 @@ public class EarningsService {
 				EarningStatus.PENDING, RECORD_EVENT, actor, source, null, now));
 		EarningView recorded = requireEarning(marketId, id);
 		this.poster.post(PostingRules.earningAccrued(recorded), actor, null);
-		// The due time is the stored availableAt, so a repeat of this key asks for the same timer.
-		this.timers.schedule(TimerRequest.of(TimerTarget.of(EarningTransitions.RECORD_TYPE, id), RELEASE_ACTION,
-				recorded.availableAt()).withIdempotencyKey(RELEASE_ACTION + ":" + id));
+		this.timers.schedule(releaseTimer(recorded));
 		return recorded;
+	}
+
+	/**
+	 * Why {@link #recordEarning} would refuse this earning, found without recording anything and
+	 * without throwing: a caller that records several earnings in one transaction (a visit's
+	 * assignments) asks first and records the others, because a refusal thrown by
+	 * {@link #recordEarning} marks the caller's whole transaction for rollback.
+	 * @return the refusal, or empty if {@link #recordEarning} would record it or return the earning
+	 * already recorded with its source key
+	 */
+	@Transactional(readOnly = true)
+	public Optional<EarningRefusal> refusalOf(NewEarning earning) {
+		Objects.requireNonNull(earning, "earning");
+		UUID marketId = MarketScope.require();
+		CurrencyDefinition currency = this.currencies.require(earning.gross().currency());
+		if (!earning.gross().isAlignedTo(currency)
+				|| earning.payLines().stream().anyMatch(line -> !line.amount().isAlignedTo(currency))) {
+			return Optional.of(EarningRefusal.AMOUNT_NOT_ALIGNED);
+		}
+		Money withheld = this.properties.policyFor(marketId).withholdingOn(earning.gross(), currency);
+		if (!earning.gross().minus(withheld).isPositive()) {
+			return Optional.of(EarningRefusal.NET_NOT_POSITIVE);
+		}
+		return this.earnings.findBySourceKey(marketId, earning.sourceKey())
+			.filter(existing -> !existing.matches(earning))
+			.map(existing -> EarningRefusal.IDEMPOTENCY_CONFLICT);
 	}
 
 	/**
@@ -180,17 +213,26 @@ public class EarningsService {
 	 * if it has come back, for example ADD_TO_PAYOUT after a failed payout). Event consumers wrap
 	 * the call in {@code ProcessedEvents.processOnce} (shared events, P0.10) with the event's ID,
 	 * or treat "already in the target state" as done.
+	 * <p>
+	 * <b>REVERSE only as SYSTEM.</b> A staff member's reversal needs a second approver
+	 * (maker-checker, ledger.yaml Q3), so it goes through {@link EarningAdminService} and never
+	 * through this method.
 	 * @param source the channel, in lower-case kebab case, for example {@code admin-console}
 	 * @param reason why, required for {@link EarningEvent#REVERSE} (never personal data)
 	 * @throws EarningNotFoundException if the market has no such earning
 	 * @throws com.homeservice.api.shared.statemachine.TransitionRejectedException if the table
 	 * refuses the event; nothing is written
+	 * @throws IllegalArgumentException for REVERSE by an actor other than SYSTEM; nothing is written
 	 */
 	@Transactional
 	public EarningTransitionOutcome apply(UUID earningId, EarningEvent event, Actor actor, String source,
 			@Nullable String reason) {
 		Objects.requireNonNull(event, "event");
 		Objects.requireNonNull(actor, "actor");
+		if (event == EarningEvent.REVERSE && actor.type() != ActorType.SYSTEM) {
+			throw new IllegalArgumentException("A " + actor.type() + " reversal needs a second approver: "
+					+ "it goes through EarningAdminService, not apply");
+		}
 		UUID marketId = MarketScope.require();
 		EarningView before = this.earnings.lock(marketId, earningId)
 			.orElseThrow(() -> new EarningNotFoundException(earningId));
@@ -279,7 +321,9 @@ public class EarningsService {
 	/**
 	 * The release timer's work, in the timer's transaction and market: releases the earning if it
 	 * is still PENDING, nothing holds it and its window has ended. It only try-locks the earning and
-	 * throws to be retried while a request holds it.
+	 * throws to be retried while a request holds it, and while the window has not ended (fired early,
+	 * for example by clock skew), held or not: a timer that finished early would leave the earning
+	 * without a release once its hold ends.
 	 */
 	void releaseOnTimer(UUID earningId) {
 		UUID marketId = MarketScope.require();
@@ -291,9 +335,8 @@ public class EarningsService {
 			return;
 		}
 		EarningView earning = locked.get();
-		if (earning.status() == EarningStatus.PENDING && !earning.held()
-				&& this.clock.instant().isBefore(earning.availableAt())) {
-			// Fired early by the engine's clock: retried until the window has ended.
+		if (earning.status() == EarningStatus.PENDING && this.clock.instant().isBefore(earning.availableAt())) {
+			// Fired early: retried until the window has ended.
 			throw new EarningReleaseBusyException(earningId);
 		}
 		releaseIfDue(marketId, earning, "ledger-timer");
@@ -301,16 +344,45 @@ public class EarningsService {
 
 	/**
 	 * Releases a locked earning (PENDING -release-> AVAILABLE, as {@link #RELEASER}) if it is
-	 * PENDING, nothing stops it and its {@code availableAt} has passed; otherwise does nothing.
+	 * PENDING, nothing stops it and its {@code availableAt} has passed. If nothing stops it but its
+	 * {@code availableAt} is still ahead, makes sure its release timer is scheduled
+	 * ({@link #keepReleaseTimer}). Otherwise does nothing.
 	 * @param earning the earning, locked and read under the lock
 	 * @return the earning after any release
 	 */
 	EarningView releaseIfDue(UUID marketId, EarningView earning, String source) {
-		if (earning.status() != EarningStatus.PENDING || earning.held()
-				|| this.clock.instant().isBefore(earning.availableAt())) {
+		if (earning.status() != EarningStatus.PENDING || earning.held()) {
+			return earning;
+		}
+		if (this.clock.instant().isBefore(earning.availableAt())) {
+			keepReleaseTimer(earning);
 			return earning;
 		}
 		return transition(marketId, earning, EarningEvent.RELEASE, RELEASER, source, null, Map.of()).earning();
+	}
+
+	/**
+	 * Makes sure a PENDING earning's release timer is scheduled for its {@code availableAt}: schedules
+	 * it if it has none (an earning recorded before release timers existed), and brings back one
+	 * that is DEAD (it failed on every attempt, for example while busy) or CANCELLED. A FIRED timer
+	 * ran at or after {@code availableAt} ({@link #releaseOnTimer} retries before it), so this is only
+	 * asked before it. Under the earning's lock; it never waits for a running handler, whose timer is
+	 * still SCHEDULED and is left alone.
+	 */
+	private void keepReleaseTimer(EarningView earning) {
+		Timer timer = this.timers.schedule(releaseTimer(earning));
+		if (timer.status() == TimerStatus.DEAD || timer.status() == TimerStatus.CANCELLED) {
+			this.timers.reschedule(timer.id(), earning.availableAt());
+		}
+	}
+
+	/**
+	 * The earning's release timer. The due time is the stored {@code availableAt}, so a repeat of its
+	 * key asks for the same timer.
+	 */
+	private static TimerRequest releaseTimer(EarningView earning) {
+		return TimerRequest.of(TimerTarget.of(EarningTransitions.RECORD_TYPE, earning.id()), RELEASE_ACTION,
+				earning.availableAt()).withIdempotencyKey(RELEASE_ACTION + ":" + earning.id());
 	}
 
 	/**

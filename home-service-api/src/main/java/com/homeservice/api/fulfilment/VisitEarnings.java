@@ -1,7 +1,9 @@
 package com.homeservice.api.fulfilment;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -11,11 +13,14 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.homeservice.api.fulfilment.persistence.CheckInEntity;
 import com.homeservice.api.fulfilment.persistence.CheckInRepository;
 import com.homeservice.api.fulfilment.persistence.VisitEntity;
 import com.homeservice.api.fulfilment.persistence.VisitRepository;
+import com.homeservice.api.ledger.EarningRefusal;
 import com.homeservice.api.ledger.EarningsService;
 import com.homeservice.api.ledger.LedgerReference;
 import com.homeservice.api.ledger.NewEarning;
@@ -37,6 +42,10 @@ import io.micrometer.core.instrument.MeterRegistry;
  * PENDING_VERIFICATION or REJECTED, the visit's earnings are held by the check-in
  * ({@link #CHECK_IN_REFERENCE}), and verifying it releases them ({@link StaffVisitService#decideCheckIn}).
  * <p>
+ * OPEN-QUESTION (fulfilment.yaml Q5): what happens to the earnings of a visit whose check-in is
+ * REJECTED. Placeholder: they stay held by the check-in, and staff cannot release that hold; the
+ * only way to settle them is a reversal (ledger.yaml REVERSAL).
+ * <p>
  * <b>Exactly once.</b> The listener records the event with {@code ProcessedEvents.processOnce}, and
  * each earning has the pay rules' source key, which the ledger records once.
  * <p>
@@ -50,6 +59,14 @@ import io.micrometer.core.instrument.MeterRegistry;
  * by it, is paid; an assignment whose pay is zero, has no rule or cannot be worked out is recorded
  * with no earning (fail closed), logged with IDs only and counted on {@link #UNPAID} for finance to
  * settle by hand.
+ * <p>
+ * <b>One refusal pays the others.</b> The ledger refuses an earning whose source key it recorded
+ * with other content, whose net pay after withholding is not positive, or whose amounts are finer
+ * than the currency. Each assignment's earning is checked first ({@link EarningsService#refusalOf}):
+ * a refused one is recorded as unpaid (outcome {@code LEDGER_<refusal>}), and the visit's other
+ * assignments are paid as usual. (A refusal thrown by {@code recordEarning} would mark the whole
+ * transaction for rollback, so nobody on the visit would be paid.) Each unpaid assignment is logged
+ * and counted once, after the transaction commits.
  * <p>
  * <b>Locks</b> (package documentation): the visit (V), then the ledger's earning rows (L).
  * <b>Market scope.</b> Works in the caller's market (the listener's).
@@ -74,6 +91,12 @@ class VisitEarnings {
 	 * increase: each is pay finance must check by hand.
 	 */
 	static final String UNPAID = "homeservice.fulfilment.visit-earnings.unpaid";
+
+	/** The unpaid outcome of pay the ledger cannot take as an earning (its lines do not add up, for example). */
+	static final String INVALID_EARNING = "INVALID_EARNING";
+
+	/** The start of an unpaid outcome the ledger refused, followed by the {@link EarningRefusal}. */
+	static final String LEDGER_REFUSED = "LEDGER_";
 
 	private final VisitRepository visits;
 
@@ -114,23 +137,55 @@ class VisitEarnings {
 		// (V) the visit, then the ledger's rows.
 		VisitEntity visit = this.steps.lockVisit(occurrenceId);
 		int recorded = 0;
+		Map<UUID, String> unpaid = new LinkedHashMap<>();
 		for (LateCancellationPay.Share share : pays) {
 			PayResult result = share.pay();
 			if (share.outcome() != LateCancellationPay.Outcome.PAYABLE || result == null) {
-				this.meters.ifAvailable(registry -> registry.counter(UNPAID, "outcome", share.outcome().name()).increment());
-				log.warn("Assignment {} of completed occurrence {} paid nothing: {}", share.assignmentId(), occurrenceId,
-						share.outcome());
+				unpaid.put(share.assignmentId(), share.outcome().name());
 				continue;
 			}
-			this.earnings.recordEarning(NewEarning.of(result, share.providerId(),
-					LedgerReference.of(ASSIGNMENT_REFERENCE, share.assignmentId()), completedAt.get()), SYSTEM, SOURCE);
+			NewEarning earning;
+			try {
+				// Not a transactional call: its refusal dooms nothing.
+				earning = NewEarning.of(result, share.providerId(),
+						LedgerReference.of(ASSIGNMENT_REFERENCE, share.assignmentId()), completedAt.get());
+			}
+			catch (IllegalArgumentException ex) {
+				unpaid.put(share.assignmentId(), INVALID_EARNING);
+				continue;
+			}
+			Optional<EarningRefusal> refusal = this.earnings.refusalOf(earning);
+			if (refusal.isPresent()) {
+				unpaid.put(share.assignmentId(), LEDGER_REFUSED + refusal.get().name());
+				continue;
+			}
+			this.earnings.recordEarning(earning, SYSTEM, SOURCE);
 			recorded++;
+		}
+		if (!unpaid.isEmpty()) {
+			// Once, after the commit: a rolled-back attempt counts nothing, and its redelivery counts.
+			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+
+				@Override
+				public void afterCommit() {
+					unpaid(occurrenceId, unpaid);
+				}
+
+			});
 		}
 		Optional<CheckInEntity> checkIn = this.checkIns.findByVisitId(visit.id());
 		if (recorded > 0 && checkIn.isPresent() && checkIn.get().getVerification() != CheckInVerification.VERIFIED) {
 			this.earnings.holdForRecord(occurrenceId, checkInReference(checkIn.get().id()), SYSTEM, SOURCE);
 		}
 		return recorded;
+	}
+
+	/** Logs and counts each unpaid assignment: IDs and the outcome only, never an amount or a name. */
+	private void unpaid(UUID occurrenceId, Map<UUID, String> unpaid) {
+		unpaid.forEach((assignmentId, outcome) -> {
+			this.meters.ifAvailable(registry -> registry.counter(UNPAID, "outcome", outcome).increment());
+			log.warn("Assignment {} of completed occurrence {} paid nothing: {}", assignmentId, occurrenceId, outcome);
+		});
 	}
 
 	static LedgerReference checkInReference(UUID checkInId) {
