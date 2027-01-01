@@ -33,7 +33,7 @@ export function TaskActions({
     <div className={requestStyles.buttonRow}>
       <details className={requestStyles.details}>
         <summary className="text-label-l">{t("complete.open")}</summary>
-        <ActionForm action={actions.complete} hidden={hidden}>
+        <ActionForm locale={locale} action={actions.complete} hidden={hidden}>
           {({ pending, outcome }) => {
             const errors = errorsAt(outcome, "/note");
             return (
@@ -67,7 +67,7 @@ export function TaskActions({
       </details>
       <details className={requestStyles.details}>
         <summary className="text-label-l">{t("reassign.open")}</summary>
-        <ActionForm action={actions.reassign} hidden={hidden}>
+        <ActionForm locale={locale} action={actions.reassign} hidden={hidden}>
           {({ pending, outcome }) => {
             const errors = errorsAt(outcome, "/ownerId");
             return (

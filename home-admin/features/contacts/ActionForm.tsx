@@ -6,7 +6,7 @@ import { createContext, startTransition, useActionState, useCallback, useContext
 import { Banner } from "@/features/catalogue/ui";
 import requestStyles from "@/features/requests/requests.module.css";
 
-import { IDLE, type ActionOutcome } from "./outcome";
+import { IDLE, planAttempt, retryOwed, type ActionOutcome, type Attempt } from "./outcome";
 import { ProblemBanner } from "./ui";
 
 export type ServerAction = (previous: ActionOutcome, formData: FormData) => Promise<ActionOutcome>;
@@ -48,19 +48,33 @@ function newKey(): string {
   return crypto.randomUUID();
 }
 
+/** The string values of a submitted form, without the fields an attempt itself adds. */
+function fieldsOf(formData: FormData): Attempt["fields"] {
+  return [...formData.entries()].flatMap(([name, value]) => (typeof value === "string" && name !== "idempotencyKey" && name !== "attemptedAt" ? [[name, value] as const] : []));
+}
+
+function formDataOf(attempt: Attempt): FormData {
+  const data = new FormData();
+  for (const [name, value] of attempt.fields) data.append(name, value);
+  data.set("idempotencyKey", attempt.key);
+  return data;
+}
+
 /**
  * A form that runs one of the screens' server actions, with the hidden fields (the record or task,
  * its lockVersion and the market the page was rendered for) and its fields, disabled while it runs.
  *
- * `idempotent`: the form sends an `idempotencyKey`. The key is made at the first submit and kept
- * for every retry until an attempt succeeds, so a retry after a lost answer or an error is the same
- * request to the API (communications.yaml RETRIES) and never logs a contact twice; the next submit
- * after a success gets a new key. The key is made in the browser at submit time, never rendered.
+ * `idempotent`: each submission is an attempt (outcome.ts `planAttempt`) with its own
+ * Idempotency-Key and `attemptedAt` (the browser's clock, from which "tomorrow" is counted), made
+ * in the browser at submit time, never rendered. While the last attempt is owed a retry
+ * (`retryOwed`: the API may not have run it) the fields are frozen and "Try again" repeats that
+ * attempt exactly, so a contact is never logged twice and a retry after midnight keeps its due
+ * time. Any final answer ends the attempt: the next submission is a new one with a new key.
  *
- * The typed values stay in the form after a refusal, so a retry sends the same thing; after a
- * success the form is cleared (`onDone`).
+ * The typed values stay in the form after a refusal; after a success the form is cleared (`onDone`).
  */
 export function ActionForm({
+  locale,
   action,
   hidden,
   idempotent = false,
@@ -68,6 +82,7 @@ export function ActionForm({
   className,
   children,
 }: {
+  locale: Locale;
   action: ServerAction;
   hidden: { readonly [name: string]: string | number };
   idempotent?: boolean;
@@ -76,37 +91,50 @@ export function ActionForm({
   children: (state: { pending: boolean; outcome: ActionOutcome }) => ReactNode;
 }) {
   const notify = useContext(NoticeContext);
-  const key = useRef<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
+  const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [outcome, dispatch, pending] = useActionState(async (previous: ActionOutcome, formData: FormData) => {
-    if (idempotent) {
-      key.current ??= newKey();
-      formData.set("idempotencyKey", key.current);
-    }
     const result = await action(previous, formData);
     if (result.status === "done") {
-      key.current = null;
       form.current?.reset();
       onDone?.();
     }
     if (result.status !== "idle") notify(result);
     return result;
   }, IDLE);
+  const frozen = idempotent && retryOwed(attempt, outcome);
   // Submitted by hand, not through `<form action>`, which would clear the fields after every
   // attempt, a refused one included.
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    startTransition(() => dispatch(data));
+    if (!idempotent) {
+      startTransition(() => dispatch(data));
+      return;
+    }
+    const next = planAttempt(attempt, outcome, () => [...fieldsOf(data), ["attemptedAt", String(Date.now())]], newKey);
+    setAttempt(next);
+    startTransition(() => dispatch(formDataOf(next)));
   }
+  const t = createTranslator(locale, "adminContacts");
   return (
     <form ref={form} className={className ?? requestStyles.form} onSubmit={submit}>
       {Object.entries(hidden).map(([name, value]) => (
         <input key={name} type="hidden" name={name} value={String(value)} />
       ))}
-      <fieldset disabled={pending} className={requestStyles.contents}>
-        {children({ pending, outcome })}
+      <fieldset disabled={pending || frozen} className={requestStyles.contents}>
+        {children({ pending: pending || frozen, outcome })}
       </fieldset>
+      {frozen ? (
+        <div className={requestStyles.form}>
+          <p className={`text-body-s ${requestStyles.secondary}`}>{t("retry.frozen")}</p>
+          <div>
+            <button type="submit" className={`text-label-l ${requestStyles.button}`} disabled={pending}>
+              {t("retry.button")}
+            </button>
+          </div>
+        </div>
+      ) : null}
     </form>
   );
 }

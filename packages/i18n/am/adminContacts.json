@@ -8,7 +8,7 @@
   "panel.title": "የግንኙነት ፓነል",
   "panel.hint": "እያንዳንዱን ጥሪ፣ መልእክት፣ ጉብኝት ወይም ማስታወሻ እዚህ ይመዝግቡ። ግንኙነት መመዝገብ ሁኔታን አይለውጥም፤ ጥሪ ደንበኛው ዋጋ መቀበሉን ወይም መክፈሉን አያረጋግጥም።",
   "panel.readOnly": "የዚህን መዝገብ ግንኙነቶች ማየት ይችላሉ፣ ግን አዲስ መመዝገብ አይችሉም።",
-  "timeline.title": "የጊዜ መስመር",
+  "timeline.title": "የሁኔታ የጊዜ መስመር",
   "timeline.caption": "አዲሱ መጀመሪያ፣ በ{timeZone}።",
   "timeline.empty": "በዚህ መዝገብ ላይ እስካሁን ምንም አልተከሰተም።",
   "timeline.truncatedTitle": "የቆዩ ተዛማጅ መዝገቦች አልታዩም",
@@ -17,7 +17,7 @@
   "timeline.newest": "ወደ አዲሶቹ ተመለስ",
   "timeline.kind": "{kind, select, STATUS {ሁኔታ} OFFER {ቅናሽ} ASSIGNMENT {ምደባ} VISIT {ጉብኝት} CHANGE_REQUEST {የለውጥ ጥያቄ} INVOICE {ደረሰኝ} PAYMENT {ክፍያ} CASE {ጉዳይ} FOLLOW_UP_TASK {የክትትል ተግባር} CONTACT {ግንኙነት ተመዝግቧል} other {ሌላ ክስተት}}",
   "timeline.transition": "{hasFrom, select, yes {{event}: {from} → {to}} other {{event}: {to}}}",
-  "timeline.contact": "{direction, select, INBOUND {ገቢ} OUTBOUND {ወጪ} other {ውስጣዊ}} · {channel} · {outcome}",
+  "timeline.contact": "{direction, select, INBOUND {ገቢ} OUTBOUND {ወጪ} other {ውስጣዊ}} · {channel}{hasOutcome, select, yes { · {outcome}} other {}}",
   "timeline.meta": "{at} · {actor}",
   "timeline.source": "ምንጭ፦ {source}",
   "timeline.reason": "ምክንያት፦ {reason}",
@@ -90,5 +90,12 @@
   "reassign.open": "ለሌላ ስጥ",
   "reassign.owner": "የአዲሱ ባለቤት የሠራተኛ መለያ",
   "reassign.ownerHint": "አዲሱ ባለቤት በዚህ ገበያ ሁለቱንም የግንኙነት ፈቃዶች ሊኖረው እና የተግባሩን መዝገብ ማየት መቻል አለበት።",
-  "reassign.submit": "ለሌላ ስጥ"
+  "reassign.submit": "ለሌላ ስጥ",
+  "timeline.heading": "{kind} · {status}",
+  "timeline.emptyPage": "በዚህ ገጽ ላይ ምንም ክስተት የለም። የቆዩ ክስተቶች ሊከተሉ ይችላሉ።",
+  "contacts.emptyPage": "በዚህ ገጽ ላይ ምንም ግንኙነት የለም። የቆዩ ግንኙነቶች ሊከተሉ ይችላሉ።",
+  "tasks.emptyPage": "በዚህ ገጽ ላይ ምንም ተግባር የለም። በቀጣዩ ገጽ ላይ ተጨማሪ ሊኖር ይችላል።",
+  "list.separator": " · ",
+  "retry.frozen": "የመጨረሻው ሙከራ ውጤት ገና አልታወቀም፤ ስለዚህ ዝርዝሮቹ እንደተላኩ ተይዘዋል፦ እንደገና መሞከር ሊለውጣቸው ወይም ግንኙነቱን ሁለት ጊዜ ሊመዘግብ አይችልም። ለመለወጥ መጀመሪያ ገጹን እንደገና ይጫኑ።",
+  "retry.button": "እንደገና ይሞክሩ"
 }

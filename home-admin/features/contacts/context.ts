@@ -3,8 +3,8 @@ import "server-only";
 import { apiBaseUrl } from "@/lib/api/config";
 import { getMarketContext } from "@/lib/market/server";
 import { permissionsInMarket, type StaffSession } from "@/lib/session/session";
-import { contactAbilities, type ContactAbilities } from "@/features/contacts/access";
-import { createCommunicationsApi, type CommunicationsApi } from "@/features/contacts/api";
+import { contactAbilities, type ContactAbilities } from "./access";
+import { createCommunicationsApi, type CommunicationsApi } from "./api";
 
 /** The selected market as these screens need it: its code, name and time zone. */
 export interface MarketInfo {

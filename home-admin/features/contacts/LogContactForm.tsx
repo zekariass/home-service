@@ -25,7 +25,7 @@ export interface LogContactFormProps {
 /**
  * "Log a contact" (communications.yaml logAdminContact): channel, direction, who, outcome, when,
  * a summary and an optional follow-up, either "tomorrow at 09:00" in the market's time zone
- * (worked out by the server action when the form is sent) or a typed time. A NOTE has no
+ * (counted from when the attempt was first sent, so a retry keeps it) or a typed time. A NOTE has no
  * direction, participant or outcome. The form sends an Idempotency-Key that it keeps for retries.
  */
 export function LogContactForm({ locale, market, record, participants, occurredAtDefault, action }: LogContactFormProps) {
@@ -36,6 +36,7 @@ export function LogContactForm({ locale, market, record, participants, occurredA
   const options = [...participants.map(participantValue), "OTHER"];
   return (
     <ActionForm
+      locale={locale}
       action={action}
       idempotent
       hidden={{ market: market.code, recordType: record.recordType, recordId: record.recordId }}
@@ -105,7 +106,10 @@ export function LogContactForm({ locale, market, record, participants, occurredA
                   <label htmlFor="log-participant" className="text-label-m">
                     {t("log.participant")}
                   </label>
-                  <select {...participant.props} required defaultValue={options[0]} className={`text-body-m ${requestStyles.select}`}>
+                  <select {...participant.props} required defaultValue="" className={`text-body-m ${requestStyles.select}`}>
+                    <option value="" disabled>
+                      {t("log.choose")}
+                    </option>
                     {options.map((value) => (
                       <option key={value} value={value}>
                         {t("participant.option", { type: value.split(":")[0] })}

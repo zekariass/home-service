@@ -8,7 +8,7 @@
   "panel.title": "Contact panel",
   "panel.hint": "Log every call, message, visit or note here. Logging a contact never changes a status: a call is not proof that a customer accepted a price or paid.",
   "panel.readOnly": "You can see this record's contacts but not log new ones.",
-  "timeline.title": "Timeline",
+  "timeline.title": "Status timeline",
   "timeline.caption": "Newest first, in {timeZone}.",
   "timeline.empty": "Nothing has happened on this record yet.",
   "timeline.truncatedTitle": "Older related records are not shown",
@@ -17,7 +17,7 @@
   "timeline.newest": "Back to the newest",
   "timeline.kind": "{kind, select, STATUS {Status} OFFER {Offer} ASSIGNMENT {Assignment} VISIT {Visit} CHANGE_REQUEST {Change request} INVOICE {Invoice} PAYMENT {Payment} CASE {Case} FOLLOW_UP_TASK {Follow-up task} CONTACT {Contact logged} other {Other event}}",
   "timeline.transition": "{hasFrom, select, yes {{event}: {from} → {to}} other {{event}: {to}}}",
-  "timeline.contact": "{direction, select, INBOUND {Inbound} OUTBOUND {Outbound} other {Internal}} · {channel} · {outcome}",
+  "timeline.contact": "{direction, select, INBOUND {Inbound} OUTBOUND {Outbound} other {Internal}} · {channel}{hasOutcome, select, yes { · {outcome}} other {}}",
   "timeline.meta": "{at} · {actor}",
   "timeline.source": "Source: {source}",
   "timeline.reason": "Reason: {reason}",
@@ -90,5 +90,12 @@
   "reassign.open": "Reassign",
   "reassign.owner": "New owner's staff user ID",
   "reassign.ownerHint": "The new owner needs both contact permissions in this market and must be able to see the task's record.",
-  "reassign.submit": "Reassign"
+  "reassign.submit": "Reassign",
+  "timeline.heading": "{kind} · {status}",
+  "timeline.emptyPage": "No events on this page. Older events may follow.",
+  "contacts.emptyPage": "No contacts on this page. Older contacts may follow.",
+  "tasks.emptyPage": "No tasks on this page. More may follow on the next page.",
+  "list.separator": " · ",
+  "retry.frozen": "The outcome of the last attempt is not known yet, so the details are kept as they were sent: trying again cannot change them or log the contact twice. To change them, reload the page first.",
+  "retry.button": "Try again"
 }

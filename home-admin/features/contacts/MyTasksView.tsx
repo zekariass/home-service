@@ -102,7 +102,8 @@ export function MyTasksView({
       </>
     );
   }
-  if (state.items.length === 0) {
+  // Empty only when no page follows: a page can be empty while a later one is not.
+  if (state.items.length === 0 && state.nextCursor === null) {
     return (
       <>
         {header}
@@ -114,11 +115,15 @@ export function MyTasksView({
     <ActionNoticeProvider locale={locale}>
       {header}
       {abilities.recordContacts ? null : <p className={`text-body-s ${requestStyles.secondary}`}>{t("tasks.readOnly")}</p>}
-      <ul className={styles.tasks} aria-label={t("tasks.caption")}>
-        {state.items.map((task) => (
-          <TaskCard key={task.id} locale={locale} task={task} market={market} canAct={abilities.recordContacts && task.status === "OPEN"} actions={actions} />
-        ))}
-      </ul>
+      {state.items.length === 0 ? (
+        <p className={`text-body-m ${requestStyles.secondary}`}>{t("tasks.emptyPage")}</p>
+      ) : (
+        <ul className={styles.tasks} aria-label={t("tasks.caption")}>
+          {state.items.map((task) => (
+            <TaskCard key={task.id} locale={locale} task={task} market={market} canAct={abilities.recordContacts && task.status === "OPEN"} actions={actions} />
+          ))}
+        </ul>
+      )}
       {state.nextCursor === null ? null : (
         <div>
           <Link href={nextHref(params, state.nextCursor)} className={`text-label-l ${requestStyles.buttonSecondary}`}>
@@ -156,7 +161,7 @@ function TaskCard({
         {t("tasks.record", { type: recordTypeLabel(locale, task.record.recordType), id: task.record.recordId })}
         {href === null ? null : (
           <>
-            {" · "}
+            {t("list.separator")}
             <Link href={href} className={requestStyles.link}>
               {t("tasks.openRecord")}
             </Link>

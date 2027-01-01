@@ -6,7 +6,7 @@ import { getLocale } from "@/lib/i18n/server";
 import { getMarketContext } from "@/lib/market/server";
 import { requireNavigationAccess, requireStaffSession } from "@/lib/session/session";
 
-import { contactsContext, type ContactsContext } from "./context";
+import { contactsContext, type ContactsContext } from "@/features/contacts/context";
 
 /**
  * The start of the task page: a signed-in staff member who may open the "follow-up-tasks" entry

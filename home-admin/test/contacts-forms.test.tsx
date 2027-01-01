@@ -29,17 +29,23 @@ afterEach(() => {
   container.remove();
 });
 
+type Answer = ActionOutcome | ((formData: FormData) => ActionOutcome);
+
 /** A fake server action answering with each outcome in turn, recording what it received. */
-function answering(...outcomes: ActionOutcome[]) {
+function answering(...outcomes: Answer[]) {
   const received: FormData[] = [];
   const action: ServerAction = async (_previous, formData) => {
     received.push(formData);
-    return outcomes[Math.min(received.length - 1, outcomes.length - 1)]!;
+    const answer = outcomes[Math.min(received.length - 1, outcomes.length - 1)]!;
+    return typeof answer === "function" ? answer(formData) : answer;
   };
   return { action, received };
 }
 
-const NETWORK: ActionOutcome = { status: "failed", kind: "unavailable", correlationId: null, errors: [] };
+/** The API could not be reached: the outcome of the attempt (its key) is not known, so it is owed a retry. */
+const NETWORK: Answer = (formData) => ({ status: "failed", attempt: String(formData.get("idempotencyKey")), kind: "unavailable", retryable: true, correlationId: "corr-503", errors: [] });
+/** 422 idempotency-key-reused: a final answer for that key. */
+const REUSED: Answer = (formData) => ({ status: "failed", attempt: String(formData.get("idempotencyKey")), kind: "keyReused", retryable: false, correlationId: "corr-422", errors: [] });
 
 async function renderLog(action: ServerAction) {
   await act(async () => {
@@ -56,6 +62,10 @@ function set(selector: string, value: string) {
   element.value = value;
 }
 
+function button(label: string): HTMLButtonElement {
+  return [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === label)!;
+}
+
 async function submit(label: string) {
   const button = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === label)!;
   await act(async () => {
@@ -63,44 +73,79 @@ async function submit(label: string) {
   });
 }
 
+/** A contact the form will send: every forced choice made. */
+function fillCall(direction = "OUTBOUND", outcome = "NO_ANSWER") {
+  set('select[name="direction"]', direction);
+  set('select[name="participant"]', `CUSTOMER:${CUSTOMER_ID}`);
+  set('select[name="outcome"]', outcome);
+}
+
 describe("Log a contact", () => {
-  it("reuses the Idempotency-Key on every retry of the same submit, and makes a new one after a success", async () => {
+  it("repeats an attempt whose outcome is unknown with the same key and values, frozen, and makes a new key after a success", async () => {
     const { action, received } = answering(NETWORK, NETWORK, { status: "done", action: "logContact" }, { status: "done", action: "logContact" });
     await renderLog(action);
-    set('select[name="direction"]', "OUTBOUND");
-    set('select[name="outcome"]', "NO_ANSWER");
+    fillCall();
+    set('textarea[name="summary"]', "As first sent (test)");
     await submit("Log contact");
-    await submit("Log contact");
-    await submit("Log contact");
+    // Frozen: the fields cannot change while the retry is owed, and only "Try again" sends.
+    expect(container.querySelector("fieldset")!.disabled).toBe(true);
+    expect(button("Log contact").disabled).toBe(true);
+    expect(container.textContent).toContain("trying again cannot change them");
+    set('textarea[name="summary"]', "Edited behind the freeze (test)");
+    await submit("Try again");
+    await submit("Try again");
     const keys = received.map((data) => data.get("idempotencyKey"));
     expect(keys[0]).toMatch(/^[A-Za-z0-9-]{16,64}$/);
     expect(keys[1]).toBe(keys[0]);
     expect(keys[2]).toBe(keys[0]);
-    set('select[name="direction"]', "INBOUND");
-    set('select[name="outcome"]', "REACHED");
+    expect(received.map((data) => data.get("summary"))).toEqual(["As first sent (test)", "As first sent (test)", "As first sent (test)"]);
+    // The time "tomorrow" is counted from is the first attempt's, on every retry.
+    expect(received[0]!.get("attemptedAt")).toMatch(/^[0-9]+$/);
+    expect(received.map((data) => data.get("attemptedAt"))).toEqual([received[0]!.get("attemptedAt"), received[0]!.get("attemptedAt"), received[0]!.get("attemptedAt")]);
+    expect(container.querySelector("fieldset")!.disabled).toBe(false);
+    fillCall("INBOUND", "REACHED");
     await submit("Log contact");
     expect(received[3]!.get("idempotencyKey")).toMatch(/^[A-Za-z0-9-]{16,64}$/);
     expect(received[3]!.get("idempotencyKey")).not.toBe(keys[0]);
   });
 
+  it("drops the key after idempotency-key-reused, so an edited contact is sent as a new one", async () => {
+    const { action, received } = answering(REUSED, { status: "done", action: "logContact" });
+    await renderLog(action);
+    fillCall();
+    set('textarea[name="summary"]', "First (test)");
+    await submit("Log contact");
+    expect(container.querySelector("fieldset")!.disabled).toBe(false);
+    expect((document.activeElement as HTMLElement).getAttribute("role")).toBe("alert");
+    set('textarea[name="summary"]', "Edited (test)");
+    await submit("Log contact");
+    expect(received[1]!.get("idempotencyKey")).not.toBe(received[0]!.get("idempotencyKey"));
+    expect(received[1]!.get("summary")).toBe("Edited (test)");
+  });
+
   it("keeps what was typed after a refusal, so the retry sends the same contact", async () => {
     const { action, received } = answering(NETWORK);
     await renderLog(action);
-    set('select[name="direction"]', "OUTBOUND");
-    set('select[name="outcome"]', "BUSY");
+    fillCall("OUTBOUND", "BUSY");
     set('textarea[name="summary"]', "Line was busy (test)");
     await submit("Log contact");
-    await submit("Log contact");
+    await submit("Try again");
     expect(received.map((data) => data.get("summary"))).toEqual(["Line was busy (test)", "Line was busy (test)"]);
     expect(container.querySelector<HTMLTextAreaElement>('textarea[name="summary"]')!.value).toBe("Line was busy (test)");
     expect((document.activeElement as HTMLElement).getAttribute("role")).toBe("alert");
   });
 
+  it("makes the staff member say who was contacted", async () => {
+    await renderLog(answering(NETWORK).action);
+    const who = container.querySelector<HTMLSelectElement>('select[name="participant"]')!;
+    expect(who.required).toBe(true);
+    expect(who.value).toBe("");
+  });
+
   it("sends the follow-up choice and the market the page was rendered for", async () => {
     const { action, received } = answering({ status: "done", action: "logContact", followUpTaskCreated: true });
     await renderLog(action);
-    set('select[name="direction"]', "OUTBOUND");
-    set('select[name="outcome"]', "CALL_BACK_REQUESTED");
+    fillCall("OUTBOUND", "CALL_BACK_REQUESTED");
     await act(async () => {
       container.querySelector<HTMLInputElement>('input[name="followUp"][value="tomorrow"]')!.click();
     });
@@ -126,7 +171,7 @@ describe("Log a contact", () => {
 
 describe("Reassign a task", () => {
   it("shows owner_not_eligible in the notice and at the field", async () => {
-    const { action, received } = answering({ status: "failed", kind: "invalidInput", correlationId: "corr-422", errors: [{ pointer: "/ownerId", code: "owner_not_eligible" }] });
+    const { action, received } = answering({ status: "failed", attempt: null, kind: "invalidInput", retryable: false, correlationId: "corr-422", errors: [{ pointer: "/ownerId", code: "owner_not_eligible" }] });
     const noop: ServerAction = async () => ({ status: "idle" });
     await act(async () => {
       root.render(

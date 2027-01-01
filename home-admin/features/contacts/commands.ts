@@ -69,6 +69,22 @@ export interface LogContext {
   readonly timeZone: string;
 }
 
+/** How far the browser's clock may be ahead of the server's, and how old a retried attempt may be. */
+export const ATTEMPT_SKEW_MS = 5 * 60 * 1000;
+export const ATTEMPT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The time "tomorrow" is counted from: when the attempt was first made (`attemptedAt`, which the
+ * form sets once per attempt and repeats on every retry of it), so a retry after midnight sends
+ * the same due time as the first try and the API sees the same request. Without it, or when it is
+ * implausible (a browser clock well ahead, or an attempt older than a day), the server's clock.
+ */
+export function followUpBase(fields: Fields, now: number): number {
+  const sent = text(fields, "attemptedAt");
+  const at = /^[0-9]{1,15}$/.test(sent) ? Number.parseInt(sent, 10) : Number.NaN;
+  return Number.isFinite(at) && at <= now + ATTEMPT_SKEW_MS && at >= now - ATTEMPT_MAX_AGE_MS ? at : now;
+}
+
 /**
  * The contact to log (ContactInput) from the log form, or the problems the console found itself.
  * Every channel but NOTE needs a participant, a direction and an outcome; a NOTE has none of them
@@ -100,7 +116,7 @@ export function contactInput(fields: Fields, { now, timeZone }: LogContext, erro
   let followUp: ContactInput["followUp"];
   if (choice === "tomorrow" || choice === "custom") {
     const nextAction = limited(text(fields, "nextAction"), LIMITS.nextAction, "/followUp/nextAction", errors, "required");
-    const due = choice === "tomorrow" ? tomorrowAt(now, timeZone, FOLLOW_UP_TIME) : localTimeToUtc(text(fields, "followUpAt"), timeZone);
+    const due = choice === "tomorrow" ? tomorrowAt(followUpBase(fields, now), timeZone, FOLLOW_UP_TIME) : localTimeToUtc(text(fields, "followUpAt"), timeZone);
     if (!due.ok) errors.push({ pointer: "/followUp/dueAt", code: due.problem === "invalid" ? "required" : due.problem });
     else if (Date.parse(due.instant) <= now) errors.push({ pointer: "/followUp/dueAt", code: "due_in_past" });
     if (nextAction !== undefined && due.ok) followUp = { nextAction, dueAt: due.instant };
@@ -118,18 +134,18 @@ export function contactInput(fields: Fields, { now, timeZone }: LogContext, erro
 }
 
 /**
- * Logs a contact (logAdminContact), with the form's Idempotency-Key: the browser keeps the key
- * for every retry of the same submit and makes a new one only after a contact was logged, so a
- * retry after a lost answer never logs it twice.
+ * Logs a contact (logAdminContact), with the form's Idempotency-Key: the browser repeats the key
+ * and the values, unchanged, on every retry the outcome says is owed (outcome.ts `retryOwed`), and
+ * makes a new one after any final answer, so a retry after a lost answer never logs it twice.
  */
 export async function logContact(api: CommunicationsApi, fields: Fields, context: LogContext): Promise<ActionOutcome> {
   const key = text(fields, "idempotencyKey");
+  if (!IDEMPOTENCY_KEY.test(key)) return invalidFormOutcome();
   const errors: InputError[] = [];
   const input = contactInput(fields, context, errors);
-  if (!IDEMPOTENCY_KEY.test(key) || (input === null && errors.length === 0)) return invalidFormOutcome();
-  if (input === null) return invalidFormOutcome(errors);
+  if (input === null) return invalidFormOutcome(errors, key);
   const result = await api.logContact(input, key);
-  if (!result.ok) return failedOutcome(result);
+  if (!result.ok) return failedOutcome(result, key);
   return { status: "done", action: "logContact", followUpTaskCreated: result.data.followUpTaskId !== undefined };
 }
 

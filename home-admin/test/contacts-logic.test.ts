@@ -4,7 +4,8 @@ import { contactAbilities, PERMISSIONS } from "@/features/contacts/access";
 import { createCommunicationsApi } from "@/features/contacts/api";
 import { completeTask, contactInput, logContact, reassignTask } from "@/features/contacts/commands";
 import { loadMyTasks, loadPanel, panelParams, taskParams } from "@/features/contacts/load";
-import { problemKind } from "@/features/contacts/outcome";
+import { failedOutcome, IDLE, planAttempt, problemKind, refreshesPage, retryOwed, type ActionOutcome, type Attempt } from "@/features/contacts/outcome";
+import { problemFrom } from "@/features/requests/api";
 import { localInputValue, tomorrowAt } from "@/features/contacts/time";
 
 import { contact, CUSTOMER_ID, RECORD, REQUEST_ID, STAFF_ID, task, TASK_ID, TIMELINE_PATH, timelineItem } from "./contacts-fixtures";
@@ -64,6 +65,66 @@ describe("Follow-up tomorrow", () => {
       occurredAt: "2027-01-08T22:00:00Z",
       followUp: { nextAction: "Call back (test)", dueAt: "2027-01-10T06:00:00Z" },
     });
+  });
+});
+
+describe("A retried attempt", () => {
+  const zone = "Africa/Addis_Ababa";
+  /** 23:59 on Friday 8 January in Addis Ababa, and two minutes later, past midnight. */
+  const FIRST = Date.parse("2027-01-08T20:59:00Z");
+  const RETRY = Date.parse("2027-01-08T21:01:00Z");
+  const fields = { recordType: RECORD.recordType, recordId: REQUEST_ID, channel: "NOTE", summary: "x", occurredAt: "2027-01-08T23:50", followUp: "tomorrow", nextAction: "Call back (test)" };
+
+  it("counts 'tomorrow' from when the attempt was first made, so a retry past midnight sends the same due time", () => {
+    const first = contactInput(form({ ...fields, attemptedAt: String(FIRST) }), { now: FIRST, timeZone: zone }, []);
+    const retry = contactInput(form({ ...fields, attemptedAt: String(FIRST) }), { now: RETRY, timeZone: zone }, []);
+    expect(first?.followUp?.dueAt).toBe("2027-01-09T06:00:00Z");
+    expect(retry?.followUp?.dueAt).toBe("2027-01-09T06:00:00Z");
+    // Counted from the retry's own time, it would be a day later: a different request under the same key.
+    expect(contactInput(form(fields), { now: RETRY, timeZone: zone }, [])?.followUp?.dueAt).toBe("2027-01-10T06:00:00Z");
+  });
+
+  it("uses the server's clock for an implausible attempt time", () => {
+    for (const attemptedAt of [String(RETRY + 10 * 60 * 1000), String(RETRY - 2 * 24 * 60 * 60 * 1000), "soon"]) {
+      expect(contactInput(form({ ...fields, attemptedAt }), { now: RETRY, timeZone: zone }, [])?.followUp?.dueAt, attemptedAt).toBe("2027-01-10T06:00:00Z");
+    }
+  });
+
+  it("names its key in the outcome, and owes a retry only when the API may not have run it", async () => {
+    const answers = [
+      { status: 503, type: undefined, retryable: true },
+      { status: 409, type: "idempotency-request-in-progress", retryable: true },
+      { status: 429, type: undefined, retryable: true },
+      { status: 422, type: "idempotency-key-reused", retryable: false },
+      { status: 422, type: "invalid-input", retryable: false },
+    ];
+    for (const answer of answers) {
+      const fake = fakeFetch([{ method: "POST", path: "/api/v1/admin/contacts", status: answer.status, body: { type: answer.type === undefined ? undefined : `urn:home-service:problem:${answer.type}`, status: answer.status, errors: [] } }]);
+      const api = createCommunicationsApi({ baseUrl: BASE, market: "ET", fetch: fake.fetch });
+      const outcome = await logContact(api, form({ ...fields, idempotencyKey: KEY }), { now: FIRST, timeZone: zone });
+      expect(outcome, `${answer.status} ${answer.type}`).toMatchObject({ status: "failed", attempt: KEY, retryable: answer.retryable });
+    }
+  });
+
+  it("repeats an owed attempt unchanged, and starts a new one with a new key after a final answer", () => {
+    const sent: Attempt = { key: KEY, fields: [["summary", "as sent"]] };
+    const owed = failedOutcome({ ok: false, problem: problemFrom(503, null), correlationId: null }, KEY);
+    const reused = failedOutcome({ ok: false, problem: problemFrom(422, { type: "urn:home-service:problem:idempotency-key-reused" }), correlationId: null }, KEY);
+    const done: ActionOutcome = { status: "done", action: "logContact" };
+    const edited = () => [["summary", "edited"]] as const;
+    expect(retryOwed(sent, owed)).toBe(true);
+    expect(planAttempt(sent, owed, edited, () => "other-key-0000000000")).toBe(sent);
+    for (const final of [reused, done, IDLE]) {
+      expect(retryOwed(sent, final)).toBe(false);
+      expect(planAttempt(sent, final, edited, () => "other-key-0000000000")).toEqual({ key: "other-key-0000000000", fields: [["summary", "edited"]] });
+    }
+    // Another attempt's answer (an older key) owes this one nothing.
+    expect(retryOwed({ ...sent, key: "another-key-00000000" }, owed)).toBe(false);
+  });
+
+  it("renders the page again after idempotency-key-reused, as after a task conflict", () => {
+    expect(["keyReused", "concurrentChange", "taskStateConflict"].map(refreshesPage)).toEqual([true, true, true]);
+    expect(["unavailable", "invalidInput"].map(refreshesPage)).toEqual([false, false]);
   });
 });
 
@@ -141,7 +202,9 @@ describe("Task commands", () => {
     const api = createCommunicationsApi({ baseUrl: BASE, market: "ET", fetch: fake.fetch });
     expect(await reassignTask(api, form({ taskId: TASK_ID, lockVersion: "3", ownerId: STAFF_ID }))).toEqual({
       status: "failed",
+      attempt: null,
       kind: "invalidInput",
+      retryable: false,
       correlationId: "corr-422",
       errors: [{ pointer: "/ownerId", code: "owner_not_eligible" }],
     });

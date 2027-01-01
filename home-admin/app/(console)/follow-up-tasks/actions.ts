@@ -9,7 +9,7 @@ import type { ContactAbilities } from "@/features/contacts/access";
 import * as commands from "@/features/contacts/commands";
 import { refreshesPage, refusedOutcome, type ActionOutcome } from "@/features/contacts/outcome";
 
-import { contactsContext, type ContactsContext } from "./_lib/context";
+import { contactsContext, type ContactsContext } from "@/features/contacts/context";
 
 type Ready = Extract<ContactsContext, { kind: "ready" }>;
 

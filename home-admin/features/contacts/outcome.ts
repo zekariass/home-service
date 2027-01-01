@@ -58,27 +58,69 @@ export type ActionOutcome =
   | { readonly status: "done"; readonly action: ContactAction; readonly followUpTaskCreated?: boolean }
   | {
       readonly status: "failed";
+      /** The Idempotency-Key the action was sent with (null without one), so a form knows its own answer. */
+      readonly attempt: string | null;
       /** invalidForm: refused by the console itself; marketChanged: the page was for another market. */
       readonly kind: ProblemKind | "invalidForm" | "marketChanged";
+      /** Whether the API may not have run the action yet, so the same request is to be sent again unchanged. */
+      readonly retryable: boolean;
       readonly correlationId: string | null;
       readonly errors: readonly InputError[];
     };
 
 export const IDLE: ActionOutcome = { status: "idle" };
 
-export function failedOutcome(result: Extract<ApiResult<unknown>, { ok: false }>): ActionOutcome {
-  return { status: "failed", kind: problemKind(result.problem), correlationId: result.correlationId, errors: result.problem.errors };
+/** Unreachable, 5xx, 429 and idempotency-request-in-progress: the outcome is not known yet. */
+export function isRetryable(kind: ProblemKind): boolean {
+  return kind === "unavailable" || kind === "tooManyRequests" || kind === "inProgress";
 }
 
-export function invalidFormOutcome(errors: readonly InputError[] = []): ActionOutcome {
-  return { status: "failed", kind: "invalidForm", correlationId: null, errors };
+export function failedOutcome(result: Extract<ApiResult<unknown>, { ok: false }>, attempt: string | null = null): ActionOutcome {
+  const kind = problemKind(result.problem);
+  return { status: "failed", attempt, kind, retryable: isRetryable(kind), correlationId: result.correlationId, errors: result.problem.errors };
 }
 
+export function invalidFormOutcome(errors: readonly InputError[] = [], attempt: string | null = null): ActionOutcome {
+  return { status: "failed", attempt, kind: "invalidForm", retryable: false, correlationId: null, errors };
+}
+
+/** Refused by the console before anything was sent: the same request would be refused again. */
 export function refusedOutcome(kind: "forbidden" | "unavailable" | "marketChanged"): ActionOutcome {
-  return { status: "failed", kind, correlationId: null, errors: [] };
+  return { status: "failed", attempt: null, kind, retryable: false, correlationId: null, errors: [] };
 }
 
-/** The task changed or is no longer OPEN: the page is rendered again with its current state. */
+/**
+ * The page is rendered again with its current state: the task changed or is no longer OPEN, or
+ * the contact's Idempotency-Key was already used for another contact (so the earlier attempt may
+ * have been logged, and the log shows whether it was).
+ */
 export function refreshesPage(kind: string): boolean {
-  return kind === "concurrentChange" || kind === "taskStateConflict";
+  return kind === "concurrentChange" || kind === "taskStateConflict" || kind === "keyReused";
+}
+
+/** One attempt at logging a contact: its Idempotency-Key and the form values it was sent with. */
+export interface Attempt {
+  readonly key: string;
+  readonly fields: readonly (readonly [string, string])[];
+}
+
+/**
+ * Whether the last attempt is owed a retry with the same key (its answer says the API may not
+ * have run it, or is still running it). While it is owed, the form's values are frozen and a
+ * retry repeats the attempt exactly (communications.yaml: the key is repeated on every retry of
+ * one intended action), so the API logs the contact at most once. The same pattern as
+ * features/catalogue/outcome.ts.
+ */
+export function retryOwed(attempt: Attempt | null, outcome: ActionOutcome): boolean {
+  return attempt !== null && outcome.status === "failed" && outcome.retryable && outcome.attempt === attempt.key;
+}
+
+/**
+ * The next attempt when the user submits: the owed attempt again, unchanged, or else a new one
+ * with a new key and the values submitted. After a final answer (success, or a refusal the API
+ * keeps for that key) the old key would replay that answer or be refused as reused.
+ */
+export function planAttempt(previous: Attempt | null, outcome: ActionOutcome, submitted: () => Attempt["fields"], generate: () => string): Attempt {
+  if (previous !== null && retryOwed(previous, outcome)) return previous;
+  return { key: generate(), fields: submitted() };
 }

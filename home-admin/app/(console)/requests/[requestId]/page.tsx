@@ -1,4 +1,5 @@
 import { ContactPanel } from "@/features/contacts/ContactPanel";
+import { contactsContext } from "@/features/contacts/context";
 import { loadPanel, panelParams } from "@/features/contacts/load";
 import { localInputValue } from "@/features/contacts/time";
 import { loadRequest } from "@/features/requests/load";
@@ -7,7 +8,6 @@ import { RequestView } from "@/features/requests/RequestView";
 import { getStaffSession } from "@/lib/session/session";
 
 import { logContactAction } from "../../follow-up-tasks/actions";
-import { contactsContext } from "../../follow-up-tasks/_lib/context";
 import {
   createOfferAction,
   declineRequestAction,

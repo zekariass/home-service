@@ -90,5 +90,12 @@
   "reassign.open",
   "reassign.owner",
   "reassign.ownerHint",
-  "reassign.submit"
+  "reassign.submit",
+  "timeline.heading",
+  "timeline.emptyPage",
+  "contacts.emptyPage",
+  "tasks.emptyPage",
+  "list.separator",
+  "retry.frozen",
+  "retry.button"
 ]

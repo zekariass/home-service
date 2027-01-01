@@ -58,6 +58,21 @@ describe("Record timeline", () => {
     const html = panel(loaded({ timeline: { kind: "loaded", items: [timelineItem({ kind: "CONTACT", event: undefined, fromStatus: undefined, toStatus: undefined, source: undefined, actorType: "STAFF", channel: "WHATSAPP", direction: "INBOUND", outcome: "REACHED" })], nextCursor: null, relatedRecordsTruncated: false } }));
     expect(html).toContain("Contact logged");
     expect(html).toContain("Inbound · WhatsApp · Reached");
+    const noOutcome = panel(loaded({ timeline: { kind: "loaded", items: [timelineItem({ kind: "CONTACT", event: undefined, fromStatus: undefined, toStatus: undefined, source: undefined, actorType: "STAFF", channel: "NOTE", direction: undefined, outcome: undefined })], nextCursor: null, relatedRecordsTruncated: false } }));
+    expect(noOutcome).toContain("Internal · Internal note</p>");
+    expect(noOutcome).not.toContain("—");
+  });
+
+  it("says a page is empty, not the record, when older pages follow", () => {
+    const html = panel(loaded({ timeline: { kind: "loaded", items: [], nextCursor: "t2", relatedRecordsTruncated: false }, contacts: { kind: "loaded", items: [], nextCursor: "c2" } }));
+    expect(html).toContain("No events on this page. Older events may follow.");
+    expect(html).not.toContain("Nothing has happened on this record yet.");
+    expect(html).toContain(`href="/requests/${REQUEST_ID}?timelineCursor=t2"`);
+    expect(html).toContain("No contacts on this page. Older contacts may follow.");
+    expect(html).not.toContain("No contacts have been logged on this record yet.");
+    expect(html).toContain(`href="/requests/${REQUEST_ID}?contactsCursor=c2"`);
+    const last = panel(loaded({ timeline: { kind: "loaded", items: [], nextCursor: null, relatedRecordsTruncated: false } }));
+    expect(last).toContain("Nothing has happened on this record yet.");
   });
 
   it("marks a reason that was given but is not a code, and shows a code reason as it is", () => {
@@ -98,6 +113,13 @@ describe("Contact panel", () => {
     expect(html).toContain("Call back requested");
     expect(html).toContain("Asked to be called back about the visit time (test).");
     expect(html).toContain("A follow-up task was created with this contact.");
+    expect(html).toContain("phone-brand-sm.svg");
+  });
+
+  it("shows no phone mark for a note", () => {
+    const html = panel(loaded({ contacts: { kind: "loaded", items: [contact({ channel: "NOTE", direction: undefined, participant: undefined, outcome: undefined })], nextCursor: null } }));
+    expect(html).toContain("Internal note</p>");
+    expect(html).not.toContain("phone-brand-sm.svg");
   });
 
   it("offers Log a contact with communications.record-contacts", () => {
@@ -117,10 +139,10 @@ describe("Contact panel", () => {
 
   it("hides the timeline without communications.view-timelines, and the contacts without communications.view-contacts", () => {
     const withoutTimeline = panel({ timeline: null, contacts: loaded().contacts }, contactAbilities([PERMISSIONS.viewContacts]));
-    expect(withoutTimeline).not.toContain("Timeline");
+    expect(withoutTimeline).not.toContain("Status timeline");
     expect(withoutTimeline).toContain("Communication log");
     const timelineOnly = panel({ timeline: loaded().timeline, contacts: null }, contactAbilities([PERMISSIONS.viewTimelines, PERMISSIONS.recordContacts]));
-    expect(timelineOnly).toContain("Timeline");
+    expect(timelineOnly).toContain("Status timeline");
     expect(timelineOnly).not.toContain("Communication log");
     expect(timelineOnly).not.toContain("Log a contact");
     expect(panel({ timeline: null, contacts: null }, contactAbilities([]))).toBe("");
@@ -157,11 +179,16 @@ describe("My follow-up tasks", () => {
 
   it("shows the empty state and a refused load", () => {
     expect(tasks({ kind: "loaded", items: [], nextCursor: null })).toContain("No open follow-up tasks");
+    // An empty page with more after it is not "no tasks": it says so and offers the next page.
+    const page = tasks({ kind: "loaded", items: [], nextCursor: "n2" });
+    expect(page).not.toContain("No open follow-up tasks");
+    expect(page).toContain("No tasks on this page. More may follow on the next page.");
+    expect(page).toContain("cursor=n2");
     expect(tasks({ kind: "failed", status: 403, correlationId: "corr-403" })).toContain("Error reference corr-403");
   });
 
   it("names owner_not_eligible in words", () => {
-    const html = renderToStaticMarkup(<ProblemBanner locale="en" outcome={{ status: "failed", kind: "invalidInput", correlationId: "corr-422", errors: [{ pointer: "/ownerId", code: "owner_not_eligible" }] }} />);
+    const html = renderToStaticMarkup(<ProblemBanner locale="en" outcome={{ status: "failed", attempt: null, kind: "invalidInput", retryable: false, correlationId: "corr-422", errors: [{ pointer: "/ownerId", code: "owner_not_eligible" }] }} />);
     expect(html).toContain("New owner: this staff member cannot own the task.");
     expect(html).toContain("corr-422");
   });

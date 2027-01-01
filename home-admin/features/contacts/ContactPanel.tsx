@@ -133,7 +133,9 @@ function TimelineSection({ locale, market, params, basePath, timeline }: Contact
         </Banner>
       ) : null}
       {timeline.items.length === 0 ? (
-        <p className={`text-body-s ${requestStyles.secondary}`}>{t("timeline.empty")}</p>
+        // A page can be empty while older ones are not (the API filters after paging): then the
+        // record is not empty, and only the paging link is offered.
+        <p className={`text-body-s ${requestStyles.secondary}`}>{t(timeline.nextCursor === null ? "timeline.empty" : "timeline.emptyPage")}</p>
       ) : (
         <ol className={styles.timeline}>
           {timeline.items.map((item) => (
@@ -160,7 +162,8 @@ function TimelineSection({ locale, market, params, basePath, timeline }: Contact
 function TimelineEntry({ locale, item, timeZone }: { locale: Locale; item: TimelineItem; timeZone: string }) {
   const t = createTranslator(locale, "adminContacts");
   const contact = item.kind === "CONTACT";
-  const title = contact || item.toStatus === undefined ? t("timeline.kind", { kind: item.kind }) : `${t("timeline.kind", { kind: item.kind })} · ${item.toStatus}`;
+  const kind = t("timeline.kind", { kind: item.kind });
+  const title = contact || item.toStatus === undefined ? kind : t("timeline.heading", { kind, status: item.toStatus });
   return (
     <li className={styles.timelineItem}>
       <span className={styles.rail} aria-hidden="true">
@@ -176,7 +179,8 @@ function TimelineEntry({ locale, item, timeZone }: { locale: Locale; item: Timel
             {t("timeline.contact", {
               direction: item.direction ?? "none",
               channel: t("channel.label", { channel: item.channel ?? "other" }),
-              outcome: item.outcome === undefined ? "—" : t("outcome.label", { outcome: item.outcome }),
+              hasOutcome: item.outcome === undefined ? "no" : "yes",
+              outcome: item.outcome === undefined ? "" : t("outcome.label", { outcome: item.outcome }),
             })}
           </p>
         ) : item.event === undefined || item.toStatus === undefined ? null : (
@@ -204,7 +208,7 @@ function ContactsSection({ locale, market, params, basePath, contacts }: Contact
   return (
     <>
       {contacts.items.length === 0 ? (
-        <p className={`text-body-s ${requestStyles.secondary}`}>{t("contacts.empty")}</p>
+        <p className={`text-body-s ${requestStyles.secondary}`}>{t(contacts.nextCursor === null ? "contacts.empty" : "contacts.emptyPage")}</p>
       ) : (
         <ul className={styles.entries}>
           {contacts.items.map((contact) => (
@@ -240,9 +244,12 @@ function ContactEntry({ locale, contact, timeZone }: { locale: Locale; contact: 
   const t = createTranslator(locale, "adminContacts");
   return (
     <li className={styles.entry}>
-      <span className={styles.channel} aria-hidden="true">
-        <Icon name="phone-brand-small" size="sm" />
-      </span>
+      {/* The phone mark is for a call or message; a note was not a contact with anyone. */}
+      {contact.channel === "NOTE" ? null : (
+        <span className={styles.channel} aria-hidden="true">
+          <Icon name="phone-brand-small" size="sm" />
+        </span>
+      )}
       <div className={styles.entryBody}>
         <div className={styles.entryTop}>
           <p className="text-label-m">
