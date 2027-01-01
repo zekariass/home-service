@@ -69,8 +69,8 @@ import com.homeservice.api.shared.statemachine.TransitionResult;
  * {@link RatingSummaries}).
  * <p>
  * OPEN-QUESTION (P1.E0-C, Q11, Q12, Q13, Q19; https://github.com/zekariass/home-service/pull/46): the
- * scale (1 to 5), the aspects, the window, that only the recipient with an account rates, once and
- * without edits, that a rating counts for the lead and the helpers recorded present, and the summary's
+ * scale (1 to 5), the aspects, the window, that the recipient with an account rates (or, decided in
+ * Q19, the payer of a gift to someone without one), once and without edits, that a rating counts for the lead and the helpers recorded present, and the summary's
  * privacy values are the contract's placeholders, set per market and labelled ILLUSTRATIVE.
  */
 @Service
@@ -140,7 +140,8 @@ public class RatingService {
 	}
 
 	/**
-	 * The recipient customer's rating of a COMPLETED visit ({@code createMyVisitRating}), once, within
+	 * The rating of a COMPLETED visit by its recipient customer, or by the payer of a gift to someone
+	 * without an account (Q19) ({@code createMyVisitRating}), once, within
 	 * the market's rating window, with the Idempotency-Key: a retry with the same key and body returns
 	 * the rating the first request made.
 	 * @param customerId the signed-in customer (their identity account ID)
@@ -148,8 +149,7 @@ public class RatingService {
 	 * @param feedback free text, never logged
 	 * @throws OccurrenceNotFoundException if the occurrence is not one the customer pays for or
 	 * receives, or belongs to a business agreement
-	 * @throws AccessNotPermittedException for the payer who is not the recipient, and for anyone when
-	 * the recipient has no account (Q19)
+	 * @throws AccessNotPermittedException for the payer of a gift to another account
 	 * @throws InvalidFulfilmentInputException for a score out of range or an aspect the market does
 	 * not rate
 	 * @throws FulfilmentStateConflictException if the visit is not COMPLETED, is past the window, or
@@ -157,7 +157,7 @@ public class RatingService {
 	 */
 	public CustomerRatingView create(UUID customerId, UUID occurrenceId, int overall, List<RatingAspect> aspects,
 			@Nullable String feedback, String key, String path) {
-		requireRecipient(customerId, occurrenceId);
+		requireRater(customerId, occurrenceId);
 		List<RatingAspect> scores = validScores(overall, aspects);
 		List<@Nullable String> fields = new ArrayList<>();
 		fields.add(Integer.toString(overall));
@@ -190,7 +190,9 @@ public class RatingService {
 
 	private void write(UUID customerId, UUID occurrenceId, int overall, List<RatingAspect> scores,
 			@Nullable String feedback, List<UUID> rated) {
-		OccurrenceView occurrence = requireRecipient(customerId, occurrenceId);
+		// The rater was checked before this transaction (requireRater); the status is read again in it,
+		// joined, never in a transaction of its own, which would hold a second connection per request.
+		OccurrenceView occurrence = this.agreements.occurrence(occurrenceId);
 		if (occurrence.status() != OccurrenceStatus.COMPLETED) {
 			throw new FulfilmentStateConflictException("no rating in " + occurrence.status());
 		}
@@ -386,8 +388,12 @@ public class RatingService {
 
 	// ---- Helpers ----
 
-	/** The occurrence, when the customer is its recipient with an account (the checks of the code). */
-	private OccurrenceView requireRecipient(UUID customerId, UUID occurrenceId) {
+	/**
+	 * The occurrence, when the customer rates it ({@link VisitRecipients#rater}: the recipient with an
+	 * account, or the payer of a gift to someone without one), read in a transaction of its own before
+	 * any other: a refusal of scheduling's read then dooms nothing.
+	 */
+	private OccurrenceView requireRater(UUID customerId, UUID occurrenceId) {
 		return Objects.requireNonNull(this.outside.execute(status -> {
 			OccurrenceView occurrence = this.agreements.occurrence(occurrenceId);
 			AgreementView agreement = this.agreements.get(occurrence.agreementId());
@@ -395,7 +401,7 @@ public class RatingService {
 					&& !agreement.payerCustomerId().equals(customerId))) {
 				throw new OccurrenceNotFoundException(occurrenceId);
 			}
-			if (this.recipients.codeRecipient(agreement).filter(customerId::equals).isEmpty()) {
+			if (this.recipients.rater(agreement).filter(customerId::equals).isEmpty()) {
 				throw new AccessNotPermittedException();
 			}
 			return occurrence;

@@ -8,11 +8,3 @@ springdoc:
     # properties are guaranteed (OpenApiSurface).
     java-nullable-property-customizer:
       enabled: true
-home-service:
-  fulfilment:
-    markets:
-      ET:
-        # Test only, so the completion photo consent tests can grant consent for the test agreements'
-        # service (ILLUSTRATIVE; the base value is none, Q9). Completion photo uploads do not exist
-        # yet, so no other behaviour changes: a completion with photos is still a 422.
-        completion-photo-services: [house-cleaning]

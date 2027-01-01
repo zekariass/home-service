@@ -98,35 +98,43 @@ class CustomerVisitServiceTests {
 
 	@Test
 	void aConfiguredServiceOfAnAllowedTierGetsConsent() {
-		when(this.market.completionPhotoServices()).thenReturn(List.of("example-clean"));
+		when(this.market.completionPhotoServiceCategories()).thenReturn(List.of("cleaning"));
 		agreedService("standard", "standard");
 		assertThat(this.service.setPhotoConsent(CUSTOMER, OCCURRENCE, true).granted()).isTrue();
 	}
 
 	@Test
 	void aServiceNotConfiguredForPhotosGetsNoConsent() {
-		when(this.market.completionPhotoServices()).thenReturn(List.of());
+		when(this.market.completionPhotoServiceCategories()).thenReturn(List.of());
 		agreedService("standard", "standard");
 		refused();
 	}
 
 	@Test
+	void aStandardServiceOutsideTheConfiguredCategoriesGetsNoConsent() {
+		// Q9 decided photos for cleaning: a standard-tier service of another category has none.
+		when(this.market.completionPhotoServiceCategories()).thenReturn(List.of("cleaning"));
+		agreedService("standard", "standard", "gardening");
+		refused();
+	}
+
+	@Test
 	void anEnhancedSafeguardingServiceNeverGetsConsentEvenWhenConfigured() {
-		when(this.market.completionPhotoServices()).thenReturn(List.of("example-clean"));
+		when(this.market.completionPhotoServiceCategories()).thenReturn(List.of("cleaning"));
 		agreedService("enhanced-safeguarding", "enhanced-safeguarding");
 		refused();
 	}
 
 	@Test
 	void aTierTheBackendDoesNotKnowIsTreatedAsEnhanced() {
-		when(this.market.completionPhotoServices()).thenReturn(List.of("example-clean"));
+		when(this.market.completionPhotoServiceCategories()).thenReturn(List.of("cleaning"));
 		agreedService("tier-added-later", "tier-added-later");
 		refused();
 	}
 
 	@Test
 	void aServiceReclassifiedSinceTheAgreementGetsNoConsent() {
-		when(this.market.completionPhotoServices()).thenReturn(List.of("example-clean"));
+		when(this.market.completionPhotoServiceCategories()).thenReturn(List.of("cleaning"));
 		// Agreed as standard; the catalogue has moved the service to the enhanced tier since.
 		agreedService("standard", "enhanced-safeguarding");
 		refused();
@@ -134,7 +142,7 @@ class CustomerVisitServiceTests {
 
 	@Test
 	void aServiceNoLongerActiveGetsNoConsent() {
-		when(this.market.completionPhotoServices()).thenReturn(List.of("example-clean"));
+		when(this.market.completionPhotoServiceCategories()).thenReturn(List.of("cleaning"));
 		agreedService("standard", "standard");
 		when(this.catalogue.getActiveService("example-clean")).thenThrow(new ServiceNotFoundException("example-clean"));
 		refused();
@@ -142,7 +150,7 @@ class CustomerVisitServiceTests {
 
 	@Test
 	void anAgreementWithoutItsServiceGetsNoConsent() {
-		when(this.market.completionPhotoServices()).thenReturn(List.of("example-clean"));
+		when(this.market.completionPhotoServiceCategories()).thenReturn(List.of("cleaning"));
 		when(this.agreements.agreedService(AGREEMENT)).thenReturn(Optional.empty());
 		refused();
 	}
@@ -155,9 +163,15 @@ class CustomerVisitServiceTests {
 
 	/** The agreed service, with its tier as recorded and as the catalogue has it now. */
 	private void agreedService(String recordedTierCode, String currentTierCode) {
+		agreedService(recordedTierCode, currentTierCode, "cleaning");
+	}
+
+	/** As above, with the service's current catalogue category. */
+	private void agreedService(String recordedTierCode, String currentTierCode, String categoryCode) {
 		when(this.agreements.agreedService(AGREEMENT)).thenReturn(Optional
 			.of(new AgreedServiceView(AGREEMENT, "example-clean", "standard", recordedTierCode, Instant.EPOCH)));
 		ServiceView current = mock(ServiceView.class);
+		when(current.categoryCode()).thenReturn(categoryCode);
 		when(current.riskTier()).thenReturn(new RiskTierView(UUID.randomUUID(), currentTierCode, List.of()));
 		when(this.catalogue.getActiveService("example-clean")).thenReturn(current);
 	}

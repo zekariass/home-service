@@ -1,5 +1,7 @@
 package com.homeservice.api.fulfilment;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalTime;
@@ -84,8 +86,12 @@ record FulfilmentProperties(Duration idempotencyKeyRetention, Duration idempoten
 	 * ({@code gpsLocationMaxRetentionDays}, Q5)
 	 * @param noAccessReportAfter the lead may report no access from this long after the start
 	 * ({@code noAccessReportAfterMinutes}, Q8)
-	 * @param completionPhotoServices the service codes configured for completion photos
-	 * ({@code completionPhotoServices}, Q9; empty: no photos until someone decides)
+	 * @param noAccessFeePercent the customer's fee for a confirmed no-access visit, in percent of the
+	 * agreement's agreed price for one visit, 0 to 100 ({@code noAccessFeePercent}, D7, Q8)
+	 * @param noAccessFeeRounding how that fee is rounded to the currency's minor unit (no default
+	 * rounding exists; D7, Q8)
+	 * @param completionPhotoServiceCategories the catalogue categories whose services may have
+	 * completion photos ({@code completionPhotoServiceCategories}, Q9: cleaning)
 	 * @param completionPhotoMaxCount at most this many completion photos per visit (Q9)
 	 * @param ratingWindow the recipient may rate a completed visit for this long after its completion
 	 * ({@code ratingWindowDays}, Q11)
@@ -107,7 +113,8 @@ record FulfilmentProperties(Duration idempotencyKeyRetention, Duration idempoten
 			int checkInCodeReviewAfterWrongAttempts, int providerWrongCodeAttemptsPerHour,
 			int gpsCoordinateDecimalPlaces, Duration gpsFixDelayedAfter, Duration gpsFixMaxClockSkew,
 			Duration gpsLocationRetention, Duration gpsLocationMaxRetention, Duration noAccessReportAfter,
-			List<String> completionPhotoServices, int completionPhotoMaxCount, Duration ratingWindow,
+			BigDecimal noAccessFeePercent, RoundingMode noAccessFeeRounding,
+			List<String> completionPhotoServiceCategories, int completionPhotoMaxCount, Duration ratingWindow,
 			List<String> ratingAspects, int ratingSummaryMinimumCount, int ratingSummaryBatchSize,
 			DayOfWeek ratingSummaryPublicationDay, LocalTime ratingSummaryPublicationTime,
 			Duration ratingSummaryPeriod, List<Integer> ratingCountBands) {
@@ -133,8 +140,13 @@ record FulfilmentProperties(Duration idempotencyKeyRetention, Duration idempoten
 			positive(gpsLocationRetention, "gps-location-retention");
 			positive(gpsLocationMaxRetention, "gps-location-max-retention");
 			notNegative(noAccessReportAfter, "no-access-report-after");
-			completionPhotoServices = List.copyOf(Objects.requireNonNull(completionPhotoServices,
-					"home-service.fulfilment.markets.*.completion-photo-services"));
+			if (noAccessFeePercent == null || noAccessFeePercent.signum() < 0
+					|| noAccessFeePercent.compareTo(BigDecimal.valueOf(100)) > 0) {
+				throw new IllegalArgumentException("home-service.fulfilment.markets.*.no-access-fee-percent is 0 to 100");
+			}
+			Objects.requireNonNull(noAccessFeeRounding, "home-service.fulfilment.markets.*.no-access-fee-rounding");
+			completionPhotoServiceCategories = List.copyOf(Objects.requireNonNull(completionPhotoServiceCategories,
+					"home-service.fulfilment.markets.*.completion-photo-service-categories"));
 			positive(completionPhotoMaxCount, "completion-photo-max-count");
 			positive(ratingWindow, "rating-window");
 			ratingAspects = List.copyOf(Objects.requireNonNull(ratingAspects, "home-service.fulfilment.markets.*.rating-aspects"));

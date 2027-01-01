@@ -26,6 +26,8 @@ class VisitListeners {
 
 	static final String LATE_CANCELLATION_CONSUMER = "fulfilment.late-cancellation";
 
+	static final String NO_ACCESS_CHARGE_CONSUMER = "fulfilment.no-access-charge";
+
 	private final ProcessedEvents processed;
 
 	private final VisitRecords records;
@@ -40,6 +42,13 @@ class VisitListeners {
 
 	@ApplicationModuleListener
 	void on(OccurrenceStatusChanged event) {
+		if (event.to() == OccurrenceStatus.NO_ACCESS) {
+			// Staff confirmed the lead's no-access report (fulfilment's own transition): its fee invoice
+			// and the providers' shares, after that decision committed (D7; LateCancellations).
+			this.processed.processOnce(NO_ACCESS_CHARGE_CONSUMER, event,
+					() -> this.lateCancellations.recordNoAccess(event.occurrenceId()));
+			return;
+		}
 		Runnable work;
 		if (event.to() == OccurrenceStatus.PROVIDER_CONFIRMED && event.from() == OccurrenceStatus.SCHEDULED) {
 			work = () -> this.records.open(event.occurrenceId());

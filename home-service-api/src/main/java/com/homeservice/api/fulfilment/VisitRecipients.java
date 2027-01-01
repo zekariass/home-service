@@ -10,7 +10,8 @@ import com.homeservice.api.booking.RequestRecipient;
 import com.homeservice.api.scheduling.agreement.AgreementView;
 
 /**
- * Who receives a visit's check-in code (fulfilment.yaml, CHECK-IN CODE, Q19, Q22): the recipient
+ * Who receives a visit's check-in code, and who rates it (fulfilment.yaml, CHECK-IN CODE, RATINGS,
+ * Q19, Q22). The code: the recipient
  * customer's account, and nobody else. A visit with no such account has no code at all: the code is
  * neither shown nor sent, and code and QR check-in are off (409 {@code check-in-code-disabled}), so
  * the lead checks in by GPS or operations record the check-in.
@@ -48,6 +49,20 @@ class VisitRecipients {
 			case ACCOUNT -> recipient.equals(named.customerId());
 			case CONTACT -> false;
 		}).map(RequestRecipient::kind).map(kind -> recipient);
+	}
+
+	/**
+	 * The customer account that rates the visit, if any: the code's recipient, or the payer of a gift
+	 * to someone without an account (decided, Q19, docs/DECISION_REGISTER.md: "let the payer rate").
+	 */
+	Optional<UUID> rater(AgreementView agreement) {
+		Optional<UUID> recipient = codeRecipient(agreement);
+		if (recipient.isPresent() || agreement.businessAccountId() != null) {
+			return recipient;
+		}
+		return this.offers.recipientOf(agreement.offerId())
+			.filter(named -> named.kind() == RequestRecipient.Kind.CONTACT)
+			.map(named -> agreement.payerCustomerId());
 	}
 
 }

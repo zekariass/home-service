@@ -88,11 +88,12 @@
 #   payer is answered as the payer of any gift: no check-in code or QR value is generated, shown
 #   or sent (`getMyCheckInCode` 403; code and QR check-in 409 `check-in-code-disabled`), so the
 #   lead checks in by GPS (PENDING_VERIFICATION) or operations record the check-in; completion
-#   photos are never allowed (`setMyCompletionPhotoConsent` can only refuse); and nobody rates the
-#   visit (`createMyVisitRating` 403). Options for the owner: send the code by SMS to the
-#   contact's number, which is unverified and may be recycled (Q3's risk, but worse); let the
-#   payer rate; or create an account for the recipient at acceptance (booking's Q14). This
-#   placeholder follows whatever booking's Q14 decides.
+#   photos are never allowed (`setMyCompletionPhotoConsent` can only refuse). Decided (Q19,
+#   docs/DECISION_REGISTER.md): the PAYER rates such a visit (`createMyVisitRating`; P1.E1c), and
+#   the check-in code is sent by SMS to the contact number the payer gave. The SMS is not built
+#   yet: booking publishes no read of the contact's number and communications addresses only
+#   customers and providers by ID (Follow-ups of P1.E1c), so until then the visit still has no code
+#   and the lead checks in by GPS or operations record the check-in.
 # - /api/v1/provider/...: the signed-in PROVIDER (provider app), with the My* schemas, as
 #   provider.yaml. Nothing under the prefix names a provider: every operation acts on the
 #   signed-in provider, found from the token. A provider sees a visit only while they hold an
@@ -383,16 +384,27 @@
 #   question (Follow-ups). This contract shows none of those charges.
 # - A customer who denies access or is absent is NO_ACCESS, a visit-day exception that is
 #   fulfilment's, and explicitly "not a cancellation under this policy" (scheduling's PolicyKind
-#   CANCELLATION). No policy kind or pay rule for it exists yet.
-#   OPEN-QUESTION (P1.E0-C, Q8): whether a confirmed NO_ACCESS charges the customer, what the
-#   provider is owed, through which policy kind and pay rule, and whether such a decision needs
-#   maker-checker, are money rules the design leaves open. Placeholder: confirming NO_ACCESS
-#   creates no customer fee and no provider share; it raises a NO_ACCESS_CHARGE_UNDECIDED alert
-#   for finance (resolved with `fulfilment.decide-no-access` and `fulfilment.view-visits`, by a
-#   staff user other than the one who confirmed the no-access; it records the review, not an
-#   amount), until the owner decides. Also part of this question: that the report is possible only
-#   from `noAccessReportAfterMinutes` after `startsAt` (the customer was due to be home), and that
-#   there is at most one PENDING report at a time (after a rejection the lead can report again).
+#   CANCELLATION). Decided (D7, Q8; docs/DECISION_REGISTER.md): the customer pays for a no-access
+#   visit, and part of it goes to the provider. When staff confirm a no-access report
+#   (`decideAdminNoAccessReport` CONFIRM), the occurrence becomes NO_ACCESS, and fulfilment (P1.E1c)
+#   listens for that status change and, exactly once per occurrence, with the same mechanism as a
+#   late skip above (a row keyed by the occurrence, refusals recorded and alerted, never retried):
+#   - issues the customer's fee invoice through billing (one LATE_CANCELLATION_FEE line):
+#     `noAccessFeePercent` of the agreement's agreed price for one visit, rounded to the currency's
+#     minor unit with `noAccessFeeRounding`. A placement's agreed price is for a month, not a visit,
+#     so a placement's no-access visit is charged nothing (OPEN-QUESTION D7);
+#   - records each owed provider's share as for a late skip: the assignment's pay-book version
+#     evaluated with outcome LATE_CANCELLED ("cancels or denies access late"), the owed
+#     assignments judged at the time of the confirmation.
+#   The NO_ACCESS_CHARGE_UNDECIDED alert is still raised, now for finance to review the charge
+#   (resolved with `fulfilment.decide-no-access` and `fulfilment.view-visits`, by a staff user other
+#   than the one who confirmed the no-access; Q1); a wrong charge is put right with billing's
+#   refunds and credits.
+#   OPEN-QUESTION (D7): the fee percentage and its rounding are per-market configuration,
+#   ILLUSTRATIVE (the register recommends the full price) until the owner sets the numbers; the
+#   provider's share is the pay book's. Also open: that the report is possible only from
+#   `noAccessReportAfterMinutes` after `startsAt` (the customer was due to be home), and that there
+#   is at most one PENDING report at a time (after a rejection the lead can report again).
 #
 # COMPLETION AND EVIDENCE (Design §6.5, §7.2: "optional photos at completion, shown only when the
 # service is configured for it and the customer consents"). The lead completes the visit; staff
@@ -417,21 +429,27 @@
 #   Services of the enhanced-safeguarding risk tier (childcare, elderly assistance) can never be
 #   configured for completion photos (P0.16's open question: such photos would need the
 #   CHILD_OR_ELDERLY classification).
-#   OPEN-QUESTION (P1.E0-C, Q9): where a service is "configured" for completion photos (no
-#   catalogue field yet; placeholder: a per-market list of service codes, `completionPhotoServices`,
-#   empty by default, so no photos until someone decides), whether consent is per visit or per
-#   agreement (placeholder: per visit, the recipient's), how long photos are kept (placeholder:
-#   P0.16's SENSITIVE retention), whether deletion after completion is allowed while a complaint
-#   is open, whether safeguarding-tier services could ever have photos (placeholder: never), and
-#   whether a visit for a recipient without an account could ever have them (placeholder: never,
-#   Q19), are privacy questions.
+#   Decided (Q9, docs/DECISION_REGISTER.md): completion photos are on for cleaning, with the
+#   recipient's consent for each visit, and are deleted 30 days after the visit unless there is a
+#   complaint. A service is configured for them by its catalogue category
+#   (`completionPhotoServiceCategories`, `cleaning`) and by its risk tier
+#   (`completionPhotoRiskTierCodes`, `standard`; fail-closed, so the enhanced-safeguarding tier of
+#   childcare and elderly care, and any tier added later, never has photos), both as agreed and as
+#   the catalogue has it now. The 30-day deletion and the complaint hold come with the photo
+#   uploads, which are not built yet (they need P0.16's access policy for COMPLETION_PHOTO), so no
+#   photo is stored today.
+#   OPEN-QUESTION (Q9): a complaint is the support module's, which has no complaint API yet; how a
+#   complaint holds a visit's photos (placeholder, with the uploads: a hold staff set on the visit)
+#   is settled with it. Whether a visit for a recipient without an account could ever have photos
+#   stays "never" (Q19).
 #   OPEN-QUESTION (P1.E0-C, Q10): Design §6.1 step 15 has a customer "completion confirmation".
 #   Placeholder: `confirmMyVisitCompletion` records the confirmation on the visit and changes no
 #   status; a visit is COMPLETED when the provider completes it. Whether a missing confirmation, or
 #   a reported issue, holds the provider's earning in its dispute window is P1.F1's question.
 #
 # RATINGS AND FEEDBACK (Design §6.7, §7.2, §12.1, §18).
-# - Who rates whom: the recipient customer rates the visit, overall and on the market's rating
+# - Who rates whom: the recipient customer (or, for a gift to someone without an account, the
+#   payer, Q19) rates the visit, overall and on the market's rating
 #   aspects (Design §6.7: "punctuality, quality, conduct"), with optional written feedback, once,
 #   after it is COMPLETED and within `ratingWindowDays`. A second rating of the same visit is 409
 #   `fulfilment-state-conflict` (a retry with the same Idempotency-Key returns the first). For a
@@ -478,7 +496,7 @@
 #   OPEN-QUESTION (P1.E0-C, Q12): the minimum count, the batch size, the publication slot, the
 #   summary period and the count bands that protect customers' anonymity are privacy values,
 #   labelled illustrative, and whether providers with too few ratings should see anything at all.
-#   Who rates a visit whose recipient has no account is Q19 (placeholder: nobody).
+#   A visit whose recipient has no account is rated by its payer (Q19, decided).
 #   OPEN-QUESTION (P1.E0-C, Q13): moderation reasons, whether the customer is told a rating was
 #   hidden (placeholder: no), and whether ratings are ever shown publicly as reviews (Design §12.1;
 #   placeholder: not in this contract), are not settled.
@@ -527,7 +545,9 @@
 #   gpsFixMaxClockSkewMinutes               2    (Q5)
 #   gpsLocationRetentionDays                14   after the decision (Q5)
 #   gpsLocationMaxRetentionDays             30   after storing, decided or not (Q5)
-#   completionPhotoServices                 none (Q9)
+#   noAccessFeePercent                      100  of the agreed price of the visit (D7, Q8)
+#   noAccessFeeRounding                     HALF_UP, to the currency's minor unit (D7, Q8)
+#   completionPhotoServiceCategories        cleaning (Q9, decided)
 #   completionPhotoMaxCount                 6    (Q9)
 #   ratingWindowDays                        14   (Q11)
 #   ratingAspects                           punctuality, quality, conduct (Q11)
@@ -1233,9 +1253,9 @@ paths:
         when the service is configured for it and the customer consents; Q9). Refusal is the
         default. Can be set until the visit is COMPLETED, MISSED or NO_ACCESS; withdrawing consent
         before completion deletes the photos uploaded so far, and withdrawing it after completion
-        deletes the photos (Q9). Granting it for a service not configured for completion photos is
-        a 409 `fulfilment-state-conflict`, and so is granting it for a service of the
-        enhanced-safeguarding tier. Idempotent: setting the same value again changes nothing.
+        deletes the photos (Q9). Granting it for a service whose category is not configured for
+        completion photos (cleaning, Q9) is a 409 `fulfilment-state-conflict`, and so is granting it
+        for a service whose risk tier is not allowed them (the enhanced-safeguarding tier never is). Idempotent: setting the same value again changes nothing.
         Only the recipient customer can grant consent; the payer of a gift can only refuse it (403
         when granting, also when the recipient has no account, Q19). Consent counts only while
         the recipient has granted it and the payer has not refused it, and `granted` in the answer
@@ -1410,8 +1430,8 @@ paths:
       description: >-
         Rates the visit overall and on the market's rating aspects, with optional written feedback
         (Design §6.7). Only for a COMPLETED visit, within `ratingWindowDays` of its completion, by
-        the recipient customer (Q11; 403 for the payer of a gift, also when the recipient has no
-        account and nobody rates, Q19), once: a
+        the recipient customer (Q11; 403 for the payer of a gift to another account), or by the
+        payer when the recipient has no account (Q19), once: a
         visit already rated, or not COMPLETED, or past the window, is a 409
         `fulfilment-state-conflict`. Aspect codes must be the market's `ratingAspects` (422), each
         at most once. Ratings cannot be changed afterwards (Q11). The provider never sees this
@@ -2334,9 +2354,10 @@ paths:
       summary: "Confirm or reject a provider's no-access report (staff)"
       description: >-
         Decides the visit's PENDING no-access report. CONFIRM moves the occurrence to NO_ACCESS
-        (Design §8.5) and deletes any uploads; it creates no customer fee and no provider share,
-        and raises a NO_ACCESS_CHARGE_UNDECIDED alert for finance, until the owner decides how no
-        access is charged (Q8). REJECT leaves the occurrence as it is, so the provider can still
+        (Design §8.5) and deletes any uploads; the customer's no-access fee and the providers'
+        shares are then recorded once, after the decision commits (D7, Q8; see LATE CANCELLATION,
+        LATE SKIP AND NO ACCESS), and a NO_ACCESS_CHARGE_UNDECIDED alert asks finance to review
+        the charge. REJECT leaves the occurrence as it is, so the provider can still
         check in or report again. Either resolves the NO_ACCESS_REPORTED alert and brings the
         report's GPS purge forward. No PENDING report, or an occurrence no longer
         PROVIDER_CONFIRMED or EN_ROUTE, is a 409 `fulfilment-state-conflict`. Recorded in the

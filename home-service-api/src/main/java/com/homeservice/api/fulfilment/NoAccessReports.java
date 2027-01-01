@@ -103,8 +103,8 @@ class NoAccessReports {
 
 	/**
 	 * Applies staff's decision to the PENDING report and resolves its NO_ACCESS_REPORTED alert as
-	 * NO_ACCESS_CONFIRMED or NO_ACCESS_REJECTED; a confirmation also raises NO_ACCESS_CHARGE_UNDECIDED
-	 * for finance (Q8). The returned entry writes the histories.
+	 * NO_ACCESS_CONFIRMED or NO_ACCESS_REJECTED; a confirmation also raises NO_ACCESS_CHARGE_UNDECIDED,
+	 * for finance to review the no-access charge (D7, Q8). The returned entry writes the histories.
 	 * @throws com.homeservice.api.shared.statemachine.TransitionRejectedException if the table refuses it
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)

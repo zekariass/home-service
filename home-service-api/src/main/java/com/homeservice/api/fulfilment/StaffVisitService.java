@@ -208,8 +208,9 @@ public class StaffVisitService {
 
 	/**
 	 * Confirms or rejects the visit's PENDING no-access report ({@code decideAdminNoAccessReport}; Q8).
-	 * CONFIRM moves the occurrence to NO_ACCESS and raises NO_ACCESS_CHARGE_UNDECIDED for finance: it
-	 * creates no customer fee and no provider share until the owner decides how no access is charged.
+	 * CONFIRM moves the occurrence to NO_ACCESS and raises NO_ACCESS_CHARGE_UNDECIDED, for finance to
+	 * review the charge: the customer's no-access fee and the providers' shares are recorded once,
+	 * after this decision commits (D7; {@link LateCancellations#recordNoAccess}).
 	 * REJECT changes nothing else, so the lead can still check in or report again. Either resolves the
 	 * NO_ACCESS_REPORTED alert and brings the report's GPS purge forward (step 0, as a check-in
 	 * decision).
