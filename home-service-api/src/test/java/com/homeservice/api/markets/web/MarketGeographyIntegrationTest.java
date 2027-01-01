@@ -1,5 +1,10 @@
 package com.homeservice.api.markets.web;
 
+import java.io.ByteArrayInputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.Timestamp;
@@ -27,6 +32,7 @@ import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.time.TestClock;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -196,7 +202,7 @@ class MarketGeographyIntegrationTest {
 		assertThat((List<Map<String, Object>>) answer.json().get("errors")).containsExactlyInAnyOrder(
 				Map.of("pointer", "/name", "code", "name_taken"),
 				Map.of("pointer", "/names/0/language", "code", "language_not_enabled"),
-				Map.of("pointer", "/names/2/language", "code", "invalid"),
+				Map.of("pointer", "/names/2/language", "code", "duplicate_language"),
 				Map.of("pointer", "/timeZone", "code", "unknown_time_zone"));
 		// Outside the schema's limits: 400.
 		this.api.idempotent(HttpMethod.POST, cities(code), CITIES, cityInput("x".repeat(101)), this.superAdmin, 400);
@@ -478,6 +484,77 @@ class MarketGeographyIntegrationTest {
 		this.api.idempotent(HttpMethod.POST, cities(code), CITIES, cityInput("Owner City"), owner, 403);
 	}
 
+	// --- market isolation ---
+
+	/**
+	 * A city, sub-city or zone of market A is not usable through market B's paths: not found (or an
+	 * unknown city), and A's rows are unchanged. Zones are read and written with SQL, which only the
+	 * {@code market_id} condition of each statement restricts to the market.
+	 */
+	@Test
+	void theRecordsOfOneMarketAreNotFoundThroughAnother() {
+		String a = newMarket();
+		String b = newMarket();
+		String cityA = city(a, "City A");
+		String zoneA = this.api
+			.idempotent(HttpMethod.POST, zones(a), ZONES, zoneInput(cityA, "Zone A", polygon(RIGHT_HAND)),
+					this.superAdmin, 201)
+			.string("id");
+		String subA = this.api
+			.idempotent(HttpMethod.POST, cities(a) + "/" + cityA + "/sub-cities", SUB_CITIES,
+					body("name", "Sub A", "names", List.of(), "active", true), this.superAdmin, 201)
+			.string("id");
+		Map<String, Object> before = rowsOf(cityA, subA, zoneA);
+
+		exchange(HttpMethod.POST, cities(b) + "/" + cityA + "/sub-cities",
+				body("name", "Sub B", "names", List.of(), "active", true), 404);
+		assertErrors(exchange(HttpMethod.POST, zones(b), zoneInput(cityA, "Zone B", polygon(RIGHT_HAND)), 422).json(),
+				"/cityId", "unknown_city");
+		exchange(HttpMethod.PUT, zones(b) + "/" + zoneA, zoneUpdate(0, "Changed", false, false, polygon(CLOCKWISE)), 404);
+		exchange(HttpMethod.PUT, cities(b) + "/" + cityA, cityUpdate(0, "Changed", false), 404);
+		exchange(HttpMethod.PUT, cities(b) + "/" + cityA + "/sub-cities/" + subA,
+				body("lockVersion", 0, "name", "Changed", "names", List.of(), "active", false), 404);
+		exchange(HttpMethod.GET, zones(b) + "?cityId=" + cityA, null, 404);
+		exchange(HttpMethod.GET, cities(b) + "/" + cityA + "/sub-cities", null, 404);
+		assertThat(exchange(HttpMethod.GET, zones(b), null, 200).body()).doesNotContain(zoneA);
+		assertThat(exchange(HttpMethod.GET, cities(b), null, 200).body()).doesNotContain(cityA);
+
+		assertThat(rowsOf(cityA, subA, zoneA)).isEqualTo(before);
+		assertThat(this.jdbc.sql("select count(*) from coverage_zones where market_id = :m")
+			.param("m", this.fixtures.marketId(b))
+			.query(Long.class)
+			.single()).isZero();
+	}
+
+	// --- body size ---
+
+	/** A geography write longer than 1 MiB, or of no declared length, is refused before it is read. */
+	@Test
+	void aWriteBodyTooLargeOrOfNoDeclaredLengthIsRefusedWith413() throws Exception {
+		String code = newMarket();
+		String cityId = city(code, "Example City");
+		List<List<Double>> ring = new ArrayList<>();
+		for (int i = 0; i < 100_000; i++) {
+			ring.add(List.of(40.0 + i * 1e-6, 10.0));
+		}
+		ring.add(ring.getFirst());
+		IdentityApi.Answer tooLarge = exchange(HttpMethod.POST, zones(code), zoneInput(cityId, "Big", polygon(ring)),
+				413);
+		assertThat(tooLarge.json()).containsEntry("status", 413).containsKey("correlationId");
+
+		HttpRequest chunked = HttpRequest.newBuilder(URI.create("http://localhost:" + this.port + cities(code)))
+			.header("Authorization", "Bearer " + this.superAdmin)
+			.header("Content-Type", "application/json")
+			.header("Idempotency-Key", UuidV7.next().toString())
+			.POST(HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(
+					JsonMapper.shared().writeValueAsBytes(cityInput("Chunked City")))))
+			.build();
+		try (HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()) {
+			assertThat(client.send(chunked, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(413);
+		}
+		assertThat(exchange(HttpMethod.GET, cities(code), null, 200).body()).doesNotContain("Chunked City");
+	}
+
 	// --- lock order ---
 
 	/**
@@ -544,6 +621,25 @@ class MarketGeographyIntegrationTest {
 					GoLiveRequestView.Status.PENDING, "REQUEST", Actor.staff(requester.toString()), "test-fixture", null,
 					NOW));
 		}));
+	}
+
+	/** An exchange as the super admin with a fresh Idempotency-Key, expecting the status. */
+	private IdentityApi.Answer exchange(HttpMethod method, String path, @Nullable Object body, int status) {
+		IdentityApi.Answer answer = this.api.raw().exchange(method, path, body, null, this.superAdmin, key());
+		assertThat(answer.status()).as(method + " " + path + " " + answer.body()).isEqualTo(status);
+		return answer;
+	}
+
+	/** The stored city, sub-city and zone, as the database has them. */
+	private Map<String, Object> rowsOf(String cityId, String subCityId, String zoneId) {
+		return Map.of("city", row("select name, active, version, market_id from cities where id = :id", cityId),
+				"subCity", row("select name, active, version, market_id from sub_cities where id = :id", subCityId),
+				"zone", row("select name, active, version, market_id, ST_AsText(boundary) as boundary from coverage_zones"
+						+ " where id = :id", zoneId));
+	}
+
+	private Map<String, Object> row(String sql, String id) {
+		return this.jdbc.sql(sql).param("id", UUID.fromString(id)).query().singleRow();
 	}
 
 	@SuppressWarnings("unchecked")

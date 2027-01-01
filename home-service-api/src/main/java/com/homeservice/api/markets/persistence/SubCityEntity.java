@@ -1,5 +1,6 @@
 package com.homeservice.api.markets.persistence;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Objects;
@@ -75,7 +76,7 @@ public class SubCityEntity extends MarketScopedEntity {
 	}
 
 	/** Replaces every translated name. */
-	public void replaceNames(java.util.Collection<TranslatedName> translated) {
+	public void replaceNames(Collection<TranslatedName> translated) {
 		names.clear();
 		names.addAll(translated);
 	}

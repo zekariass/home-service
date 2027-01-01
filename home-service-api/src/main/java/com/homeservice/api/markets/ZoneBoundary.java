@@ -8,6 +8,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import com.homeservice.api.markets.MarketSetupException.InputError;
 import tools.jackson.databind.json.JsonMapper;
@@ -45,7 +46,7 @@ public record ZoneBoundary(List<List<List<List<Double>>>> coordinates, boolean d
 			}
 			for (List<List<Double>> ring : polygon) {
 				for (List<Double> position : ring) {
-					if (position.size() != 2 || position.stream().anyMatch(java.util.Objects::isNull)) {
+					if (position.size() != 2 || position.stream().anyMatch(Objects::isNull)) {
 						throw new IllegalArgumentException("A position is a longitude and a latitude");
 					}
 				}

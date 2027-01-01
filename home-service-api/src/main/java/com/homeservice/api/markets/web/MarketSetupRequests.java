@@ -2,6 +2,7 @@ package com.homeservice.api.markets.web;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -289,7 +290,7 @@ final class MarketSetupRequests {
 				throw new BadMarketSetupRequestException();
 			}
 			for (List<Double> position : ring) {
-				if (position == null || position.size() != 2 || position.stream().anyMatch(java.util.Objects::isNull)) {
+				if (position == null || position.size() != 2 || position.stream().anyMatch(Objects::isNull)) {
 					throw new BadMarketSetupRequestException();
 				}
 			}

@@ -1965,6 +1965,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/MarketSetupConflict'
+        '413':
+          $ref: '#/components/responses/MarketSetupTooLarge'
         '422':
           $ref: '#/components/responses/MarketSetupInvalidInput'
   /api/v1/admin/markets/{code}/cities/{cityId}:
@@ -2025,6 +2027,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/MarketSetupConflict'
+        '413':
+          $ref: '#/components/responses/MarketSetupTooLarge'
         '422':
           $ref: '#/components/responses/MarketSetupInvalidInput'
   /api/v1/admin/markets/{code}/cities/{cityId}/sub-cities:
@@ -2118,6 +2122,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/MarketSetupConflict'
+        '413':
+          $ref: '#/components/responses/MarketSetupTooLarge'
         '422':
           $ref: '#/components/responses/MarketSetupInvalidInput'
   /api/v1/admin/markets/{code}/cities/{cityId}/sub-cities/{subCityId}:
@@ -2177,6 +2183,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/MarketSetupConflict'
+        '413':
+          $ref: '#/components/responses/MarketSetupTooLarge'
         '422':
           $ref: '#/components/responses/MarketSetupInvalidInput'
   /api/v1/admin/markets/{code}/coverage-zones:
@@ -2300,6 +2308,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/MarketSetupConflict'
+        '413':
+          $ref: '#/components/responses/MarketSetupTooLarge'
         '422':
           $ref: '#/components/responses/MarketSetupInvalidInput'
   /api/v1/admin/markets/{code}/coverage-zones/{zoneId}:
@@ -2370,6 +2380,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/MarketSetupConflict'
+        '413':
+          $ref: '#/components/responses/MarketSetupTooLarge'
         '422':
           $ref: '#/components/responses/MarketSetupInvalidInput'
   /api/v1/admin/markets/{code}/integration-adapters:
@@ -3373,8 +3385,8 @@ components:
     AdminMarketTexts:
       type: array
       description: >-
-        A text in each language it has, at most one per language, each a language of the market's
-        `general` section (422 `language_not_enabled`). A language of the market without an entry is
+        A text in each language it has, at most one per language (422 `duplicate_language`), each a
+        language of the market's `general` section (422 `language_not_enabled`). A language of the market without an entry is
         a missing translation, shown by the Market Pack, not refused.
       items:
         $ref: '#/components/schemas/AdminMarketText'
@@ -5268,6 +5280,23 @@ components:
               $ref: '#/components/examples/MarketStateConflictProblem'
             inProgress:
               $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+    MarketSetupTooLarge:
+      description: >-
+        The body of a city, sub-city or coverage zone write is longer than 1 MiB (an API limit,
+        ILLUSTRATIVE until load-tested), or does not declare its `Content-Length`. It was not read,
+        and nothing changed.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Content Too Large
+            status: 413
+            detail: The request body is too large.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
     MarketSetupInvalidInput:
       description: >-
         422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong

@@ -1,6 +1,7 @@
 package com.homeservice.api.markets.persistence;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -22,6 +23,6 @@ public interface CityRepository extends JpaRepository<CityEntity, UUID> {
 	List<CityEntity> findAllByOrderByName();
 
 	/** The city with this English reference name, unique in the market. */
-	java.util.Optional<CityEntity> findByName(String name);
+	Optional<CityEntity> findByName(String name);
 
 }

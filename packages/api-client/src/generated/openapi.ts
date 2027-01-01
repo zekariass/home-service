@@ -20780,7 +20780,7 @@ export interface components {
             text: string;
             needsReview: boolean;
         };
-        /** @description A text in each language it has, at most one per language, each a language of the market's `general` section (422 `language_not_enabled`). A language of the market without an entry is a missing translation, shown by the Market Pack, not refused. */
+        /** @description A text in each language it has, at most one per language (422 `duplicate_language`), each a language of the market's `general` section (422 `language_not_enabled`). A language of the market without an entry is a missing translation, shown by the Market Pack, not refused. */
         AdminMarketTexts: components["schemas"]["AdminMarketText"][];
         /** @description Customer-facing rounding (Design §10.6: "for example to the nearest 1 ETB or 100 UGX"), applied by the backend and stored in each price snapshot. `increment` is in major units and a multiple of the currency's minor unit (422 `rounding_not_aligned`). No default: there is no default rounding mode (Q5). */
         CustomerRounding: {
@@ -22959,6 +22959,24 @@ export interface components {
             };
             content: {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description The body of a city, sub-city or coverage zone write is longer than 1 MiB (an API limit, ILLUSTRATIVE until load-tested), or does not declare its `Content-Length`. It was not read, and nothing changed. */
+        MarketSetupTooLarge: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Content Too Large",
+                 *       "status": 413,
+                 *       "detail": "The request body is too large.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
             };
         };
         /** @description 403. `urn:home-service:problem:go-live-owner-only`: only the owner account decides go-live; no role or permission allows it (D16). `urn:home-service:problem:go-live-own-request`: the owner account cannot approve, and so cannot make, its own request. Both are security events, audited in a transaction of their own (file header, GO-LIVE). Without a `type`: the caller lacks the operation's permission in the market (identity's Forbidden). */
@@ -43374,6 +43392,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["MarketSetupConflict"];
+            413: components["responses"]["MarketSetupTooLarge"];
             422: components["responses"]["MarketSetupInvalidInput"];
         };
     };
@@ -43436,6 +43455,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["MarketSetupConflict"];
+            413: components["responses"]["MarketSetupTooLarge"];
             422: components["responses"]["MarketSetupInvalidInput"];
         };
     };
@@ -43542,6 +43562,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["MarketSetupConflict"];
+            413: components["responses"]["MarketSetupTooLarge"];
             422: components["responses"]["MarketSetupInvalidInput"];
         };
     };
@@ -43608,6 +43629,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["MarketSetupConflict"];
+            413: components["responses"]["MarketSetupTooLarge"];
             422: components["responses"]["MarketSetupInvalidInput"];
         };
     };
@@ -43736,6 +43758,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["MarketSetupConflict"];
+            413: components["responses"]["MarketSetupTooLarge"];
             422: components["responses"]["MarketSetupInvalidInput"];
         };
     };
@@ -43827,6 +43850,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["MarketSetupConflict"];
+            413: components["responses"]["MarketSetupTooLarge"];
             422: components["responses"]["MarketSetupInvalidInput"];
         };
     };

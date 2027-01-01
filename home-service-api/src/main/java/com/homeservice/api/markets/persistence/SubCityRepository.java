@@ -1,6 +1,7 @@
 package com.homeservice.api.markets.persistence;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -17,6 +18,6 @@ public interface SubCityRepository extends JpaRepository<SubCityEntity, UUID> {
 	List<SubCityEntity> findByCityIdOrderByName(UUID cityId);
 
 	/** The city's sub-city with this English reference name, unique in the city. */
-	java.util.Optional<SubCityEntity> findByCityIdAndName(UUID cityId, String name);
+	Optional<SubCityEntity> findByCityIdAndName(UUID cityId, String name);
 
 }

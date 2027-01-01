@@ -334,9 +334,11 @@ public class MarketGeographyService {
 		Map<UUID, String> cityNames = this.cities.findAll()
 			.stream()
 			.collect(Collectors.toMap(city -> Objects.requireNonNull(city.getId()), CityEntity::getName));
-		Map<UUID, ZoneBoundary> boundaries = boundaries(marketId, cityId.orElse(null), null);
+		// The zones first, then their boundaries: a zone committed between the two statements is in
+		// the boundaries but not the list, never the other way round (zones are never deleted).
 		List<CoverageZoneEntity> found = cityId.map(this.zones::findByCityIdOrderByName)
 			.orElseGet(this.zones::findAllByOrderByName);
+		Map<UUID, ZoneBoundary> boundaries = boundaries(marketId, cityId.orElse(null), null);
 		return found.stream()
 			.sorted(Comparator.comparing((CoverageZoneEntity zone) -> cityNames.getOrDefault(zone.getCityId(), ""))
 				.thenComparing(CoverageZoneEntity::getName))
@@ -397,7 +399,7 @@ public class MarketGeographyService {
 			}
 			catch (DataIntegrityViolationException ex) {
 				// A concurrent zone of the city took the name after the check (UNIQUE (city_id, name)).
-				throw MarketSetupException.invalid("The coverage zone is not acceptable.", "/name", "name_taken");
+				throw nameTaken(ex, ZONE_NAME_KEY, "The coverage zone is not acceptable.");
 			}
 			insertZoneNames(zoneId, marketId, input.names());
 			this.idempotency.record(claim, zoneId, marketId);
@@ -451,7 +453,7 @@ public class MarketGeographyService {
 					.update();
 			}
 			catch (DataIntegrityViolationException ex) {
-				throw MarketSetupException.invalid("The coverage zone is not acceptable.", "/name", "name_taken");
+				throw nameTaken(ex, ZONE_NAME_KEY, "The coverage zone is not acceptable.");
 			}
 			if (updated == 0) {
 				throw MarketSetupException.concurrentChange();
@@ -660,7 +662,7 @@ public class MarketGeographyService {
 		for (int i = 0; i < names.size(); i++) {
 			String language = names.get(i).language();
 			if (!seen.add(language)) {
-				errors.add(new InputError("/names/" + i + "/language", "invalid"));
+				errors.add(new InputError("/names/" + i + "/language", "duplicate_language"));
 			}
 			else if (!enabled.contains(language)) {
 				errors.add(new InputError("/names/" + i + "/language", "language_not_enabled"));
@@ -708,7 +710,7 @@ public class MarketGeographyService {
 		}
 		catch (DataIntegrityViolationException ex) {
 			// A concurrent city of the market took the name after the check (UNIQUE (market_id, name)).
-			throw MarketSetupException.invalid("The city is not acceptable.", "/name", "name_taken");
+			throw nameTaken(ex, CITY_NAME_KEY, "The city is not acceptable.");
 		}
 	}
 
@@ -717,8 +719,30 @@ public class MarketGeographyService {
 			return this.subCities.saveAndFlush(subCity);
 		}
 		catch (DataIntegrityViolationException ex) {
-			throw MarketSetupException.invalid("The sub-city is not acceptable.", "/name", "name_taken");
+			throw nameTaken(ex, SUB_CITY_NAME_KEY, "The sub-city is not acceptable.");
 		}
+	}
+
+	/** The unique constraints on the English names (PostgreSQL's names for {@code UNIQUE (..., name)}). */
+	private static final String CITY_NAME_KEY = "cities_market_id_name_key";
+
+	private static final String SUB_CITY_NAME_KEY = "sub_cities_city_id_name_key";
+
+	private static final String ZONE_NAME_KEY = "coverage_zones_city_id_name_key";
+
+	/**
+	 * A 422 {@code name_taken} if the violated constraint is the name's unique constraint (a
+	 * concurrent insert took the name after the check); any other violation is not the caller's
+	 * input and is rethrown.
+	 */
+	private static RuntimeException nameTaken(DataIntegrityViolationException ex, String constraint, String detail) {
+		for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+			String message = cause.getMessage();
+			if (message != null && message.contains("\"" + constraint + "\"")) {
+				return MarketSetupException.invalid(detail, "/name", "name_taken");
+			}
+		}
+		return ex;
 	}
 
 	private static MarketSetupIdempotency.Claim claim(UUID staff, String operation, IdempotentCall call) {
