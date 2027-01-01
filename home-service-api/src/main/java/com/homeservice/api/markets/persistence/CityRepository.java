@@ -17,4 +17,11 @@ public interface CityRepository extends JpaRepository<CityEntity, UUID> {
 
 	boolean existsByIdAndActiveTrue(UUID id);
 
+	/** Every city, active or not, by name (markets.yaml listAdminCities). */
+	@EntityGraph(attributePaths = "names")
+	List<CityEntity> findAllByOrderByName();
+
+	/** The city with this English reference name, unique in the market. */
+	java.util.Optional<CityEntity> findByName(String name);
+
 }

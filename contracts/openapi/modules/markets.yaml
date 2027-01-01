@@ -1880,7 +1880,6 @@ paths:
       - $ref: '#/components/parameters/MarketCode'
     get:
       operationId: listAdminCities
-      x-implementation: planned
       tags: [markets]
       summary: List the market's cities, active or not (staff)
       description: >-
@@ -1916,7 +1915,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     post:
       operationId: createAdminCity
-      x-implementation: planned
       tags: [markets]
       summary: Add a city to the market (staff)
       description: >-
@@ -1975,7 +1973,6 @@ paths:
       - $ref: '#/components/parameters/AdminCityId'
     put:
       operationId: updateAdminCity
-      x-implementation: planned
       tags: [markets]
       summary: Change or deactivate a city (staff)
       description: >-
@@ -2036,7 +2033,6 @@ paths:
       - $ref: '#/components/parameters/AdminCityId'
     get:
       operationId: listAdminSubCities
-      x-implementation: planned
       tags: [markets]
       summary: List a city's sub-cities, active or not (staff)
       description: >-
@@ -2073,7 +2069,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     post:
       operationId: createAdminSubCity
-      x-implementation: planned
       tags: [markets]
       summary: Add a sub-city to a city (staff)
       description: >-
@@ -2132,7 +2127,6 @@ paths:
       - $ref: '#/components/parameters/AdminSubCityId'
     put:
       operationId: updateAdminSubCity
-      x-implementation: planned
       tags: [markets]
       summary: Change or deactivate a sub-city (staff)
       description: >-
@@ -2190,7 +2184,6 @@ paths:
       - $ref: '#/components/parameters/MarketCode'
     get:
       operationId: listAdminCoverageZones
-      x-implementation: planned
       tags: [markets]
       summary: List the market's coverage zones with their boundaries (staff)
       description: >-
@@ -2234,7 +2227,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     post:
       operationId: createAdminCoverageZone
-      x-implementation: planned
       tags: [markets]
       summary: Draw a coverage zone (staff)
       description: >-
@@ -2316,7 +2308,6 @@ paths:
       - $ref: '#/components/parameters/AdminCoverageZoneId'
     put:
       operationId: updateAdminCoverageZone
-      x-implementation: planned
       tags: [markets]
       summary: Redraw, rename or deactivate a coverage zone (staff)
       description: >-
@@ -2672,7 +2663,6 @@ paths:
   /api/v1/admin/go-live-requests:
     get:
       operationId: listAdminGoLiveRequests
-      x-implementation: planned
       tags: [markets]
       summary: List the go-live requests of this cell (staff, owner)
       description: >-
@@ -4792,7 +4782,9 @@ components:
           $ref: '#/components/schemas/GeoJsonMultiPolygon'
         boundaryHash:
           type: string
-          description: SHA-256 of the boundary's canonical GeoJSON, as the AuditLog records it.
+          description: >-
+            SHA-256 (hex) of the boundary's canonical GeoJSON, as the AuditLog records it: the compact
+            JSON of `boundary` exactly as this response returns it (`type`, then `coordinates`).
           pattern: '^[0-9a-f]{64}$'
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'

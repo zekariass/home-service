@@ -2,12 +2,15 @@ package com.homeservice.api.markets.web;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.homeservice.api.markets.GeneralSettings;
 import com.homeservice.api.markets.GoLiveService;
+import com.homeservice.api.markets.MarketGeographyService;
 import com.homeservice.api.markets.MarketSetupException;
+import com.homeservice.api.markets.ZoneBoundary;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.jspecify.annotations.Nullable;
@@ -137,6 +140,161 @@ final class MarketSetupRequests {
 			return new GoLiveService.Decision.Reject(this.lockVersion, this.reason);
 		}
 
+	}
+
+	// --- cities, sub-cities and coverage zones (markets.yaml, CITIES) ---
+
+	private static final java.util.regex.Pattern LANGUAGE = java.util.regex.Pattern
+		.compile("[a-z]{2,3}(-[A-Za-z0-9]{2,8})*");
+
+	/** AdminMarketTexts, within the schema's limits (400 otherwise). */
+	private static List<MarketGeographyService.Text> texts(List<MarketTextInput> names) {
+		List<MarketGeographyService.Text> texts = new ArrayList<>();
+		for (MarketTextInput name : names) {
+			if (name == null || !LANGUAGE.matcher(name.language()).matches()) {
+				throw new BadMarketSetupRequestException();
+			}
+			texts.add(new MarketGeographyService.Text(name.language(), MarketSetupCallers.text(name.text(), 200),
+					name.needsReview()));
+		}
+		return texts;
+	}
+
+	private static String checkedName(String name) {
+		return MarketSetupCallers.text(name, 100);
+	}
+
+	private static String checkedTimeZone(String timeZone) {
+		if (timeZone.length() > 64) {
+			throw new BadMarketSetupRequestException();
+		}
+		return timeZone;
+	}
+
+	/** AdminCityInput. */
+	record AdminCityInput(@NotNull String name, @NotNull @Valid List<MarketTextInput> names, @NotNull String timeZone,
+			@NotNull Boolean active) {
+
+		MarketGeographyService.CityInput toInput() {
+			return new MarketGeographyService.CityInput(checkedName(this.name), texts(this.names), checkedTimeZone(this.timeZone),
+					this.active);
+		}
+
+	}
+
+	/** AdminCityUpdate. */
+	record AdminCityUpdateInput(@NotNull Long lockVersion, @NotNull String name,
+			@NotNull @Valid List<MarketTextInput> names, @NotNull String timeZone, @NotNull Boolean active) {
+
+		MarketGeographyService.CityInput toInput() {
+			return new AdminCityInput(this.name, this.names, this.timeZone, this.active).toInput();
+		}
+
+	}
+
+	/** AdminSubCityInput. */
+	record AdminSubCityInput(@NotNull String name, @NotNull @Valid List<MarketTextInput> names,
+			@NotNull Boolean active) {
+
+		MarketGeographyService.SubCityInput toInput() {
+			return new MarketGeographyService.SubCityInput(checkedName(this.name), texts(this.names), this.active);
+		}
+
+	}
+
+	/** AdminSubCityUpdate. */
+	record AdminSubCityUpdateInput(@NotNull Long lockVersion, @NotNull String name,
+			@NotNull @Valid List<MarketTextInput> names, @NotNull Boolean active) {
+
+		MarketGeographyService.SubCityInput toInput() {
+			return new AdminSubCityInput(this.name, this.names, this.active).toInput();
+		}
+
+	}
+
+	/** AdminCoverageZoneInput. */
+	record AdminCoverageZoneInput(@NotNull UUID cityId, @NotNull String name,
+			@NotNull @Valid List<MarketTextInput> names, @NotNull Boolean illustrative, @NotNull Boolean active,
+			@NotNull BoundaryInput boundary) {
+
+		MarketGeographyService.ZoneInput toInput() {
+			return new MarketGeographyService.ZoneInput(checkedName(this.name), texts(this.names), this.illustrative,
+					this.active, this.boundary.toBoundary());
+		}
+
+	}
+
+	/** AdminCoverageZoneUpdate. */
+	record AdminCoverageZoneUpdateInput(@NotNull Long lockVersion, @NotNull String name,
+			@NotNull @Valid List<MarketTextInput> names, @NotNull Boolean illustrative, @NotNull Boolean active,
+			@NotNull BoundaryInput boundary) {
+
+		MarketGeographyService.ZoneInput toInput() {
+			return new MarketGeographyService.ZoneInput(checkedName(this.name), texts(this.names), this.illustrative,
+					this.active, this.boundary.toBoundary());
+		}
+
+	}
+
+	/**
+	 * A zone's boundary as drawn: a GeoJSON Polygon or MultiPolygon, by {@code type}
+	 * (GeoJsonPolygon, GeoJsonMultiPolygon). The shape is checked here (400); whether it is a valid
+	 * geometry is the service's (422).
+	 */
+	@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "type",
+			visible = true)
+	@JsonSubTypes({ @JsonSubTypes.Type(value = PolygonInput.class, name = "Polygon"),
+			@JsonSubTypes.Type(value = MultiPolygonInput.class, name = "MultiPolygon") })
+	sealed interface BoundaryInput permits PolygonInput, MultiPolygonInput {
+
+		ZoneBoundary toBoundary();
+
+	}
+
+	/** GeoJsonPolygon. */
+	record PolygonInput(@NotNull String type, @NotNull List<List<List<Double>>> coordinates) implements BoundaryInput {
+
+		@Override
+		public ZoneBoundary toBoundary() {
+			return ZoneBoundary.polygon(rings(this.coordinates));
+		}
+
+	}
+
+	/** GeoJsonMultiPolygon. */
+	record MultiPolygonInput(@NotNull String type, @NotNull List<List<List<List<Double>>>> coordinates)
+			implements BoundaryInput {
+
+		@Override
+		public ZoneBoundary toBoundary() {
+			if (this.coordinates.isEmpty()) {
+				throw new BadMarketSetupRequestException();
+			}
+			List<List<List<List<Double>>>> polygons = new ArrayList<>();
+			for (List<List<List<Double>>> polygon : this.coordinates) {
+				polygons.add(rings(polygon));
+			}
+			return ZoneBoundary.multiPolygon(polygons);
+		}
+
+	}
+
+	/** A polygon's rings: at least one, each a list of positions of two numbers (400 otherwise). */
+	private static List<List<List<Double>>> rings(@Nullable List<List<List<Double>>> rings) {
+		if (rings == null || rings.isEmpty()) {
+			throw new BadMarketSetupRequestException();
+		}
+		for (List<List<Double>> ring : rings) {
+			if (ring == null) {
+				throw new BadMarketSetupRequestException();
+			}
+			for (List<Double> position : ring) {
+				if (position == null || position.size() != 2 || position.stream().anyMatch(java.util.Objects::isNull)) {
+					throw new BadMarketSetupRequestException();
+				}
+			}
+		}
+		return rings;
 	}
 
 }

@@ -21304,7 +21304,7 @@ export interface components {
             illustrative: boolean;
             active: boolean;
             boundary: components["schemas"]["GeoJsonMultiPolygon"];
-            /** @description SHA-256 of the boundary's canonical GeoJSON, as the AuditLog records it. */
+            /** @description SHA-256 (hex) of the boundary's canonical GeoJSON, as the AuditLog records it: the compact JSON of `boundary` exactly as this response returns it (`type`, then `coordinates`). */
             boundaryHash: string;
             lockVersion: components["schemas"]["LockVersion"];
             /** Format: date-time */

@@ -24,8 +24,8 @@ import com.homeservice.api.shared.persistence.MarketScopedEntity;
  * The {@code boundary} polygon (PostGIS {@code geometry(MultiPolygon, 4326)}) is deliberately not
  * mapped: the application only asks PostGIS which zones cover a point
  * ({@link CoverageZoneRepository#findIdsCovering}), so no JTS or Hibernate Spatial dependency is
- * needed. Zones are therefore written with SQL (seed migrations today, the Admin zone tooling
- * later) and this entity has no public constructor.
+ * needed. Zones are therefore written with SQL (seed migrations, and {@code MarketGeographyService}
+ * for Admin, markets.yaml createAdminCoverageZone) and this entity has no public constructor.
  */
 @Entity
 @Table(name = "coverage_zones")

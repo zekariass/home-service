@@ -10,7 +10,7 @@ import com.homeservice.api.shared.statemachine.SideEffect;
 import com.homeservice.api.shared.statemachine.TransitionTable;
 
 /**
- * The status domains of market set-up (markets.yaml MARKET STATUS, GO-LIVE, MARKET PACK), one
+ * The status domains of market set-up (markets.yaml MARKET STATUS, GO-LIVE, MARKET PACK, CITIES), one
  * transition table each. The services check each guard first, to answer with the contract's
  * problem; the tables hold the same guards, so no path can change a status without them.
  */
@@ -21,6 +21,12 @@ final class MarketSetupTables {
 	static final String GO_LIVE_RECORD = "markets.go-live-request";
 
 	static final String EVIDENCE_RECORD = "markets.pack-evidence";
+
+	static final String CITY_RECORD = "markets.city";
+
+	static final String SUB_CITY_RECORD = "markets.sub-city";
+
+	static final String ZONE_RECORD = "markets.coverage-zone";
 
 	private MarketSetupTables() {
 	}
@@ -139,6 +145,49 @@ final class MarketSetupTables {
 			}
 		}
 		PACK_EVIDENCE = builder.build();
+	}
+
+	// --- markets.city, markets.sub-city, markets.coverage-zone (markets.yaml, CITIES) ---
+
+	/** A city, sub-city or coverage zone is active or not; it is never deleted. */
+	enum GeographyStatus {
+
+		ACTIVE, INACTIVE;
+
+		static GeographyStatus of(boolean active) {
+			return active ? ACTIVE : INACTIVE;
+		}
+
+	}
+
+	enum GeographyEvent {
+
+		ACTIVATE, DEACTIVATE
+
+	}
+
+	/** Activating and deactivating have no guard: staff with the set-up permissions decide. */
+	record GeographyContext() {
+
+	}
+
+	static final TransitionTable<GeographyStatus, GeographyEvent, GeographyContext> CITY = activeOrNot(CITY_RECORD);
+
+	static final TransitionTable<GeographyStatus, GeographyEvent, GeographyContext> SUB_CITY = activeOrNot(
+			SUB_CITY_RECORD);
+
+	static final TransitionTable<GeographyStatus, GeographyEvent, GeographyContext> ZONE = activeOrNot(ZONE_RECORD);
+
+	private static TransitionTable<GeographyStatus, GeographyEvent, GeographyContext> activeOrNot(String recordType) {
+		return TransitionTable
+			.builder(recordType, GeographyStatus.class, GeographyEvent.class, GeographyContext.class)
+			.transition(GeographyStatus.ACTIVE, GeographyEvent.DEACTIVATE, GeographyStatus.INACTIVE)
+			.allowedActors(STAFF)
+			.add()
+			.transition(GeographyStatus.INACTIVE, GeographyEvent.ACTIVATE, GeographyStatus.ACTIVE)
+			.allowedActors(STAFF)
+			.add()
+			.build();
 	}
 
 }

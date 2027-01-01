@@ -27,6 +27,8 @@ class MarketSetupAccess {
 
 	static final String VIEW_SETUP = "markets.view-setup";
 
+	static final String MANAGE_SETUP = "markets.manage-setup";
+
 	static final String RECORD_PACK_EVIDENCE = "markets.record-pack-evidence";
 
 	static final String REQUEST_GO_LIVE = "markets.request-go-live";
@@ -57,6 +59,22 @@ class MarketSetupAccess {
 		}
 		return status == MarketStatus.DRAFT && canCreateMarkets()
 				&& !this.access.marketsWhereHeld(permission).isEmpty();
+	}
+
+	/**
+	 * Of the given markets of this cell, each with its status, those in which the caller holds the
+	 * permission, by the rule of {@link #holds}, without entering their scopes: for the lists across
+	 * the markets of this cell.
+	 */
+	java.util.Set<UUID> holdingIn(java.util.Map<UUID, MarketStatus> markets, String permission) {
+		java.util.Set<UUID> held = this.access.marketsWhereHeld(permission);
+		boolean draftGrant = !held.isEmpty() && canCreateMarkets();
+		return markets.entrySet()
+			.stream()
+			.filter(market -> held.contains(market.getKey())
+					|| (market.getValue() == MarketStatus.DRAFT && draftGrant))
+			.map(java.util.Map.Entry::getKey)
+			.collect(java.util.stream.Collectors.toSet());
 	}
 
 	/** Requires every permission in the current market: 403 without a problem type otherwise. */

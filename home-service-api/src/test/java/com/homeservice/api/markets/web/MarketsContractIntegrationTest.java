@@ -46,7 +46,11 @@ class MarketsContractIntegrationTest {
 			"/api/v1/markets/{code}/id-types, /api/v1/markets/ET/id-types, , 200",
 			"/api/v1/markets/{code}/id-types, /api/v1/markets/UG/id-types, , 404",
 			"/api/v1/markets/{code}/legal-documents/{type}, /api/v1/markets/ET/legal-documents/terms?language=en, , 404",
-			"/api/v1/markets/{code}/legal-documents/{type}, /api/v1/markets/ET/legal-documents/terms, , 400" })
+			"/api/v1/markets/{code}/legal-documents/{type}, /api/v1/markets/ET/legal-documents/terms, , 400",
+			"/api/v1/admin/markets/{code}/cities, /api/v1/admin/markets/ET/cities, , 401",
+			"/api/v1/admin/markets/{code}/cities/{cityId}/sub-cities, /api/v1/admin/markets/ET/cities/01a2a257-e902-720c-ae6b-21560f08ddbf/sub-cities, , 401",
+			"/api/v1/admin/markets/{code}/coverage-zones, /api/v1/admin/markets/ET/coverage-zones, , 401",
+			"/api/v1/admin/go-live-requests, /api/v1/admin/go-live-requests, , 401" })
 	void responsesMatchTheContract(String contractPath, String requestPath, @Nullable String market, int status) {
 		OpenApiContract.Response documented = contract.response("GET", contractPath, status);
 

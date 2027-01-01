@@ -144,7 +144,7 @@ class GeneralSettingsRules {
 	}
 
 	/** An IANA region zone such as Africa/Addis_Ababa; offsets such as +03:00 are not accepted. */
-	private static boolean isRegionZone(String zone) {
+	static boolean isRegionZone(String zone) {
 		return zone.length() <= 64 && ZoneId.getAvailableZoneIds().contains(zone);
 	}
 

@@ -60,6 +60,26 @@ public class SubCityEntity extends MarketScopedEntity {
 		return active;
 	}
 
+	public void rename(String name) {
+		this.name = Objects.requireNonNull(name, "name");
+	}
+
+	/** Serves the sub-city again (markets.yaml updateAdminSubCity). */
+	public void activate() {
+		this.active = true;
+	}
+
+	/** Stops serving the sub-city (markets.yaml updateAdminSubCity). */
+	public void deactivate() {
+		this.active = false;
+	}
+
+	/** Replaces every translated name. */
+	public void replaceNames(java.util.Collection<TranslatedName> translated) {
+		names.clear();
+		names.addAll(translated);
+	}
+
 	/** Names by language, in no particular order. */
 	public Set<TranslatedName> getNames() {
 		return Collections.unmodifiableSet(names);
