@@ -6,8 +6,9 @@
 # and 18; Plan P1.S0-C). Owned by the support module. P1.S1-1 implements the requirements, the
 # clearance, the meet-and-greets and the access log (IMPLEMENTATION STATUS, below); the queue and
 # the first-visit reviews stay `x-implementation: planned` for P1.S1-2. P1.S2 (Admin) builds the
-# planned ones against the mock server meanwhile. Cases, complaints, incidents, SOS and unsafe-household flags (P1.G3) are the
-# same module's and are added to this file by their own contract work; nothing here defines them.
+# planned ones against the mock server meanwhile. Cases (complaints, incidents, safety, safeguarding,
+# disputes) and provider SOS alerts (P1.G0-C, for P1.G3) are in the section CASES AND PROVIDER SOS at
+# the end of this header; unsafe-household flags (P1.G3) are still to come.
 # Service-guarantee claims (P1.V0-C) are in the section GUARANTEE CLAIMS at the end of this header.
 #
 # IMPLEMENTATION STATUS (P1.S1-1). Kept simple (owner: "make a simple system"); where the text
@@ -641,6 +642,220 @@
 # Reused rather than redeclared: OccurrenceId, IdempotencyKey, StaffNote and CustomerVisitProvider
 # from fulfilment; Limit, Cursor, LockVersion and InvalidInputProblem from booking; MoneyAmount from
 # shared.
+#
+# ==================================================================================================
+# CASES AND PROVIDER SOS (Plan P1.G0-C, for P1.G3; Design §6.7, §8.3, §8.5, §9.1, §9.2, §12.2,
+# §12.3, §12.4, §15.2, §15.5, §15.8, Appendix A "Case"). P1.G3 implements these operations, and Admin
+# and the provider app (P1.K2's SOS button) build against the mock server meanwhile. Every operation
+# here is `x-implementation: planned`. Unsafe-household flags (Design §12.3, P1.G3) are not here yet
+# (Follow-ups).
+#
+# MODULE. Design §15.2 gives "complaints, incidents, SOS, safeguarding cases, disputes" to reviews,
+# support and safety, so cases and SOS alerts are this module's. Support already calls fulfilment,
+# scheduling, assignment, provider, booking and identity; for cases and SOS it also calls
+# communications (notifications, and its `TimelineSource` SPI, communications.yaml THE TIMELINE). None
+# of them calls support. Fulfilment's live board never calls support (fulfilment.yaml, VISIT EXTRAS,
+# MODULE OWNERSHIP): see THE LIVE BOARD below.
+#
+# CASES (Design §8.5: "Case (complaint, incident, safety case, dispute): open, investigating, awaiting
+# customer or provider, resolved, closed. Each case has a type, a severity and an owner").
+# - TYPE (CaseType): COMPLAINT, INCIDENT, SAFETY, SAFEGUARDING, DISPUTE. SAFETY covers a safety
+#   report ("Safety reports go straight to a priority queue", §6.7) and harassment or abuse reports
+#   (§12.3: "a protected process"); SAFEGUARDING is the safeguarding case of §12.4 ("incident
+#   escalation with priority SLAs and safeguarding-officer ownership") and of P1.S0-C Q8 (what
+#   follows an ESCALATED first-visit review). Both are RESTRICTED: only staff with
+#   `support.view-safety-cases` see them (below).
+# - TOPIC (CaseTopic), Design §6.7's "quality, damage, missing items, conduct and safety", plus
+#   PAYMENT and OTHER.
+# - SEVERITY (CaseSeverity): LOW, MEDIUM, HIGH, CRITICAL, chosen by staff when they open the case and
+#   changed with `changeAdminCaseSeverity`.
+# - OWNER: one staff user, or none yet. A case of a restricted type is owned only by a staff user
+#   who holds `support.manage-safety-cases`, and a SAFEGUARDING case only by one who also holds
+#   `support.approve-safeguarding` (the safeguarding officer, P1.S0-C Q1) (422 `owner_not_eligible`).
+# - RELATED RECORDS: the records the case is about (communications.yaml RecordRef: a request,
+#   agreement, occurrence, invoice, provider or customer), one to ten, set when it is opened. The
+#   case appears on each of their timelines (support's TimelineSource). A case never changes those
+#   records' statuses: staff act on them through their own operations (Design §8.5: facts of another
+#   record "live on that record and are shown as badges").
+# - Who opens a case: staff in Admin (`createAdminCase`, Idempotency-Key), for example from a call
+#   they logged. The customer's "Report an issue" (§6.7) and the provider's reports (§12.3) are
+#   Follow-ups: until their entry points exist, staff open the case from the contact.
+#   Lifecycle (support's transition table; StatusHistory record type `support.case`):
+#     (open)       -> OPEN               [staff]
+#     OPEN         -investigate->        INVESTIGATING       [staff with the manage permission]
+#     OPEN, INVESTIGATING -await-response-> AWAITING_RESPONSE [the same; guard: `awaitingParty` given]
+#     AWAITING_RESPONSE -resume->        INVESTIGATING       [the same]
+#     OPEN, INVESTIGATING, AWAITING_RESPONSE -resolve-> RESOLVED [the same; guard: `resolution` given]
+#     RESOLVED     -reopen->             INVESTIGATING       [the same]
+#     RESOLVED     -close->              CLOSED              [the same]
+#   CLOSED is final. AWAITING_RESPONSE is Design §8.5's "awaiting customer or provider", with
+#   `awaitingParty` CUSTOMER or PROVIDER. Every change is one call (`changeAdminCaseStatus`) with
+#   the event, the `lockVersion` read, and an optional note; StatusHistory's reason is the
+#   resolution code or the awaited party, never the note.
+#   OPEN-QUESTION (P1.G0-C, Q8): WHETHER A RESOLVED CASE CLOSES BY ITSELF after some days, and whether
+#   the customer or provider must agree first, and how a resolution is classified. Placeholder: staff
+#   close it; nothing closes by itself; the resolution codes (CaseResolution) are ILLUSTRATIVE.
+#
+# SLA (Design §8.3: "Complaints and incidents | Safety: immediate; quality: same business day";
+# "Breached SLAs are highlighted and counted in reporting. Business hours and holidays follow the
+# market's calendar"). Each case has two due times, computed from per-market configuration by type
+# and severity when it is opened, and again from its opening time when its severity changes:
+#   `responseDueAt`    by when it must leave OPEN (someone has taken it up)
+#   `resolutionDueAt`  by when it must be RESOLVED
+# `responseBreached` and `resolutionBreached` are facts: the due time passed before the case left OPEN
+# or was RESOLVED; they stay true once set. A timer per due time (`support.case-sla:<caseId>:<kind>`,
+# rescheduled when the severity changes) marks the breach and notifies the owner, or the market's
+# case queue when there is no owner (communications, from `CaseSlaBreached`, Follow-ups). A case of a
+# restricted type notifies only holders of `support.view-safety-cases`.
+#   OPEN-QUESTION (P1.G0-C, Q5): THE SLA VALUES. The design gives examples only, and the owner has set
+#   none. Placeholder: support's section of the market settings (markets.yaml, Follow-ups; until then
+#   application configuration), by severity with an optional override by type, every value
+#   ILLUSTRATIVE and answered with `slaIllustrative: true`:
+#     severity   respond within   resolve within
+#     CRITICAL   PT15M            PT24H
+#     HIGH       PT1H             PT48H
+#     MEDIUM     PT4H             P5D
+#     LOW        PT24H            P10D
+#     SAFETY and SAFEGUARDING cases: respond within PT15M whatever their severity (§8.3 "Safety:
+#     immediate").
+#   Also open, and part of Q5: whether due times count business hours and holidays (placeholder:
+#   elapsed time, around the clock), and whether time AWAITING_RESPONSE stops the resolution clock
+#   (placeholder: no).
+#
+# CASES AND GUARANTEE CLAIMS (D15, this file's GUARANTEE CLAIMS).
+#   OPEN-QUESTION (P1.G0-C, Q6): HOW A CASE RELATES TO A GUARANTEE CLAIM. The V0-C header proposed
+#   "every claim gets a case of its own". Placeholder, simpler: a claim is its own record with its
+#   own decision and is not a case; no case is opened for it automatically. When a complaint
+#   needs more than the guarantee's remedy (damage, conduct, safety), staff open a case and relate
+#   it to the visit, and the claim and the case appear side by side on the visit's timeline.
+#
+# PROVIDER SOS (Design §12.3: "an SOS button in the provider app that alerts the ops live board with
+# location, plus optional emergency contacts, and starts a defined response procedure"; Plan P1.G3:
+# "An SOS appears on the live board within seconds and can't be dismissed without a recorded
+# outcome"; decision register, visit day Q18, accepted: "handled by the support work (P1.G3)").
+# - RAISE. The signed-in provider raises an alert (`raiseMySosAlert`) with their location when the
+#   phone has one (latitude, longitude, the device's accuracy estimate and the fix time) and
+#   optionally the visit they are at. An SOS is NEVER refused for its content: without a location
+#   it is raised without one, and an `occurrenceId` that is not one of the provider's current visits
+#   is dropped, not refused. It is idempotent twice over: a retry with the same Idempotency-Key
+#   returns the first answer, and while the provider has an alert that is not RESOLVED, a new raise
+#   returns THAT alert (200, not 201) and replaces its location with the newer fix, so a provider who
+#   presses the button again never opens a second alert, and staff see where they are now. The
+#   provider app sends it at once, retries with backoff while offline, and never waits for staff.
+# - STATES (SosAlertStatus; support's transition table; StatusHistory record type `support.sos-alert`):
+#     (raise) -> OPEN [provider]
+#     OPEN -acknowledge-> ACKNOWLEDGED [staff with `support.respond-to-sos`: the caller takes it,
+#       so other staff see someone is on it]
+#     OPEN, ACKNOWLEDGED -resolve-> RESOLVED [the same; guard: `outcome` given]
+#   RESOLVED is final. THE OUTCOME IS REQUIRED: an alert leaves the live board only by RESOLVED, with
+#   an outcome code (a 422 without one), and there is no other way to dismiss,
+#   hide or cancel it, not even for the provider. A false alarm is resolved with outcome FALSE_ALARM.
+#   Resolving may name a case (`caseId`) that staff opened for it.
+#   OPEN-QUESTION (P1.G0-C, Q9): THE RESPONSE PROCEDURE (§12.3 "a defined response procedure") and
+#   WHO MAY RESOLVE AN ALERT. Placeholder: any staff user with `support.respond-to-sos` in the
+#   market, the one who acknowledged it or another; the outcome codes are ILLUSTRATIVE
+#   (PROVIDER_SAFE, HELP_SENT, EMERGENCY_SERVICES_CALLED, FALSE_ALARM); the steps staff follow are not
+#   in the system; whether every SOS opens a SAFETY case by itself (placeholder: no, staff decide),
+#   and whether the provider may cancel a false alarm themselves (placeholder: no, they tell
+#   operations, who resolve it as FALSE_ALARM), are the owner's to decide.
+#   OPEN-QUESTION (P1.G0-C, Q10): EMERGENCY CONTACTS (§12.3 "plus optional emergency contacts").
+#   Placeholder: none; an SOS alerts staff only. Who the contacts are, how a provider records them,
+#   and whether they are told automatically are a privacy and safety question (Follow-ups: the
+#   provider module would hold the contacts).
+# - THE LIVE BOARD. Fulfilment's board never calls support, so the Admin live board page reads
+#   SOS alerts from support itself: it polls `listAdminSosAlerts` (OPEN and ACKNOWLEDGED by default,
+#   oldest first) every `pollAfterSeconds` of the response, next to fulfilment's
+#   `listAdminLiveBoardChanges`, and shows the alerts first, above the visits. A raised alert is in
+#   the first poll after it commits, so it appears within seconds. This settles fulfilment's
+#   OPEN-QUESTION (P1.E0-C, Q18) for P1.G3: fulfilment's board items and alerts never carry SOS
+#   alerts or coordinates, and no SPI is needed (fulfilment.yaml's VISIT EXTRAS suggestion of a
+#   `LiveBoardAlertSource` is not used; Follow-ups: update that text). Communications also notifies
+#   the market's holders of `support.respond-to-sos` at once (push and in-app) from `SosAlertRaised`
+#   (Follow-ups), so an alert is seen even when nobody has the board open.
+# - LOCATION (Design §12.2, §12.3, §16; as fulfilment's GPS fixes, decision register visit day Q5,
+#   accepted). The provider's exact position is personal data.
+#   - Stored: the latest fix of the alert, rounded by the server to `sosCoordinateDecimalPlaces`
+#     decimal places (5, about 1 metre, ILLUSTRATIVE), its accuracy in whole metres, the device's fix
+#     time and the server's time of receipt. A fix taken more than `sosFixStaleAfterMinutes` before
+#     it was received is kept and shown with `stale: true`: an old location is better than none in
+#     an emergency. No location is collected before or after the alert: no tracking.
+#   - Visible: only to staff with `support.view-sos-alerts`, in `listAdminSosAlerts` and on the
+#     alert, with `Cache-Control: no-store`. Every response that carries an alert's coordinates is
+#     recorded in the AuditLog as an access (`support.sos-location.read`: the staff user, the alert
+#     IDs and the time, never the coordinates), at most once per staff user and alert per
+#     `sosLocationAccessAuditMinutes` (60), so the board's polling does not flood the chain. Never
+#     back to the provider, never to a customer, never on fulfilment's board items, in events,
+#     StatusHistory, notifications or logs (a notification says only that an SOS was raised).
+#   - Kept: the coordinates are deleted by the timer `support.sos-location-purge:<alertId>`,
+#     `sosLocationRetentionDays` after the alert is RESOLVED; `locationRetainedUntil` says when. The
+#     accuracy and times stay as evidence. An alert that is not RESOLVED keeps its location.
+#   OPEN-QUESTION (P1.G0-C, Q7): HOW LONG AN SOS LOCATION IS KEPT, and whether a case related to it
+#   keeps it longer. Placeholder: `sosLocationRetentionDays` 30 (ILLUSTRATIVE, within fulfilment's
+#   accepted 14 to 30 days for GPS data, to be confirmed with data-protection counsel), the same when
+#   a case names it.
+#
+# PERMISSIONS (Design §9.2, limited to a market). Staff act in the market named by `X-Market`
+# (required: 400 without it), with the permission each operation names (403 without it, with the
+# same generic body for every refusal). A manage permission never implies a view permission. A case
+# of a restricted type is answered with 404 to a caller without `support.view-safety-cases`, and is
+# left out of their lists. Providers raise and read only their own SOS alerts, in the market of their
+# token; another provider's alert is answered with 404. Customer tokens are answered with 403.
+#   OPEN-QUESTION (P1.G0-C, Q11): which roles hold these permissions (identity seeds no roles; Design
+#   §9.2 is illustrative: "Support: complaints, customer communication"; "Dispatcher / supervisor:
+#   live board, escalations"; "Safeguarding officer: safety incidents"). Placeholder: nobody holds
+#   them until identity's roles are seeded. So that an SOS is never missed, P1.G3 must not go live
+#   before some staff user in the market holds `support.view-sos-alerts` and
+#   `support.respond-to-sos` (a launch check, Follow-ups). Proposed codes, none granted by a migration:
+#     support.view-cases          cases of type COMPLAINT, INCIDENT and DISPUTE, with their notes
+#     support.manage-cases        open them, change their status, owner and severity, add notes
+#                                 (with view-cases)
+#     support.view-safety-cases   cases of type SAFETY and SAFEGUARDING, with their notes
+#     support.manage-safety-cases open and change them (with view-safety-cases)
+#     support.view-sos-alerts     SOS alerts with their location (each read audited, above)
+#     support.respond-to-sos      acknowledge and resolve an SOS alert (with view-sos-alerts)
+#
+# FREE TEXT AND AUDIT. A case's summary, its notes, and an SOS resolution note are free text kept on
+# their record, where they can be erased; never logged, never in events, StatusHistory or the
+# AuditLog. Each input tells staff not to type phone numbers, health details, ID numbers or payment
+# details; a safeguarding case's details about a child or an elderly person stay in the booking
+# answers and support's safeguarding records, not in the case text. Reads of a SAFEGUARDING case's
+# notes are recorded in the access log of sensitive household details (SAFEGUARDING above,
+# `SensitiveDetailsAccessRecorder`), like the safeguarding staff notes. Recorded in the AuditLog,
+# with IDs and codes only: every SOS resolution (`support.sos-alert.resolved`, with the outcome), the
+# SOS location reads above, and every change of a case's owner or severity
+# (`support.case.owner-changed`, `support.case.severity-changed`, with from and to).
+#
+# EVENTS (published after commit, MarketEvent, IDs and codes only, no personal data, no location):
+#   `SosAlertRaised` (eventId, marketId, alertId, providerId), for communications (notify responders)
+#   `SosAlertStatusChanged` (eventId, marketId, alertId, providerId, from, to)
+#   `CaseStatusChanged` (eventId, marketId, caseId, type, severity, from, to)
+#   `CaseSlaBreached` (eventId, marketId, caseId, type, severity, which due time)
+# Listeners record their work with `ProcessedEvents.processOnce`.
+#
+# RETRIES. `createAdminCase`, `addAdminCaseNote` and `raiseMySosAlert` carry fulfilment's
+# `Idempotency-Key` header (fulfilment.yaml IdempotencyKey and its rules). Every other change sends
+# the `lockVersion` read; a stale one is 409 `concurrent-change`. Adding a note does not change the
+# case's `lockVersion`.
+#
+# PROBLEMS. 409: `urn:home-service:problem:case-state-conflict` (no such transition from the case's
+# status), `urn:home-service:problem:sos-alert-state-conflict` (the alert's status does not allow
+# this), `concurrent-change` (shared.yaml ConcurrentChange) and `idempotency-request-in-progress`
+# (fulfilment). Retrying a state conflict does not help. 422: booking's InvalidInputProblem with one
+# code per problem (each operation lists its codes), or fulfilment's `idempotency-key-reused`.
+#
+# CONFIGURATION (per market; every value ILLUSTRATIVE until the owner sets it):
+#   caseSla                        the table above (Q5)
+#   sosCoordinateDecimalPlaces     5, about 1 metre (as fulfilment's GPS fixes)
+#   sosFixStaleAfterMinutes        10 (as fulfilment's `gpsFixDelayedAfterMinutes`)
+#   sosLocationRetentionDays       30 after RESOLVED (Q7)
+# API limits (not business rules): a page holds at most 100 items, 50 by default; a case has at most
+# 10 related records; a summary at most 2000 characters, a note 2000, a resolution note 500;
+# `pollAfterSeconds` 5; `sosLocationAccessAuditMinutes` 60.
+#
+# Reused rather than redeclared: RecordRef from communications; IdempotencyKey and its problems from
+# fulfilment; Limit, Cursor, LockVersion and InvalidInputProblem from booking; the NoStore header from
+# provider. Every ID and coordinate in the examples is fake, and the examples hold no personal data:
+# records name people only by ID.
 openapi: 3.1.1
 info:
   title: home-service support module
@@ -1806,6 +2021,620 @@ paths:
           $ref: '#/components/responses/GuaranteeConflict'
         '422':
           $ref: '#/components/responses/GuaranteeInvalidInput'
+  /api/v1/admin/cases:
+    get:
+      operationId: listAdminCases
+      x-implementation: planned
+      tags: [support]
+      summary: "List cases: complaints, incidents, safety, safeguarding and disputes (staff)"
+      description: >-
+        The market's cases without their notes, the most urgent first: by the next due time that is
+        still open (`responseDueAt` while OPEN, then `resolutionDueAt` until RESOLVED), then ID;
+        RESOLVED and CLOSED cases after them, newest first. Filters: status (every status but CLOSED
+        by default), type, severity, owner (the caller's own staff user ID for "my cases"), a related
+        record (both `recordType` and `recordId`, 422 with only one) and breached only. Cases of a
+        restricted type (SAFETY, SAFEGUARDING) are left out without `support.view-safety-cases`.
+        Staff: `support.view-cases` or `support.view-safety-cases` in the market named by `X-Market`
+        (400 without the header); with only one of them, only the cases it covers.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/CaseStatusFilter'
+        - $ref: '#/components/parameters/CaseTypeFilter'
+        - $ref: '#/components/parameters/CaseSeverityFilter'
+        - $ref: '#/components/parameters/CaseOwnerFilter'
+        - $ref: './communications.yaml#/components/parameters/RecordTypeFilter'
+        - $ref: './communications.yaml#/components/parameters/RecordIdFilter'
+        - $ref: '#/components/parameters/CaseBreachedFilter'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of cases.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCasePage'
+              examples:
+                queue:
+                  $ref: '#/components/examples/AdminCasePageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/CaseInvalidInput'
+    post:
+      operationId: createAdminCase
+      x-implementation: planned
+      tags: [support]
+      summary: "Open a case (staff)"
+      description: >-
+        Opens a case in OPEN with its type, topic, severity, summary, related records and, optionally,
+        its owner; its SLA due times are computed from the market's configuration (file header, SLA).
+        422 codes: `record_not_found` (a related record that does not exist in the market),
+        `too_many_records`, `owner_not_eligible`. A retry with the same Idempotency-Key returns the
+        first answer. Staff: `support.manage-cases` and `support.view-cases` for COMPLAINT, INCIDENT
+        and DISPUTE; `support.manage-safety-cases` and `support.view-safety-cases` for SAFETY and
+        SAFEGUARDING; in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCaseInput'
+            examples:
+              damage:
+                $ref: '#/components/examples/AdminCaseInputDamage'
+      responses:
+        '201':
+          description: The case, OPEN.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCase'
+              examples:
+                open:
+                  $ref: '#/components/examples/AdminCaseOpen'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/CaseConflict'
+        '422':
+          $ref: '#/components/responses/CaseInvalidInput'
+  /api/v1/admin/cases/{caseId}:
+    parameters:
+      - $ref: '#/components/parameters/CaseId'
+    get:
+      operationId: getAdminCase
+      x-implementation: planned
+      tags: [support]
+      summary: "Get one case with its notes (staff)"
+      description: >-
+        The case with its SLA due times and breaches, its related records, its notes and its
+        `lockVersion`. Its status history and contacts are on its timeline
+        (communications.yaml `getAdminRecordTimeline`, record type `support.case`). A case of a
+        restricted type is answered with 404 without `support.view-safety-cases`; reading a
+        SAFEGUARDING case's notes is recorded in the access log. Staff: the view permission of the
+        case's type in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The case.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCase'
+              examples:
+                investigating:
+                  $ref: '#/components/examples/AdminCaseInvestigating'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/cases/{caseId}/status-change:
+    parameters:
+      - $ref: '#/components/parameters/CaseId'
+    post:
+      operationId: changeAdminCaseStatus
+      x-implementation: planned
+      tags: [support]
+      summary: "Move a case to its next status (staff)"
+      description: >-
+        Applies one event of the case's transition table (file header, CASES): `investigate`,
+        `await-response` (with `awaitingParty`), `resume`, `resolve` (with `resolution`), `reopen`
+        or `close`, with an optional note kept on the case. An event the case's status does not
+        allow is 409 `case-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. 422
+        codes: `awaiting_party_required`, `resolution_required`, `not_allowed_for_event` (an
+        `awaitingParty` or `resolution` with another event). A case of a restricted type is
+        answered with 404 without `support.view-safety-cases`. Staff: the manage and view
+        permissions of the case's type in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCaseStatusChangeInput'
+            examples:
+              investigate:
+                $ref: '#/components/examples/AdminCaseStatusChangeInvestigate'
+              resolve:
+                $ref: '#/components/examples/AdminCaseStatusChangeResolve'
+      responses:
+        '200':
+          description: The case in its new status.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCase'
+              examples:
+                investigating:
+                  $ref: '#/components/examples/AdminCaseInvestigating'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CaseConflict'
+        '422':
+          $ref: '#/components/responses/CaseInvalidInput'
+  /api/v1/admin/cases/{caseId}/owner:
+    parameters:
+      - $ref: '#/components/parameters/CaseId'
+    post:
+      operationId: assignAdminCaseOwner
+      x-implementation: planned
+      tags: [support]
+      summary: "Give a case to an owner (staff)"
+      description: >-
+        Sets the case's owner, a staff user who holds the manage permission of its type in the
+        market (and `support.approve-safeguarding` for a SAFEGUARDING case), or the caller's own ID
+        to take it; 422 `owner_not_eligible` otherwise. Its status and due times stay. A CLOSED case
+        is 409 `case-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. Recorded in
+        the AuditLog. A case of a restricted type is answered with 404 without
+        `support.view-safety-cases`. Staff: the manage and view permissions of the case's type in
+        the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCaseOwnerInput'
+            example:
+              lockVersion: 0
+              ownerId: 0195c0de-0000-7000-8000-00000000a002
+      responses:
+        '200':
+          description: The case with its new owner.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCase'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CaseConflict'
+        '422':
+          $ref: '#/components/responses/CaseInvalidInput'
+  /api/v1/admin/cases/{caseId}/severity:
+    parameters:
+      - $ref: '#/components/parameters/CaseId'
+    post:
+      operationId: changeAdminCaseSeverity
+      x-implementation: planned
+      tags: [support]
+      summary: "Change a case's severity, and so its SLA due times (staff)"
+      description: >-
+        Sets the severity and computes the due times again from the case's opening time (file
+        header, SLA); a breach already recorded stays. A RESOLVED or CLOSED case is 409
+        `case-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. Recorded in the
+        AuditLog. A case of a restricted type is answered with 404 without
+        `support.view-safety-cases`. Staff: the manage and view permissions of the case's type in
+        the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCaseSeverityInput'
+            example:
+              lockVersion: 1
+              severity: HIGH
+      responses:
+        '200':
+          description: The case with its new severity and due times.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCase'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CaseConflict'
+        '422':
+          $ref: '#/components/responses/CaseInvalidInput'
+  /api/v1/admin/cases/{caseId}/notes:
+    parameters:
+      - $ref: '#/components/parameters/CaseId'
+    post:
+      operationId: addAdminCaseNote
+      x-implementation: planned
+      tags: [support]
+      summary: "Add a note to a case (staff)"
+      description: >-
+        Adds a staff note to a case that is not CLOSED (409 `case-state-conflict` otherwise). Notes
+        are never changed; they can be erased. It does not change the case's `lockVersion`. A retry
+        with the same Idempotency-Key returns the first answer. A case of a restricted type is
+        answered with 404 without `support.view-safety-cases`. Staff: the manage and view
+        permissions of the case's type in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCaseNoteInput'
+            example:
+              text: Asked the provider for their account of the visit.
+      responses:
+        '201':
+          description: The note.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseNote'
+              examples:
+                note:
+                  $ref: '#/components/examples/CaseNoteExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/CaseConflict'
+        '422':
+          $ref: '#/components/responses/CaseInvalidInput'
+  /api/v1/provider/sos-alerts:
+    post:
+      operationId: raiseMySosAlert
+      x-implementation: planned
+      tags: [support]
+      summary: "Raise an SOS alert (provider)"
+      description: >-
+        Alerts operations at once (file header, PROVIDER SOS). Never refused for its content: the
+        location is optional, and an `occurrenceId` that is not one of the provider's current
+        visits is dropped. While the provider has an alert that is not RESOLVED, the same alert is
+        returned with 200 and its location replaced by this newer fix; otherwise a new alert is
+        raised (201). A retry with the same Idempotency-Key returns the first answer. The response
+        never echoes the location. Providers only (403 for customer and staff tokens), in the market
+        of their token.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SosAlertInput'
+            examples:
+              atVisit:
+                $ref: '#/components/examples/SosAlertInputAtVisit'
+              noLocation:
+                $ref: '#/components/examples/SosAlertInputNoLocation'
+      responses:
+        '200':
+          description: The provider's alert that was already open, with its location updated.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MySosAlert'
+              examples:
+                acknowledged:
+                  $ref: '#/components/examples/MySosAlertAcknowledged'
+        '201':
+          description: A new alert, OPEN.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MySosAlert'
+              examples:
+                open:
+                  $ref: '#/components/examples/MySosAlertOpen'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/SosConflict'
+        '422':
+          $ref: '#/components/responses/SosInvalidInput'
+  /api/v1/provider/sos-alerts/{alertId}:
+    parameters:
+      - $ref: '#/components/parameters/SosAlertId'
+    get:
+      operationId: getMySosAlert
+      x-implementation: planned
+      tags: [support]
+      summary: "Get the status of the signed-in provider's SOS alert"
+      description: >-
+        Whether operations have seen the alert (ACKNOWLEDGED) and when it was resolved, so the app
+        can show that help is on the way. Never the location, the outcome note or who handled it.
+        Another provider's alert is answered with 404. Providers only (403 for customer and staff
+        tokens), in the market of their token.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The alert.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MySosAlert'
+              examples:
+                acknowledged:
+                  $ref: '#/components/examples/MySosAlertAcknowledged'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/sos-alerts:
+    get:
+      operationId: listAdminSosAlerts
+      x-implementation: planned
+      tags: [support]
+      summary: "List SOS alerts with their location, for the live board (staff)"
+      description: >-
+        The market's SOS alerts, OPEN and ACKNOWLEDGED by default, oldest first (by `raisedAt`,
+        then ID); with a status filter that includes RESOLVED, RESOLVED ones come after them, newest
+        first. The Admin live board polls it every `pollAfterSeconds` and shows these alerts above
+        the visits (file header, THE LIVE BOARD). Each alert carries the provider's latest location
+        while it is kept, with `Cache-Control: no-store`; the read is recorded in the AuditLog (file
+        header, LOCATION). Staff: `support.view-sos-alerts` in the market named by `X-Market` (400
+        without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/SosAlertStatusFilter'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of alerts.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSosAlertPage'
+              examples:
+                open:
+                  $ref: '#/components/examples/AdminSosAlertPageExample'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/sos-alerts/{alertId}/acknowledgement:
+    parameters:
+      - $ref: '#/components/parameters/SosAlertId'
+    post:
+      operationId: acknowledgeAdminSosAlert
+      x-implementation: planned
+      tags: [support]
+      summary: "Take an SOS alert (staff)"
+      description: >-
+        OPEN to ACKNOWLEDGED: the caller takes the alert, so other staff see someone is on it, and
+        the provider's app shows that operations have seen it. The alert stays on the board until it
+        is resolved with an outcome. An alert that is not OPEN is 409 `sos-alert-state-conflict`; a
+        stale `lockVersion` is 409 `concurrent-change`. Staff: `support.respond-to-sos` and
+        `support.view-sos-alerts` in the market named by `X-Market` (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './booking.yaml#/components/schemas/LockVersionInput'
+            example:
+              lockVersion: 0
+      responses:
+        '200':
+          description: The alert, ACKNOWLEDGED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSosAlert'
+              examples:
+                acknowledged:
+                  $ref: '#/components/examples/AdminSosAlertAcknowledged'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/SosConflict'
+  /api/v1/admin/sos-alerts/{alertId}/resolution:
+    parameters:
+      - $ref: '#/components/parameters/SosAlertId'
+    post:
+      operationId: resolveAdminSosAlert
+      x-implementation: planned
+      tags: [support]
+      summary: "Resolve an SOS alert with its outcome (staff)"
+      description: >-
+        OPEN or ACKNOWLEDGED to RESOLVED, with the outcome (required: a 422 without it), an
+        optional note kept on the alert, and optionally the case opened for it (`caseId`, 422
+        `case_not_found` for a case that does not exist in the market). This is the only way an
+        alert leaves the live board. A RESOLVED alert is 409 `sos-alert-state-conflict`; a stale
+        `lockVersion` is 409 `concurrent-change`. Recorded in the AuditLog (the note stays on the
+        alert). The location's deletion timer starts (file header, LOCATION). Staff:
+        `support.respond-to-sos` and `support.view-sos-alerts` in the market named by `X-Market`
+        (400 without the header).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminSosResolutionInput'
+            examples:
+              safe:
+                $ref: '#/components/examples/AdminSosResolutionInputSafe'
+      responses:
+        '200':
+          description: The alert, RESOLVED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+            Cache-Control:
+              $ref: './provider.yaml#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSosAlert'
+              examples:
+                resolved:
+                  $ref: '#/components/examples/AdminSosAlertResolved'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/SosConflict'
+        '422':
+          $ref: '#/components/responses/SosInvalidInput'
 components:
   parameters:
     MeetAndGreetId:
@@ -1971,6 +2800,79 @@ components:
         uniqueItems: true
         items:
           $ref: '#/components/schemas/GuaranteeClaimStatus'
+    CaseId:
+      name: caseId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CaseStatusFilter:
+      name: status
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only cases in one of these statuses (every status but CLOSED when absent).
+      schema:
+        type: array
+        items:
+          $ref: '#/components/schemas/CaseStatus'
+    CaseTypeFilter:
+      name: type
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only cases of these types.
+      schema:
+        type: array
+        items:
+          $ref: '#/components/schemas/CaseType'
+    CaseSeverityFilter:
+      name: severity
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only cases of these severities.
+      schema:
+        type: array
+        items:
+          $ref: '#/components/schemas/CaseSeverity'
+    CaseOwnerFilter:
+      name: ownerId
+      in: query
+      required: false
+      description: Only cases owned by this staff user (the caller's own ID for "my cases").
+      schema:
+        type: string
+        format: uuid
+    CaseBreachedFilter:
+      name: breached
+      in: query
+      required: false
+      description: "`true`: only cases with a breached response or resolution due time."
+      schema:
+        type: boolean
+    SosAlertId:
+      name: alertId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SosAlertStatusFilter:
+      name: status
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only alerts in one of these statuses (OPEN and ACKNOWLEDGED when absent).
+      schema:
+        type: array
+        items:
+          $ref: '#/components/schemas/SosAlertStatus'
   schemas:
     SafeguardingRequirements:
       type: object
@@ -3336,6 +4238,418 @@ components:
           $ref: '#/components/schemas/GuaranteeRejectionReason'
         note:
           $ref: './fulfilment.yaml#/components/schemas/StaffNote'
+    # --- Cases and provider SOS (P1.G0-C) ---
+    CaseType:
+      type: string
+      description: >-
+        Design §8.5's case types, with SAFEGUARDING for §12.4's safeguarding cases. SAFETY and
+        SAFEGUARDING are restricted (file header, PERMISSIONS).
+      enum: [COMPLAINT, INCIDENT, SAFETY, SAFEGUARDING, DISPUTE]
+    CaseTopic:
+      type: string
+      description: What the case is about (Design §6.7's "quality, damage, missing items, conduct and safety"), plus PAYMENT and OTHER.
+      enum: [QUALITY, DAMAGE, MISSING_ITEMS, CONDUCT, SAFETY, PAYMENT, OTHER]
+    CaseSeverity:
+      type: string
+      description: The case's severity; with its type, it sets the SLA due times (file header, SLA).
+      enum: [LOW, MEDIUM, HIGH, CRITICAL]
+    CaseStatus:
+      type: string
+      description: >-
+        Design §8.5's case statuses; AWAITING_RESPONSE is "awaiting customer or provider", with
+        `awaitingParty`. CLOSED is final.
+      enum: [OPEN, INVESTIGATING, AWAITING_RESPONSE, RESOLVED, CLOSED]
+    CaseAwaitingParty:
+      type: string
+      enum: [CUSTOMER, PROVIDER]
+    CaseResolution:
+      type: string
+      description: >-
+        How a RESOLVED case ended (ILLUSTRATIVE codes, part of Q8). ACTION_TAKEN: staff acted on the
+        related records; NO_ACTION_NEEDED; REFERRED: handed to a guarantee claim, the provider
+        module's suspension or an outside authority; DUPLICATE of another case; WITHDRAWN by the
+        person who raised it.
+      enum: [ACTION_TAKEN, NO_ACTION_NEEDED, REFERRED, DUPLICATE, WITHDRAWN]
+    CaseEvent:
+      type: string
+      description: An event of the case's transition table (file header, CASES).
+      enum: [investigate, await-response, resume, resolve, reopen, close]
+    CaseReportedBy:
+      type: string
+      description: Who raised the matter. OTHER is someone without a record here.
+      enum: [CUSTOMER, PROVIDER, STAFF, OTHER]
+    CaseSummary:
+      type: string
+      minLength: 1
+      maxLength: 2000
+      description: >-
+        What happened, as reported. Free text, kept on the case, where it can be erased; never logged,
+        never in events, StatusHistory or the AuditLog. No phone numbers, health details, ID numbers or
+        payment details; a child's or an elderly person's details stay in the booking answers.
+    CaseNoteText:
+      type: string
+      minLength: 1
+      maxLength: 2000
+      description: >-
+        A staff note. Free text, kept on the case, where it can be erased; never logged, never in
+        events, StatusHistory or the AuditLog. No phone numbers, health details, ID numbers or payment
+        details.
+    CaseRelatedRecords:
+      type: array
+      description: The records the case is about, one to ten (file header, CASES).
+      minItems: 1
+      maxItems: 10
+      items:
+        $ref: './communications.yaml#/components/schemas/RecordRef'
+    AdminCaseInput:
+      type: object
+      required: [type, topic, severity, reportedBy, summary, relatedRecords]
+      additionalProperties: false
+      properties:
+        type:
+          $ref: '#/components/schemas/CaseType'
+        topic:
+          $ref: '#/components/schemas/CaseTopic'
+        severity:
+          $ref: '#/components/schemas/CaseSeverity'
+        reportedBy:
+          $ref: '#/components/schemas/CaseReportedBy'
+        summary:
+          $ref: '#/components/schemas/CaseSummary'
+        relatedRecords:
+          $ref: '#/components/schemas/CaseRelatedRecords'
+        ownerId:
+          type: string
+          format: uuid
+          description: The staff user who owns it; none when absent.
+    CaseNote:
+      type: object
+      description: A staff note on a case. Its text is absent once erased.
+      required: [id, writtenAt, writtenBy]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        writtenAt:
+          type: string
+          format: date-time
+        writtenBy:
+          type: string
+          format: uuid
+          description: The staff user.
+        text:
+          $ref: '#/components/schemas/CaseNoteText'
+    AdminCase:
+      type: object
+      description: >-
+        A case. Lists leave out its summary and notes; the single-case reads and changes include them
+        (notes oldest first). The summary is absent once erased.
+      required: [id, reference, type, topic, severity, status, reportedBy, relatedRecords, openedAt, openedBy, responseDueAt, resolutionDueAt, responseBreached, resolutionBreached, slaIllustrative, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          type: string
+          description: A short, readable reference, unique in the market, to read out instead of the ID.
+          pattern: '^CS-[0-9A-Z]{4}-[0-9A-Z]{4}$'
+        type:
+          $ref: '#/components/schemas/CaseType'
+        topic:
+          $ref: '#/components/schemas/CaseTopic'
+        severity:
+          $ref: '#/components/schemas/CaseSeverity'
+        status:
+          $ref: '#/components/schemas/CaseStatus'
+        awaitingParty:
+          $ref: '#/components/schemas/CaseAwaitingParty'
+        resolution:
+          $ref: '#/components/schemas/CaseResolution'
+        reportedBy:
+          $ref: '#/components/schemas/CaseReportedBy'
+        relatedRecords:
+          $ref: '#/components/schemas/CaseRelatedRecords'
+        ownerId:
+          type: string
+          format: uuid
+          description: The staff user who owns it; absent while nobody does.
+        openedAt:
+          type: string
+          format: date-time
+        openedBy:
+          type: string
+          format: uuid
+          description: The staff user who opened it.
+        responseDueAt:
+          type: string
+          format: date-time
+          description: By when it must leave OPEN.
+        resolutionDueAt:
+          type: string
+          format: date-time
+          description: By when it must be RESOLVED.
+        responseBreached:
+          type: boolean
+        resolutionBreached:
+          type: boolean
+        slaIllustrative:
+          type: boolean
+          description: "`true` while the market's SLA values are ILLUSTRATIVE placeholders (Q5)."
+        resolvedAt:
+          type: string
+          format: date-time
+        closedAt:
+          type: string
+          format: date-time
+        summary:
+          $ref: '#/components/schemas/CaseSummary'
+        notes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CaseNote'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminCasePage:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminCase'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    AdminCaseStatusChangeInput:
+      type: object
+      description: "`awaitingParty` only with `await-response`, `resolution` only with `resolve` (and required there)."
+      required: [lockVersion, event]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        event:
+          $ref: '#/components/schemas/CaseEvent'
+        awaitingParty:
+          $ref: '#/components/schemas/CaseAwaitingParty'
+        resolution:
+          $ref: '#/components/schemas/CaseResolution'
+        note:
+          $ref: '#/components/schemas/CaseNoteText'
+    AdminCaseOwnerInput:
+      type: object
+      required: [lockVersion, ownerId]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        ownerId:
+          type: string
+          format: uuid
+          description: The new owner (the caller's own ID to take the case).
+    AdminCaseSeverityInput:
+      type: object
+      required: [lockVersion, severity]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        severity:
+          $ref: '#/components/schemas/CaseSeverity'
+    AdminCaseNoteInput:
+      type: object
+      required: [text]
+      additionalProperties: false
+      properties:
+        text:
+          $ref: '#/components/schemas/CaseNoteText'
+    SosAlertStatus:
+      type: string
+      description: "OPEN: raised, nobody has taken it yet. ACKNOWLEDGED: a staff member is on it. RESOLVED: closed with an outcome; final."
+      enum: [OPEN, ACKNOWLEDGED, RESOLVED]
+    SosOutcome:
+      type: string
+      description: How an alert was resolved (ILLUSTRATIVE codes, Q9).
+      enum: [PROVIDER_SAFE, HELP_SENT, EMERGENCY_SERVICES_CALLED, FALSE_ALARM]
+    SosLocationInput:
+      type: object
+      description: >-
+        The phone's location fix. Stored rounded (file header, LOCATION); never logged. Not range-checked
+        by the schema, so an SOS is never refused for it: a fix with a coordinate out of range, or a
+        negative accuracy, is dropped and the alert is raised without a location.
+      required: [latitude, longitude]
+      properties:
+        latitude:
+          type: number
+        longitude:
+          type: number
+        accuracyMetres:
+          type: number
+          description: The device's accuracy estimate.
+        fixedAt:
+          type: string
+          format: date-time
+          description: When the device took the fix; the time of receipt when absent.
+    SosAlertInput:
+      type: object
+      description: >-
+        Everything is optional, and unknown properties are ignored, so an SOS is never refused for
+        what it holds or lacks.
+      properties:
+        location:
+          $ref: '#/components/schemas/SosLocationInput'
+        occurrenceId:
+          type: string
+          format: uuid
+          description: The visit the provider is at, if any; dropped if it is not one of theirs.
+    MySosAlert:
+      type: object
+      description: The provider's view of their alert. Never the location, outcome, note or who handled it.
+      required: [id, status, raisedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/SosAlertStatus'
+        raisedAt:
+          type: string
+          format: date-time
+        acknowledgedAt:
+          type: string
+          format: date-time
+        resolvedAt:
+          type: string
+          format: date-time
+    SosLocation:
+      type: object
+      description: The alert's latest location, rounded (file header, LOCATION).
+      required: [latitude, longitude, fixedAt, receivedAt, stale]
+      additionalProperties: false
+      properties:
+        latitude:
+          type: number
+          minimum: -90
+          maximum: 90
+        longitude:
+          type: number
+          minimum: -180
+          maximum: 180
+        accuracyMetres:
+          type: integer
+          minimum: 0
+        fixedAt:
+          type: string
+          format: date-time
+        receivedAt:
+          type: string
+          format: date-time
+        stale:
+          type: boolean
+          description: The fix was taken more than `sosFixStaleAfterMinutes` before it was received.
+    AdminSosAlert:
+      type: object
+      description: >-
+        An SOS alert for staff. `location` is absent when the provider's phone sent none, and once it
+        is deleted (`locationDeletedAt`). The provider's name and phone number are on the provider
+        record (provider.yaml), not here.
+      required: [id, providerId, status, raisedAt, lockVersion]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        occurrenceId:
+          type: string
+          format: uuid
+          description: The visit the provider said they were at, if it is one of theirs.
+        status:
+          $ref: '#/components/schemas/SosAlertStatus'
+        raisedAt:
+          type: string
+          format: date-time
+        lastRaisedAt:
+          type: string
+          format: date-time
+          description: When the provider last pressed the button again (and the location was replaced).
+        location:
+          $ref: '#/components/schemas/SosLocation'
+        locationRetainedUntil:
+          type: string
+          format: date-time
+          description: When the location will be deleted; set once the alert is RESOLVED.
+        locationDeletedAt:
+          type: string
+          format: date-time
+        acknowledgedAt:
+          type: string
+          format: date-time
+        acknowledgedBy:
+          type: string
+          format: uuid
+          description: The staff user who took it.
+        resolvedAt:
+          type: string
+          format: date-time
+        resolvedBy:
+          type: string
+          format: uuid
+        outcome:
+          $ref: '#/components/schemas/SosOutcome'
+        resolutionNote:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Free text, kept on the alert, where it can be erased; never logged.
+        caseId:
+          type: string
+          format: uuid
+          description: The case opened for it, if any.
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+    AdminSosAlertPage:
+      type: object
+      required: [items, pollAfterSeconds]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminSosAlert'
+        pollAfterSeconds:
+          type: integer
+          minimum: 1
+          description: How long the live board waits before it asks again (API limit).
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    AdminSosResolutionInput:
+      type: object
+      required: [lockVersion, outcome]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        outcome:
+          $ref: '#/components/schemas/SosOutcome'
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: >-
+            What happened. Free text, kept on the alert, where it can be erased; never logged. No
+            phone numbers, health details, ID numbers or payment details.
+        caseId:
+          type: string
+          format: uuid
+          description: A case opened for this alert.
   responses:
     SafeguardingConflict:
       description: >-
@@ -3468,6 +4782,104 @@ components:
                 errors:
                   - pointer: /remedy
                     code: remedy_not_offered
+            idempotencyKeyReused:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
+    CaseConflict:
+      description: >-
+        409, with one of three problem types. `urn:home-service:problem:case-state-conflict`: the
+        case's status does not allow this; retrying does not help. `urn:home-service:problem:concurrent-change`:
+        a stale `lockVersion`; reload and retry. `urn:home-service:problem:idempotency-request-in-progress`:
+        the same Idempotency-Key is still being handled.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: '#/components/examples/CaseStateConflictProblem'
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+            inProgress:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+    CaseInvalidInput:
+      description: >-
+        422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong
+        (booking's InvalidInputProblem, with `errors`; each operation lists its codes). Or
+        `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without
+        `errors`).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+              - $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
+          examples:
+            resolutionRequired:
+              summary: A resolve without its resolution
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The input is not acceptable.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /resolution
+                    code: resolution_required
+            idempotencyKeyReused:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
+    SosConflict:
+      description: >-
+        409, with one of three problem types. `urn:home-service:problem:sos-alert-state-conflict`:
+        the alert's status does not allow this (for example it is already RESOLVED); retrying does
+        not help. `urn:home-service:problem:concurrent-change`: a stale `lockVersion`; reload and
+        retry. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key
+        is still being handled (the provider app retries shortly).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              $ref: '#/components/examples/SosAlertStateConflictProblem'
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+            inProgress:
+              $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+    SosInvalidInput:
+      description: >-
+        422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong
+        (booking's InvalidInputProblem, with `errors`): for a resolution, a missing `outcome` or
+        `case_not_found`. A raise is never refused for its content; for it, only the Idempotency-Key
+        problem applies. Or `urn:home-service:problem:idempotency-key-reused` (fulfilment's
+        plain Problem, without `errors`).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+              - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+              - $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
+          examples:
+            outcomeMissing:
+              summary: A resolution without an outcome
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: The input is not acceptable.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /outcome
+                    code: required
             idempotencyKeyReused:
               $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
   examples:
@@ -4299,4 +5711,219 @@ components:
         title: Claim evaluated again
         status: 409
         detail: The visit's invoice changed since this claim was evaluated. Reload it and decide again.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    AdminCaseInputDamage:
+      summary: A customer's damage complaint after a visit, logged from a call
+      value:
+        type: COMPLAINT
+        topic: DAMAGE
+        severity: MEDIUM
+        reportedBy: CUSTOMER
+        summary: Customer reports a cracked vase after the visit.
+        relatedRecords:
+          - recordType: scheduling.occurrence
+            recordId: 0194a1b2-3c00-7d00-8e00-000000000101
+          - recordType: customer.customer
+            recordId: 0195c0de-0000-7000-8000-0000000000c1
+    AdminCaseOpen:
+      summary: The case, OPEN, with ILLUSTRATIVE SLA due times
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000a5
+        reference: CS-7K2M-4Q9X
+        type: COMPLAINT
+        topic: DAMAGE
+        severity: MEDIUM
+        status: OPEN
+        reportedBy: CUSTOMER
+        relatedRecords:
+          - recordType: scheduling.occurrence
+            recordId: 0194a1b2-3c00-7d00-8e00-000000000101
+          - recordType: customer.customer
+            recordId: 0195c0de-0000-7000-8000-0000000000c1
+        openedAt: '2027-01-12T08:00:00Z'
+        openedBy: 0195c0de-0000-7000-8000-00000000a001
+        responseDueAt: '2027-01-12T12:00:00Z'
+        resolutionDueAt: '2027-01-17T08:00:00Z'
+        responseBreached: false
+        resolutionBreached: false
+        slaIllustrative: true
+        summary: Customer reports a cracked vase after the visit.
+        notes: []
+        lockVersion: 0
+    AdminCaseInvestigating:
+      summary: The case, INVESTIGATING, with an owner and a note
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000a5
+        reference: CS-7K2M-4Q9X
+        type: COMPLAINT
+        topic: DAMAGE
+        severity: MEDIUM
+        status: INVESTIGATING
+        reportedBy: CUSTOMER
+        relatedRecords:
+          - recordType: scheduling.occurrence
+            recordId: 0194a1b2-3c00-7d00-8e00-000000000101
+          - recordType: customer.customer
+            recordId: 0195c0de-0000-7000-8000-0000000000c1
+        ownerId: 0195c0de-0000-7000-8000-00000000a001
+        openedAt: '2027-01-12T08:00:00Z'
+        openedBy: 0195c0de-0000-7000-8000-00000000a001
+        responseDueAt: '2027-01-12T12:00:00Z'
+        resolutionDueAt: '2027-01-17T08:00:00Z'
+        responseBreached: false
+        resolutionBreached: false
+        slaIllustrative: true
+        summary: Customer reports a cracked vase after the visit.
+        notes:
+          - id: 0195c0de-0000-7000-8000-0000000000a6
+            writtenAt: '2027-01-12T08:30:00Z'
+            writtenBy: 0195c0de-0000-7000-8000-00000000a001
+            text: Asked the provider for their account of the visit.
+        lockVersion: 2
+    AdminCasePageExample:
+      summary: The case queue, most urgent first
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-0000000000a5
+            reference: CS-7K2M-4Q9X
+            type: COMPLAINT
+            topic: DAMAGE
+            severity: MEDIUM
+            status: OPEN
+            reportedBy: CUSTOMER
+            relatedRecords:
+              - recordType: scheduling.occurrence
+                recordId: 0194a1b2-3c00-7d00-8e00-000000000101
+            openedAt: '2027-01-12T08:00:00Z'
+            openedBy: 0195c0de-0000-7000-8000-00000000a001
+            responseDueAt: '2027-01-12T12:00:00Z'
+            resolutionDueAt: '2027-01-17T08:00:00Z'
+            responseBreached: false
+            resolutionBreached: false
+            slaIllustrative: true
+            lockVersion: 0
+    AdminCaseStatusChangeInvestigate:
+      summary: Start investigating
+      value:
+        lockVersion: 1
+        event: investigate
+    AdminCaseStatusChangeResolve:
+      summary: Resolve with a resolution code and a note
+      value:
+        lockVersion: 3
+        event: resolve
+        resolution: ACTION_TAKEN
+        note: Replacement arranged with the customer's agreement.
+    CaseNoteExample:
+      summary: A staff note
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000a6
+        writtenAt: '2027-01-12T08:30:00Z'
+        writtenBy: 0195c0de-0000-7000-8000-00000000a001
+        text: Asked the provider for their account of the visit.
+    CaseStateConflictProblem:
+      summary: The case's status does not allow this
+      value:
+        type: urn:home-service:problem:case-state-conflict
+        title: Case status conflict
+        status: 409
+        detail: The case's status does not allow this change.
+        correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    SosAlertInputAtVisit:
+      summary: An SOS during a visit, with a location fix (fake coordinates)
+      value:
+        location:
+          latitude: 0.0001
+          longitude: 0.0002
+          accuracyMetres: 12
+          fixedAt: '2027-01-12T09:14:50Z'
+        occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000101
+    SosAlertInputNoLocation:
+      summary: An SOS without a location (no fix on the phone)
+      value: {}
+    MySosAlertOpen:
+      summary: A new alert, not taken yet
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000b9
+        status: OPEN
+        raisedAt: '2027-01-12T09:15:00Z'
+    MySosAlertAcknowledged:
+      summary: Operations have seen the alert
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000b9
+        status: ACKNOWLEDGED
+        raisedAt: '2027-01-12T09:15:00Z'
+        acknowledgedAt: '2027-01-12T09:15:40Z'
+    AdminSosAlertPageExample:
+      summary: One open alert on the live board (fake coordinates)
+      value:
+        items:
+          - id: 0195c0de-0000-7000-8000-0000000000b9
+            providerId: 0195c0de-0000-7000-8000-00000000e0a1
+            occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000101
+            status: OPEN
+            raisedAt: '2027-01-12T09:15:00Z'
+            location:
+              latitude: 0.0001
+              longitude: 0.0002
+              accuracyMetres: 12
+              fixedAt: '2027-01-12T09:14:50Z'
+              receivedAt: '2027-01-12T09:15:00Z'
+              stale: false
+            lockVersion: 0
+        pollAfterSeconds: 5
+    AdminSosAlertAcknowledged:
+      summary: The alert, taken by a staff member (fake coordinates)
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000b9
+        providerId: 0195c0de-0000-7000-8000-00000000e0a1
+        occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000101
+        status: ACKNOWLEDGED
+        raisedAt: '2027-01-12T09:15:00Z'
+        location:
+          latitude: 0.0001
+          longitude: 0.0002
+          accuracyMetres: 12
+          fixedAt: '2027-01-12T09:14:50Z'
+          receivedAt: '2027-01-12T09:15:00Z'
+          stale: false
+        acknowledgedAt: '2027-01-12T09:15:40Z'
+        acknowledgedBy: 0195c0de-0000-7000-8000-00000000a001
+        lockVersion: 1
+    AdminSosResolutionInputSafe:
+      summary: The provider is safe
+      value:
+        lockVersion: 1
+        outcome: PROVIDER_SAFE
+        note: Reached the provider by phone; a supervisor collected them.
+    AdminSosAlertResolved:
+      summary: The alert, resolved; the location will be deleted later (fake coordinates)
+      value:
+        id: 0195c0de-0000-7000-8000-0000000000b9
+        providerId: 0195c0de-0000-7000-8000-00000000e0a1
+        occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000101
+        status: RESOLVED
+        raisedAt: '2027-01-12T09:15:00Z'
+        location:
+          latitude: 0.0001
+          longitude: 0.0002
+          accuracyMetres: 12
+          fixedAt: '2027-01-12T09:14:50Z'
+          receivedAt: '2027-01-12T09:15:00Z'
+          stale: false
+        locationRetainedUntil: '2027-02-11T09:40:00Z'
+        acknowledgedAt: '2027-01-12T09:15:40Z'
+        acknowledgedBy: 0195c0de-0000-7000-8000-00000000a001
+        resolvedAt: '2027-01-12T09:40:00Z'
+        resolvedBy: 0195c0de-0000-7000-8000-00000000a001
+        outcome: PROVIDER_SAFE
+        resolutionNote: Reached the provider by phone; a supervisor collected them.
+        lockVersion: 2
+    SosAlertStateConflictProblem:
+      summary: The alert is already resolved
+      value:
+        type: urn:home-service:problem:sos-alert-state-conflict
+        title: SOS alert status conflict
+        status: 409
+        detail: This SOS alert is already resolved.
         correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
