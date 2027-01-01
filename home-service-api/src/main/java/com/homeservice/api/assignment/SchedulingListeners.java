@@ -21,13 +21,15 @@ import com.homeservice.api.shared.events.ProcessedEvents;
  * <ul>
  * <li>{@link OccurrenceStatusChanged} to SKIPPED, RESCHEDULED or CANCELLED, and
  * {@link OccurrencesGenerated#cancelled()} (which also has one): the occurrence's work ends.</li>
+ * <li>{@link OccurrenceStatusChanged} from EN_ROUTE to PROVIDER_CONFIRMED: the occurrence has not
+ * begun again, so its ACCEPTED providers are re-checked (an offboarded one is released).</li>
  * <li>{@link OccurrencesGenerated#retimed()}: pending work held for the old times is cancelled.</li>
  * <li>{@link AgreementStatusChanged} to CANCELLED or COMPLETED: pending work of the agreement is
  * cancelled; ACCEPTED work stays, and its slot shows AGREEMENT_ENDED.</li>
  * </ul>
  * The occurrence's staffing record is its default until something changes it (RECORDS), so
  * {@link OccurrencesGenerated#created()} and a reschedule's new occurrence need nothing here yet;
- * their escalation timers come with the queue (P1.C1b-2c), and so do the escalations these changes
+ * their escalation timers come with the queue, and so do the escalations these changes
  * cause, the conversion of booking holds when an agreement becomes ACTIVE, and the extension of
  * commitments by an applied EXTENSION change request.
  */
@@ -54,6 +56,11 @@ class SchedulingListeners {
 
 	@ApplicationModuleListener
 	void on(OccurrenceStatusChanged event) {
+		if (event.from() == OccurrenceStatus.EN_ROUTE && event.to() == OccurrenceStatus.PROVIDER_CONFIRMED) {
+			this.processed.processOnce(OCCURRENCE_CONSUMER, event,
+					() -> this.reactions.occurrenceNotBegun(event.occurrenceId()));
+			return;
+		}
 		if (!ENDED.contains(event.to())) {
 			return;
 		}

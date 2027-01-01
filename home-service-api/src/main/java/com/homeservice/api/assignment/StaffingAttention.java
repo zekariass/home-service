@@ -4,7 +4,7 @@ package com.homeservice.api.assignment;
  * Why a slot needs staff, derived from the current records (assignment.yaml StaffingAttention).
  * {@link StaffingService} derives the codes of the slot's assignments, the ACCEPTED provider's
  * standing and the agreement; those of booking holds, override approvals, leave and availability,
- * extensions and automatic runs come with those parts (P1.C1b-2c, P1.C3).
+ * extensions and automatic runs come with those parts (later P1.C1 parts, P1.C3).
  */
 public enum StaffingAttention {
 

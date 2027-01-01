@@ -13,8 +13,10 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -36,6 +38,7 @@ import com.homeservice.api.administration.StatusHistory;
 import com.homeservice.api.administration.StatusHistoryEntry;
 import com.homeservice.api.administration.versioning.ConfigType;
 import com.homeservice.api.administration.versioning.ConfigVersions;
+import com.homeservice.api.billing.ListenerCompletion;
 import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.ActorType;
@@ -75,6 +78,9 @@ class SchedulingTransitionTablesIntegrationTest {
 	OccurrenceVisitDay visitDay;
 
 	@Autowired
+	OccurrenceLeads leads;
+
+	@Autowired
 	StatusHistory history;
 
 	@Autowired
@@ -96,6 +102,9 @@ class SchedulingTransitionTablesIntegrationTest {
 
 	String policyKey;
 
+	/** Occurrences a lead row moved: fulfilment opens or touches their visit records from the event. */
+	final List<UUID> leadMoved = new ArrayList<>();
+
 	@BeforeEach
 	void setUp() {
 		this.clock.fixAt(NOW.minus(Duration.ofDays(1)));
@@ -107,8 +116,16 @@ class SchedulingTransitionTablesIntegrationTest {
 
 	@AfterEach
 	void tearDown() {
-		this.fixtures.deleteCreated();
-		this.clock.useSystemTime();
+		ListenerCompletion.thenCleanUp(() -> ListenerCompletion.awaitFinished(this.jdbc, Duration.ofSeconds(30),
+				() -> this.leadMoved, () -> true), () -> {
+					if (!this.leadMoved.isEmpty()) {
+						Map<String, Object> ids = Map.of("ids", this.leadMoved);
+						this.jdbc.sql("DELETE FROM shared_timer WHERE target_id IN (:ids)").params(ids).update();
+						this.jdbc.sql("DELETE FROM fulfilment_visits WHERE occurrence_id IN (:ids)").params(ids).update();
+					}
+					this.fixtures.deleteCreated();
+					this.clock.useSystemTime();
+				});
 	}
 
 	// --- Agreement ---
@@ -210,8 +227,17 @@ class SchedulingTransitionTablesIntegrationTest {
 				Optional<VisitDayEvent> visitDay = Arrays.stream(VisitDayEvent.values())
 					.filter(candidate -> candidate.event() == event)
 					.findFirst();
+				Optional<LeadEvent> lead = Arrays.stream(LeadEvent.values())
+					.filter(candidate -> candidate.event() == event)
+					.findFirst();
 				TransitionResult<OccurrenceStatus, OccurrenceEvent> result;
-				if (visitDay.isPresent()) {
+				if (lead.isPresent()) {
+					// The lead rows through assignment's entry point, as assignment calls them.
+					this.leadMoved.add(occurrence.id());
+					inTransaction(() -> this.leads.apply(occurrence.id(), lead.get(), actor, SOURCE, null));
+					result = OccurrenceLifecycle.TABLE.apply(from, event, actor, context);
+				}
+				else if (visitDay.isPresent()) {
 					// The visit-day rows through fulfilment's entry point, as fulfilment calls them; the
 					// result is the row the call took.
 					inTransaction(() -> this.visitDay.apply(occurrence.id(), visitDay.get(), actor, context.facts(),

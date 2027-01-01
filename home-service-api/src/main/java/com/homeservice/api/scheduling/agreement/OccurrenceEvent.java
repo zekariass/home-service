@@ -2,8 +2,9 @@ package com.homeservice.api.scheduling.agreement;
 
 /**
  * The events of the occurrence transition table: this module's own rows (skip, reschedule,
- * cancel) and the visit-day rows fulfilment drives through {@link OccurrenceVisitDay}
- * ({@link VisitDayEvent}).
+ * cancel), the visit-day rows fulfilment drives through {@link OccurrenceVisitDay}
+ * ({@link VisitDayEvent}) and the lead rows assignment drives through {@link OccurrenceLeads}
+ * ({@link LeadEvent}).
  */
 enum OccurrenceEvent {
 
@@ -38,6 +39,15 @@ enum OccurrenceEvent {
 	REJECT_CHECK_IN,
 
 	/** Visit day: staff confirmed the lead's no-access report (fulfilment, P1.E1b). */
-	CONFIRM_NO_ACCESS
+	CONFIRM_NO_ACCESS,
+
+	/** A lead provider accepted the visit (assignment). */
+	CONFIRM_PROVIDER,
+
+	/** The lead was released or withdrew, with nobody in their place (assignment). */
+	RELEASE_LEAD,
+
+	/** Another provider accepted the lead slot in the lead's place (assignment). */
+	REPLACE_LEAD
 
 }

@@ -249,13 +249,14 @@ final class AssignmentResponses {
 
 		static StaffingResponse from(StaffingView view, boolean viewLocation) {
 			GeoPoint pin = view.serviceLocation();
-			// The escalation, the booking hold's conversion and automatic runs come with P1.C1b-2 and P1.C3.
+			// The escalation timer, the booking hold's conversion and automatic runs come later (P1.C3).
 			return new StaffingResponse(view.occurrenceId(), view.agreementId(), view.agreementReference(),
 					view.agreementKind(), view.agreementStatus(), null, view.serviceCode(), view.variantCode(),
 					view.riskTierCode(), view.occurrenceStatus(), view.startsAt(), view.endsAt(),
 					view.timeZone().getId(), view.serviceZoneId(),
 					(viewLocation && pin != null) ? new PinResponse(pin.latitude(), pin.longitude()) : null,
-					view.slots().stream().map(SlotResponse::from).toList(), null, false, null, null, null,
+					view.slots().stream().map(SlotResponse::from).toList(), null, view.escalated(), view.escalatedAt(),
+					null, null,
 					withheldNames(viewLocation ? List.of() : List.of(AssignmentWithheldSection.SERVICE_LOCATION)),
 					view.lockVersion());
 		}
