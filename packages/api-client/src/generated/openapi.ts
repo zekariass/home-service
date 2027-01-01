@@ -6436,7 +6436,7 @@ export interface paths {
         put?: never;
         /**
          * Log a call, message, visit or note on a record (staff)
-         * @description Records a contact that happened (file header, CONTACT LOG). It changes no status. With `followUp`, a follow-up task is created in the same transaction and its ID is returned as `followUpTaskId`. 422 codes: `in_future` (`occurredAt`), `participant_required` and `direction_required` (every channel but NOTE), `outcome_required` (every channel but NOTE), `not_allowed_for_note` (a participant, direction or outcome on a NOTE), `summary_required` (a NOTE), `status_change_not_of_record`, and for the follow-up `due_in_past`, `due_too_far_ahead` and `owner_not_eligible`. A record that does not exist in the market, or that the caller may not see, is answered with 404. A retry with the same Idempotency-Key returns the first answer. Staff: `communications.record-contacts` and `communications.view-contacts` in the market named by `X-Market` (400 without the header).
+         * @description Records a contact that happened (file header, CONTACT LOG). It changes no status. With `followUp`, a follow-up task is created in the same transaction and its ID is returned as `followUpTaskId`. 422 codes: `in_future` (`occurredAt`), `participant_required` and `direction_required` (every channel but NOTE), `outcome_required` (every channel but NOTE), `not_allowed_for_note` (a participant, direction or outcome on a NOTE), `not_allowed_for_other` (a participant `id` with participant type OTHER), `summary_required` (a NOTE), `status_change_not_of_record`, and for the follow-up `due_in_past`, `due_too_far_ahead` and `owner_not_eligible`. A record that does not exist in the market, or that the caller may not see, is answered with 404. A retry with the same Idempotency-Key returns the first answer. Staff: `communications.record-contacts` and `communications.view-contacts` in the market named by `X-Market` (400 without the header).
          */
         post: operations["logAdminContact"];
         delete?: never;
@@ -6454,7 +6454,7 @@ export interface paths {
         };
         /**
          * List follow-up tasks: mine, a record's, or overdue (staff)
-         * @description The market's follow-up tasks, earliest `dueAt` first (then ID), filtered by owner (Admin's "my tasks" passes the signed-in staff user's own ID, identity's `getCurrentPrincipal`), by record (both `recordType` and `recordId`, 422 with only one), by status (OPEN by default), and to overdue ones only (`overdue=true`: OPEN and `dueAt` passed). Tasks of records the caller may not see are left out; with a record filter, such a record is answered with 404. Staff: `communications.view-contacts` in the market named by `X-Market` (400 without the header).
+         * @description The market's follow-up tasks, earliest `dueAt` first (then ID), filtered by owner (Admin's "my tasks" passes the signed-in staff user's own ID, identity's `getCurrentPrincipal`), by record (both `recordType` and `recordId`, 422 `record_type_and_id_required` with only one), by status (OPEN by default), and to overdue ones only (`overdue=true`: OPEN and `dueAt` passed). Tasks of records the caller may not see are left out; with a record filter, such a record is answered with 404. Staff: `communications.view-contacts` in the market named by `X-Market` (400 without the header).
          */
         get: operations["listAdminFollowUpTasks"];
         put?: never;
@@ -6504,7 +6504,7 @@ export interface paths {
         put?: never;
         /**
          * Give an open follow-up task to another owner (staff)
-         * @description Sets the OPEN task's owner; its status and due time stay. 422 `owner_not_eligible` for a staff user who does not hold `communications.record-contacts` in the market. A task that is not OPEN is 409 `follow-up-task-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. A task of a record the caller may not see is answered with 404. Staff: `communications.record-contacts` and `communications.view-contacts` in the market named by `X-Market` (400 without the header).
+         * @description Sets the OPEN task's owner; its status and due time stay. 422 `owner_not_eligible` for a staff user who may not own it (file header, OWNER). A task that is not OPEN is 409 `follow-up-task-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. A task of a record the caller may not see is answered with 404. Staff: `communications.record-contacts` and `communications.view-contacts` in the market named by `X-Market` (400 without the header).
          */
         post: operations["reassignAdminFollowUpTask"];
         delete?: never;
