@@ -604,6 +604,9 @@ class GoLiveIntegrationTest {
 		}
 		this.fixtures.activeZone(marketId, NOW);
 		MarketSetupFixtures.passOtherModulesChecks(marketId);
+		// Support's SOS_RESPONDERS_ASSIGNED: someone in the market may answer an SOS.
+		this.identity.staffUser("test-sos-responder-" + UuidV7.next(), List.of(code), "support.view-sos-alerts",
+				"support.respond-to-sos");
 		return code;
 	}
 

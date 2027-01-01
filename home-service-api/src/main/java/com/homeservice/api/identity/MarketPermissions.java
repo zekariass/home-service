@@ -1,12 +1,16 @@
 package com.homeservice.api.identity;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.homeservice.api.identity.persistence.StaffRoleAssignmentRepository;
+import com.homeservice.api.identity.persistence.StaffUserEntity;
 import com.homeservice.api.shared.market.MarketScope;
 
 /**
@@ -59,6 +63,22 @@ public class MarketPermissions {
 			.filter(AuthenticatedUser::isStaff)
 			.map(user -> assignments.holdsAnyRole(user.id()))
 			.orElse(false);
+	}
+
+	/**
+	 * Whether at least one active staff user holds every one of these permissions in the current
+	 * market (through one role or several), whoever is signed in. For checks such as the Market Pack's
+	 * SOS_RESPONDERS_ASSIGNED (support.yaml, NOBODY TO ANSWER).
+	 * @throws com.homeservice.api.shared.market.MarketScopeRequiredException if there is no current market
+	 */
+	@Transactional(readOnly = true)
+	public boolean anyStaffHoldsAll(Permission... permissions) {
+		MarketScope.require();
+		Set<String> codes = Arrays.stream(permissions).map(Permission::code).collect(Collectors.toUnmodifiableSet());
+		if (codes.isEmpty()) {
+			throw new IllegalArgumentException("At least one permission");
+		}
+		return !assignments.findHoldingAll(codes, codes.size(), StaffUserEntity.Status.ACTIVE).isEmpty();
 	}
 
 	/**

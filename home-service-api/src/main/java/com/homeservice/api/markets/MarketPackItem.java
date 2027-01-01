@@ -40,6 +40,8 @@ public enum MarketPackItem {
 	BUSINESS_HOURS_SET(Kind.AUTOMATIC, 13, false),
 	MODULE_SETTINGS_PUBLISHED(Kind.AUTOMATIC, 13, false),
 	SUPPORT_READY(Kind.EVIDENCE, 14, false),
+	/** Someone in the market may answer a provider's SOS; support's check (support.yaml, NOBODY TO ANSWER). */
+	SOS_RESPONDERS_ASSIGNED(Kind.AUTOMATIC, 14, false),
 	/** A guard of the contract (GO-LIVE), not a §13.4 entry. */
 	NO_SCHEDULED_SETTINGS_VERSIONS(Kind.AUTOMATIC, null, false);
 

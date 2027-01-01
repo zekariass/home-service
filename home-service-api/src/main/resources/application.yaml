@@ -671,6 +671,21 @@ home-service:
         goodwill-approval-threshold: "50000"
         credit-expiry-reminder-days: 7
         listed-grant-days: 365
+  # Provider SOS (P1.G3; contract support.yaml CONFIGURATION). `defaults` apply to every market; a
+  # market may have its own values under `markets`, keyed by market code, so a market without an entry
+  # still raises alerts (a raise is never refused).
+  # OPEN-QUESTION (P1.G0-C, Q7 and Q14, https://github.com/zekariass/home-service/pull/129): every value
+  # is ILLUSTRATIVE until the owner sets it: escalation of an untaken alert after 2 minutes (Q14),
+  # coordinates rounded to 5 decimal places (about 1 metre, as fulfilment's GPS fixes), a fix stale
+  # 10 minutes after it was taken, the coordinates deleted 30 days after RESOLVED (Q7).
+  support:
+    sos:
+      defaults:
+        escalate-after: 2m
+        coordinate-decimal-places: 5
+        fix-stale-after: 10m
+        location-retention: 30d
+      markets: {}
 
 logging:
   # Human-readable console logs (local and test) show the request's correlation ID, set by
