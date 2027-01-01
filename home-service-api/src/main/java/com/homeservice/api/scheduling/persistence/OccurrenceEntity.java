@@ -73,6 +73,9 @@ public class OccurrenceEntity extends MarketScopedEntity {
 	@Column(name = "held_unpaid", nullable = false)
 	private boolean heldUnpaid;
 
+	@Column(name = "held_unpaid_at")
+	private @Nullable Instant heldUnpaidAt;
+
 	@ElementCollection(fetch = FetchType.LAZY)
 	@Fetch(FetchMode.SUBSELECT)
 	@CollectionTable(name = "occurrence_locks", joinColumns = @JoinColumn(name = "occurrence_id"))
@@ -209,9 +212,21 @@ public class OccurrenceEntity extends MarketScopedEntity {
 		return this.heldUnpaid;
 	}
 
-	/** Marks it skipped by, or no longer held by, a plan's unpaid hold. */
-	public void holdUnpaid(boolean held) {
-		this.heldUnpaid = held;
+	/** When a plan's unpaid hold skipped it, while it is held; {@code null} otherwise. */
+	public @Nullable Instant getHeldUnpaidAt() {
+		return this.heldUnpaidAt;
+	}
+
+	/** Marks it skipped by a plan's unpaid hold at {@code at}. */
+	public void holdUnpaid(Instant at) {
+		this.heldUnpaid = true;
+		this.heldUnpaidAt = Objects.requireNonNull(at, "at");
+	}
+
+	/** Marks it no longer held by a plan's unpaid hold (restored). */
+	public void releaseUnpaidHold() {
+		this.heldUnpaid = false;
+		this.heldUnpaidAt = null;
 	}
 
 	/** Adds a lock; returns whether it was not there yet. */

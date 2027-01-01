@@ -402,7 +402,8 @@
 #                                         of its currency (Q8)
 #   discountRounding                 DOWN to the currency's minor unit (Q10)
 #   goodwillCreditExpiryDays         90   (Q17)
-#   guaranteeCreditExpiryDays        90   support's remedies (Q17, Q20)
+#   guaranteeCreditExpiryDays        90   support's remedies (Q17, Q20), and HELD_VISIT credit until
+#                                         its own period is decided (P1.R1-3, OPEN-QUESTION)
 #   restoredCreditExpiry             the original grant's expiry (Q12)
 #   goodwillApprovalThreshold        an amount in the market's currency (Q18)
 #   creditExpiryReminderDays         7    (Q17)
@@ -2083,8 +2084,10 @@ components:
         Where a grant came from. `REFERRAL_REFERRER` and `REFERRAL_REFERRED`: the two rewards of a
         qualified referral. `GOODWILL`: staff. `GUARANTEE`: a guarantee claim's SERVICE_CREDIT remedy,
         granted by support through promotions' published API (P1.V0-C). `RESTORED`: an applied credit
-        discount given back (Q12).
-      enum: [REFERRAL_REFERRER, REFERRAL_REFERRED, GOODWILL, GUARANTEE, RESTORED]
+        discount given back (Q12). `HELD_VISIT`: a paid visit of a recurring plan that its unpaid
+        hold took away, at the plan's per-visit price, granted by promotions once per visit when
+        the hold has ended (P1.R1-3; billing.yaml has no operation for it).
+      enum: [REFERRAL_REFERRER, REFERRAL_REFERRED, GOODWILL, GUARANTEE, RESTORED, HELD_VISIT]
     ServiceCreditGrantStatus:
       type: string
       description: The grant's lifecycle (file header, STATE MACHINES).

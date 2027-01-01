@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,9 +30,11 @@ import com.homeservice.api.scheduling.agreement.AgreementStatus;
 import com.homeservice.api.scheduling.agreement.AgreementView;
 import com.homeservice.api.scheduling.agreement.HolidayRule;
 import com.homeservice.api.scheduling.agreement.LockReason;
+import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 import com.homeservice.api.scheduling.agreement.OccurrenceView;
 import com.homeservice.api.scheduling.agreement.ScheduleRule;
 import com.homeservice.api.scheduling.agreement.ScheduleView;
+import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.statemachine.Actor;
@@ -132,9 +135,12 @@ public class BillingService {
 
 	private final Clock clock;
 
+	private final ApplicationEventPublisher events;
+
 	BillingService(BillingScheduleRepository schedules, InvoiceRepository invoices, InvoiceService invoiceService,
 			AgreementService agreements, MarketService markets, BusinessCalendarService calendar,
-			CurrencyDefinitions currencies, Timers timers, BillingProperties properties, Clock clock) {
+			CurrencyDefinitions currencies, Timers timers, BillingProperties properties, Clock clock,
+			ApplicationEventPublisher events) {
 		this.schedules = schedules;
 		this.invoices = invoices;
 		this.invoiceService = invoiceService;
@@ -145,6 +151,7 @@ public class BillingService {
 		this.timers = timers;
 		this.properties = properties;
 		this.clock = clock;
+		this.events = events;
 	}
 
 	/**
@@ -301,6 +308,10 @@ public class BillingService {
 	 * <p>
 	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/128): part-cycle catch-up bills
 	 * remaining visits at the per-visit price — derived from owner decisions 2 and 6 (2027-01-01).
+	 * <p>
+	 * Whenever the plan is not on hold afterwards, the paid visits a hold took away are published
+	 * for service credit ({@link #creditHeldVisits}), in this transaction; promotions grants the
+	 * credit after it commits, taking none of billing's locks.
 	 */
 	@Transactional
 	void holdUnpaidVisits(UUID agreementId) {
@@ -327,6 +338,69 @@ public class BillingService {
 			// the visits it has left, one that ended meanwhile is not).
 			issueDuePeriods(found.get(), agreement, "system", true, now());
 		}
+		creditHeldVisits(found.get(), agreement);
+	}
+
+	/**
+	 * Service credit for the paid visits a plan's unpaid hold took away (decided by the owner,
+	 * 2027-01-01, PR #128 open question 2: "when the hold ends, the customer gets service credit, at
+	 * the plan's per-visit price, for each paid visit whose date passed during the hold"; Plan
+	 * P1.R1-3). Only once the plan is not on hold. A visit counts when:
+	 * <ul>
+	 * <li>the hold skipped it and never restored it: it is SKIPPED and still marked held. Once the
+	 * plan is not on hold, such a visit can never come back (a release restores every held visit
+	 * after the lock window; those left had started or were inside the window);</li>
+	 * <li>its cycle invoice (the period invoice whose dates include the visit's local date) is PAID,
+	 * not voided or written off, and not still owed (a later payment publishes it then);</li>
+	 * <li>and that invoice charged it: it was issued before the hold skipped the visit. An invoice
+	 * issued later, at the catch-up after an earlier release, left out the visits that release kept
+	 * held, and the dates before it ({@link #issue}), so it paid for none of them.</li>
+	 * </ul>
+	 * In practice these are the visits of the overdue cycle itself whose time passed while it was
+	 * on hold, or that were inside the lock window when it was paid: that invoice was issued before
+	 * the hold began and charged every visit of its cycle. A cycle invoiced only after a release
+	 * never charged its held visits, and one never invoiced has no paid invoice.
+	 * <p>
+	 * Published every time this runs with such visits, also again for visits credited before: the
+	 * credit's idempotency key is the visit, so each is credited once.
+	 */
+	private void creditHeldVisits(BillingScheduleEntity schedule, AgreementView agreement) {
+		if (agreement.unpaidHoldFrom() != null) {
+			return;
+		}
+		List<InvoiceEntity> paid = this.invoices.findByAgreementIdOrderByCreatedAtAscIdAsc(agreement.id())
+			.stream()
+			.filter(invoice -> invoice.getKind() == InvoiceKind.PERIOD && invoice.getStatus() == InvoiceStatus.PAID
+					&& schedule.id().equals(invoice.getBillingScheduleId()))
+			.toList();
+		if (paid.isEmpty()) {
+			return;
+		}
+		ZoneId zone = schedule.getTimeZone();
+		List<UUID> credited = this.agreements.occurrences(agreement.id())
+			.stream()
+			.filter(visit -> visit.status() == OccurrenceStatus.SKIPPED && visit.heldUnpaid())
+			.filter(visit -> paid.stream().anyMatch(invoice -> charged(invoice, visit, zone)))
+			.map(OccurrenceView::id)
+			.toList();
+		if (!credited.isEmpty()) {
+			this.events.publishEvent(new HeldVisitsCreditDue(UuidV7.next(), MarketScope.require(), agreement.id(),
+					schedule.getPayerCustomerId(), credited));
+		}
+	}
+
+	/**
+	 * Whether a cycle invoice charged a held visit: the visit's local date is in its period, and it
+	 * was issued before the hold skipped the visit.
+	 */
+	static boolean charged(InvoiceEntity invoice, OccurrenceView visit, ZoneId zone) {
+		LocalDate date = visit.startsAt().atZone(zone).toLocalDate();
+		LocalDate startsOn = invoice.getPeriodStartsOn();
+		LocalDate endsOn = invoice.getPeriodEndsOn();
+		Instant issuedAt = invoice.getIssuedAt();
+		Instant heldAt = visit.heldUnpaidAt();
+		return startsOn != null && endsOn != null && issuedAt != null && heldAt != null && !date.isBefore(startsOn)
+				&& date.isBefore(endsOn) && issuedAt.isBefore(heldAt);
 	}
 
 	/**

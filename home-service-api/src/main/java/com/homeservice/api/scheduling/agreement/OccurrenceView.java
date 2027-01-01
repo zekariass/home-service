@@ -30,11 +30,14 @@ import org.jspecify.annotations.Nullable;
  * @param replacesOccurrenceId the occurrence a reschedule replaced with this one, if any
  * @param heldUnpaid whether a recurring plan's unpaid hold skipped it and has not restored it
  * ({@link AgreementService#setUnpaidHold})
+ * @param heldUnpaidAt when the hold skipped it, while {@code heldUnpaid}; {@code null} otherwise.
+ * Billing compares it with an invoice's issue time: a cycle invoice issued before the visit was
+ * held charged it; one issued later (a catch-up on release) did not.
  */
 public record OccurrenceView(UUID id, UUID agreementId, UUID scheduleId, OccurrenceStatus status,
 		@Nullable LocalDateTime slot, Instant startsAt, Instant endsAt, ZoneId timeZone, boolean onPublicHoliday,
 		Duration extension, Set<LockReason> locks, boolean lockedNow, @Nullable UUID replacesOccurrenceId,
-		boolean heldUnpaid) {
+		boolean heldUnpaid, @Nullable Instant heldUnpaidAt) {
 
 	public OccurrenceView {
 		locks = Set.copyOf(locks);

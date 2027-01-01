@@ -441,6 +441,9 @@ public class AgreementService {
 	 * visit whose time passed, or that starts inside the lock window, stays skipped and marked held
 	 * (so no unstaffed visit comes back at the last minute). A visit that a customer or a pause
 	 * skipped is never restored (the restore row's guard, {@code held-unpaid}).</li>
+	 * <li>A slot of the dates no longer held whose time passed while the hold lasted, and which so
+	 * was never generated, gets its visit now, already skipped and marked held (Plan P1.R1-3): the
+	 * hold took it away like the visits it skipped.</li>
 	 * <li>The hold covers dates, not cycles: every visit from {@code from} on, in whichever
 	 * cycle.</li>
 	 * </ul>
@@ -460,11 +463,12 @@ public class AgreementService {
 	 * from the overdue cycle's first day on, except those already inside the lock window or provider
 	 * confirmed. No provider compensation: free cancellation ends 24 hours before a visit (D7).
 	 * <p>
-	 * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/128, open question
-	 * 2): decided by the owner, 2027-01-01: when the hold ends, the customer gets service credit at
-	 * the plan's per-visit price for each paid visit whose date passed during the hold. Not built
-	 * yet: promotions' published grant accepts only guarantee credit, so the credit needs its own
-	 * source in promotions first (a follow-up). Until then such a visit stays skipped, marked held.
+	 * Paid visits missed during the hold: decided by the owner, 2027-01-01 (PR #128, open question
+	 * 2): when the hold ends, the customer gets service credit at the plan's per-visit price for each
+	 * paid visit the hold took away. Such a visit stays skipped and marked held, with the time the
+	 * hold skipped it ({@link OccurrenceView#heldUnpaidAt()}; for a slot never generated, when the
+	 * hold stopped covering it); billing works out which of them were paid for and promotions
+	 * grants the credit (Plan P1.R1-3).
 	 * @param from the first local date on hold, in the service location's time zone; {@code null} to
 	 * release the hold
 	 * @param actor the system (billing is the only caller)
@@ -484,9 +488,16 @@ public class AgreementService {
 		if (agreement.getStatus().isTerminal() || Objects.equals(from, agreement.getUnpaidHoldFrom())) {
 			return view(agreement);
 		}
+		LocalDate before = agreement.getUnpaidHoldFrom();
 		agreement.holdUnpaidFrom(from);
 		Instant now = this.clock.instant();
 		ZoneId zone = agreement.getTimeZone();
+		if (before != null && (from == null || from.isAfter(before))) {
+			// The dates no longer held: their slots that passed while held were never generated.
+			Instant stillHeld = (from == null) ? now : from.atStartOfDay(zone).toInstant();
+			Instant heldUntil = stillHeld.isBefore(now) ? stillHeld : now;
+			this.generator.holdPassedSlots(agreement, before.atStartOfDay(zone).toInstant(), heldUntil, actor, source);
+		}
 		List<UUID> held = new ArrayList<>();
 		List<UUID> kept = new ArrayList<>();
 		for (OccurrenceEntity occurrence : this.occurrences
@@ -498,7 +509,7 @@ public class AgreementService {
 			if (covered && occurrence.getStatus().isOpen()) {
 				if (UnpaidHold.holds(occurrence, now, this.properties.lockWindow())) {
 					this.occurrenceTransitions.apply(occurrence, OccurrenceEvent.SKIP, actor, source, UNPAID_HOLD, null);
-					occurrence.holdUnpaid(true);
+					occurrence.holdUnpaid(now);
 					held.add(occurrence.id());
 				}
 				else {
@@ -508,7 +519,7 @@ public class AgreementService {
 			else if (!covered && UnpaidHold.restores(occurrence, now, this.properties.lockWindow())) {
 				this.occurrenceTransitions.apply(occurrence, OccurrenceEvent.RESTORE,
 						OccurrenceLifecycle.Context.restoring(occurrence), actor, source, UNPAID_HOLD_RELEASED, null);
-				occurrence.holdUnpaid(false);
+				occurrence.releaseUnpaidHold();
 			}
 		}
 		if (!held.isEmpty() || !kept.isEmpty()) {

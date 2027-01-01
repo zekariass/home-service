@@ -179,11 +179,34 @@ public final class BillingFixtures {
 			this.jdbc.sql("UPDATE billing_schedules SET next_issue_at = NULL, ended_at = now() "
 					+ "WHERE agreement_id = :agreement AND ended_at IS NULL").params(ids).update();
 			this.jdbc.sql("DELETE FROM change_requests WHERE agreement_id = :agreement").params(ids).update();
+			deleteHeldVisitCredits(ids);
 			this.jdbc.sql("DELETE FROM occurrences WHERE agreement_id = :agreement").params(ids).update();
 			this.jdbc.sql("DELETE FROM schedules WHERE agreement_id = :agreement").params(ids).update();
 			this.jdbc.sql("DELETE FROM agreements WHERE id = :agreement").params(ids).update();
 		}
 		this.agreementIds.clear();
+	}
+
+	/**
+	 * The service credit promotions granted for the agreement's visits that an unpaid hold took away
+	 * (HELD_VISIT, Plan P1.R1-3), their expiry timers, and the payer's credit account once it has no
+	 * grant left. Their status history stays (append-only).
+	 */
+	private void deleteHeldVisitCredits(Map<String, Object> ids) {
+		String grants = "SELECT id FROM service_credit_grants WHERE source = 'HELD_VISIT'"
+				+ " AND source_reference IN (SELECT id FROM occurrences WHERE agreement_id = :agreement)";
+		List<UUID> customers = this.jdbc.sql("SELECT DISTINCT customer_id FROM service_credit_grants WHERE id IN ("
+				+ grants + ")").params(ids).query(UUID.class).list();
+		if (customers.isEmpty()) {
+			return;
+		}
+		this.jdbc.sql("DELETE FROM shared_timer WHERE target_id IN (" + grants + ")").params(ids).update();
+		this.jdbc.sql("DELETE FROM service_credit_grants WHERE id IN (" + grants + ")").params(ids).update();
+		this.jdbc.sql("""
+				DELETE FROM service_credit_accounts a WHERE a.customer_id IN (:customers)
+				  AND NOT EXISTS (SELECT 1 FROM service_credit_grants g WHERE g.account_id = a.id)""")
+			.param("customers", customers)
+			.update();
 	}
 
 	private void awaitListeners() {
