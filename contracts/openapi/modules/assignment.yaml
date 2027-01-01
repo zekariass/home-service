@@ -257,8 +257,8 @@
 #     acceptance recorded), FILLED -> OPEN (released without a replacement), FILLED -> FILLED
 #     (replaced), FILLED -> PENDING (released while a replacement is pending), any -> ENDED.
 #     Adding, removing and changing slots is recorded in the AuditLog.
-#   Rows this module drives in `scheduling.occurrence` (Follow-ups: scheduling adds them to its
-#   table; fulfilment.yaml proposed the EN_ROUTE ones):
+#   Rows this module drives in `scheduling.occurrence` (scheduling's table, applied through its
+#   entry point for assignment, P1.C1b-2c; fulfilment.yaml proposed the EN_ROUTE ones):
 #     SCHEDULED -confirm-provider-> PROVIDER_CONFIRMED [provider, staff, system: a LEAD assignment
 #       becomes ACCEPTED while no LEAD is ACCEPTED, including a replacement whose replaced lead was
 #       released or withdrew before it was accepted];
@@ -802,12 +802,12 @@
 #   shows PROVIDER_WITHDREW for staff, escalated if it starts within the escalation window.
 # - Booking holds of a provider with a blocker are not released by assignment (booking owns
 #   them): the conversion re-checks (HOLDS).
-#   OPEN-QUESTION (P1.C0-C, Q7): provider.yaml leaves to this contract what happens to committed
-#   work when a check lapses (provider Q26), the provider is suspended (Q20), leave is approved (Q13) or a
-#   day off is added (provider Q14); it is a safety and fair-work question the design does not settle.
-#   Placeholder, the conservative one: pending work is cancelled; accepted work is flagged and
+#   Decided (owner, 2026-12-31, register C0-C Q7), the conservative answer for what happens to
+#   committed work when a check lapses (provider Q26), the provider is suspended (Q20), leave is
+#   approved (Q13) or a day off is added (provider Q14): pending work is cancelled; accepted work is flagged and
 #   escalated, never silently unassigned, except on offboarding, which releases it with an alert;
-#   a suspended or ineligible provider loses the job details of all their jobs at once. Whether a
+#   a suspended or ineligible provider loses the job details of all their jobs at once.
+#   OPEN-QUESTION (P1.C0-C, Q7): whether a
 #   suspended or ineligible provider should be released automatically after some time, and
 #   whether fulfilment should refuse a check-in by a provider who is no longer eligible
 #   (Follow-ups), are open.
@@ -819,6 +819,11 @@
 #   OCCURRENCE_ENDED, releases their holds and cancels its timers; it applies no occurrence row
 #   (the occurrence has already moved). For RESCHEDULED it then creates the staffing record of the
 #   replacement occurrence (RECORDS), with no assignment and its own escalation timer.
+# - `OccurrenceStatusChanged` from EN_ROUTE to PROVIDER_CONFIRMED (a departure undone, or the
+#   lead replaced while en route): the occurrence has not begun again, so its ACCEPTED providers
+#   are re-checked as in COMMITTED WORK: an OFFBOARDED one is RELEASED [system,
+#   PROVIDER_OFFBOARDED] before `startsAt` (the lead rows applied), and a SUSPENDED or
+#   ineligible one is flagged on the slot again.
 # - `OccurrencesGenerated.retimed` (an unlocked SCHEDULED occurrence whose times a plan change
 #   moved; an occurrence with an ACCEPTED assignment is locked, so it is never retimed): its
 #   pending assignments are CANCELLED with reason OCCURRENCE_RETIMED and their holds RELEASED,
@@ -1246,14 +1251,21 @@
 # PROVIDER WITHDRAWAL (Design §6.5: "if the provider can't attend, the customer is told at once
 # and shown the replacement"). `withdrawFromMyJob` releases an ACCEPTED assignment while the
 # occurrence is SCHEDULED or PROVIDER_CONFIRMED and before `startsAt`, with a reason code and no
-# free text. The slot opens with PROVIDER_WITHDREW; within `lateWithdrawalHoursBefore` of the
-# start the occurrence is escalated at once. After EN_ROUTE, or after the start, the provider calls
-# operations, who release them. Telling the customer is the communications module's, from
-# `OccurrenceTeamChanged`.
-#   OPEN-QUESTION (P1.C0-C, Q13): whether withdrawing has any consequence for the provider (pay,
-#   reliability, ranking) and how late it is allowed are fair-work rules the design does not
-#   settle. Placeholder: allowed until the start as above, with no consequence beyond the history;
-#   `lateWithdrawalHoursBefore` (ILLUSTRATIVE) only escalates.
+# free text. The slot opens with PROVIDER_WITHDREW. After EN_ROUTE, or after the start, the
+# provider calls operations, who release them. Telling the customer is the communications
+# module's, from `OccurrenceTeamChanged`.
+#   Decided (owner, 2026-12-31, register C0-C Q13): a provider may withdraw until
+#   `lateWithdrawalHoursBefore` (ILLUSTRATIVE, 24 hours, per market) before the start; a later
+#   withdrawal is still possible, as above, but counts in the provider's reliability record. A
+#   late withdrawal, at or after `startsAt` minus `lateWithdrawalHoursBefore`, is one in the app,
+#   or a staff release with `reasonCode` PROVIDER_CANNOT_ATTEND (the provider asked operations to
+#   release them): the RELEASED assignment is flagged as a late withdrawal (stored; shown in
+#   Admin with a later contract version, Follow-ups), `ProviderWithdrewLate` is published, and
+#   the staffing record is escalated at once (`escalated`, `escalatedAt`, kept once set) with
+#   `OccurrenceStaffingEscalated` for each late withdrawal. The reliability record is the count
+#   of the provider's flagged assignments in the market; nothing is scored or ranked from it.
+#   OPEN-QUESTION (P1.C1b-2c): whether the count expires or leads to anything (a review, ranking)
+#   is not settled. Placeholder: a plain count, with no consequence.
 #
 # Q16 (customer preferences and safety flags). OPEN-QUESTION (P1.C0-C, Q16): Design §6.4 says a
 # customer's request not to send a provider again "is recorded and respected in assignment", and
@@ -1294,7 +1306,10 @@
 #     changes its visit lockVersion from it (fulfilment.yaml MODULE OWNERSHIP, `lockVersion`), and
 #     communications tells the
 #     customer about a replacement;
-#   `OccurrenceStaffingEscalated` (occurrenceId), when the escalation fires;
+#   `OccurrenceStaffingEscalated` (occurrenceId), when the escalation fires, and for each late
+#     withdrawal (PROVIDER WITHDRAWAL);
+#   `ProviderWithdrewLate` (providerId, assignmentId, occurrenceId), for each late withdrawal
+#     (PROVIDER WITHDRAWAL), the provider's reliability record;
 #   `ProviderSearchPointReviewRequired` (providerId), when a redraw of a provider's search point
 #     would exceed `providerSearchPointRedrawsPerYear` (CANDIDATE SEARCH), for the operations
 #     notification;
@@ -1334,7 +1349,8 @@
 #   offerResponseCutoffMinutesBeforeStart   120  (Q6)
 #   offerQuietHours                         21:00 to 07:00 local (Q6)
 #   unstaffedEscalationHoursBefore          12   (Design §8.3 example; Q6)
-#   lateWithdrawalHoursBefore               24   (Q13)
+#   lateWithdrawalHoursBefore               24   (decided rule, register C0-C Q13; the
+#                                           value stays ILLUSTRATIVE)
 #   travelBufferMinutes                     30   (Q11)
 #   candidateSearchDefaultRadiusMeters      10000 (Q4)
 #   candidateSearchMaxRadiusMeters          30000 (Q4)
@@ -1610,8 +1626,8 @@ paths:
       description: >-
         OFFERED or AWAITING_RESPONSE to ACCEPTED (Design §7.2). The hold on the provider's time
         becomes a commitment in the same transaction, under the provider lock (CONCURRENCY); for
-        the LEAD slot the occurrence becomes PROVIDER_CONFIRMED (from P1.C1b-2c, with scheduling's
-        entry point; until then the occurrence's status is left as it is). A replacement: if the provider
+        the LEAD slot the occurrence becomes PROVIDER_CONFIRMED (`confirm-provider`, STATUS
+        DOMAINS). A replacement: if the provider
         it replaces is still ACCEPTED, they are RELEASED first and, for the LEAD, the occurrence
         stays PROVIDER_CONFIRMED through `replace-lead`; if they were released or withdrew
         meanwhile, this is a plain acceptance (`confirm-provider` from SCHEDULED for the LEAD).
@@ -1833,11 +1849,12 @@ paths:
         the SOS button, P1.G3). Only while the occurrence is SCHEDULED or PROVIDER_CONFIRMED and
         before `startsAt`; after that the provider calls operations (409
         `assignment-state-conflict`). The commitment ends; for the LEAD the occurrence goes back
-        to SCHEDULED (`release-lead`; from P1.C1b-2c, until then the occurrence's status is left as
-        it is). The slot opens for staff with PROVIDER_WITHDREW, escalated at once within
-        `lateWithdrawalHoursBefore` of the start (Q13; the escalation from P1.C1b-2c, with the queue). A pending replacement of
+        to SCHEDULED (`release-lead`). The slot opens for staff with PROVIDER_WITHDREW. Within
+        `lateWithdrawalHoursBefore` of the start it is a late withdrawal (PROVIDER WITHDRAWAL,
+        Q13): it counts in the provider's reliability record, and the staffing record is
+        escalated at once. A pending replacement of
         this assignment stays as the slot's pending offer and, if accepted, is a plain acceptance.
-        No consequence for the provider beyond the history (Q13). The app deletes the job's
+        The app deletes the job's
         details. The same order of
         checks as `acceptMyJobOffer`, with 404 for an assignment that is not the provider's
         ACCEPTED one. Providers only (403 for customer and staff tokens).
@@ -2066,8 +2083,8 @@ paths:
         be ACTIVE, TRIAL or NOTICE_PERIOD (422 `agreement_not_active`, Q18). On a slot that a
         RUNNING or PAUSED automatic run covers, answered with 409 `automatic-run-active`: take it
         over first (`takeOverAdminAutomaticRun`, P1.C3-C Q9, Q13). RECORD_ACCEPTANCE of
-        the LEAD makes the occurrence PROVIDER_CONFIRMED (from P1.C1b-2, with scheduling's entry point;
-        until then the occurrence's status is left as it is). The body's fields depend on `mode`
+        the LEAD makes the occurrence PROVIDER_CONFIRMED (`confirm-provider`, STATUS DOMAINS).
+        The body's fields depend on `mode`
         (`alsoSms` only with OFFER, `response` only and always with RECORD_ACCEPTANCE; 400
         otherwise). The server-side re-check takes a turn among the candidate searches the server
         runs at once: without one within a short wait, the answer is a 503 `candidate-search-busy`
@@ -2330,7 +2347,7 @@ paths:
         whether the provider accepted, declined, didn't respond or confirmed by phone, with who
         recorded it and when"): ACCEPTED (CANDIDATE_IDENTIFIED, OFFERED or AWAITING_RESPONSE to
         ACCEPTED, with the guards of the file header, including an APPROVED enhanced-tier
-        override, and the occurrence rows for the LEAD from P1.C1b-2), DECLINED (to DECLINED), or NO_RESPONSE
+        override, and the occurrence rows for the LEAD, STATUS DOMAINS), DECLINED (to DECLINED), or NO_RESPONSE
         (OFFERED or AWAITING_RESPONSE to EXPIRED, before `respondBy` too). `respondedAt` is when
         the provider answered, not after now and not before the offer was sent (422). A recorded
         acceptance is not refused for `respondBy` having passed while the assignment is still AWAITING_RESPONSE, since staff
@@ -2453,8 +2470,9 @@ paths:
       description: >-
         ACCEPTED to RELEASED, with a reason code and an optional note (Design §8.1: "reassign if
         the provider ... becomes unavailable"): the commitment ends and the slot opens. For the
-        LEAD the occurrence goes back to SCHEDULED (`release-lead`, also from EN_ROUTE; from P1.C1b-2,
-        until then the occurrence's status is left as it is). A pending
+        LEAD the occurrence goes back to SCHEDULED (`release-lead`, also from EN_ROUTE). With
+        `reasonCode` PROVIDER_CANNOT_ATTEND within `lateWithdrawalHoursBefore` of the start it is
+        a late withdrawal, as in `withdrawFromMyJob` (PROVIDER WITHDRAWAL). A pending
         replacement of this assignment, if any, stays and becomes the slot's pending offer; if it
         is accepted later, that is a plain acceptance (`confirm-provider` for the LEAD, STATUS
         DOMAINS). Only while the occurrence is SCHEDULED, PROVIDER_CONFIRMED or EN_ROUTE, and for
@@ -2517,7 +2535,7 @@ paths:
         replacement is accepted (by the provider, or at once with RECORD_ACCEPTANCE), this
         assignment becomes RELEASED (reason REPLACED) first and the replacement ACCEPTED, in one
         transaction, and for the LEAD the occurrence stays PROVIDER_CONFIRMED (`replace-lead`, also
-        from EN_ROUTE; from P1.C1b-2c, until then the occurrence's status is left as it is). If this assignment was released or withdrew before the replacement is
+        from EN_ROUTE). If this assignment was released or withdrew before the replacement is
         accepted, the replacement's acceptance is a plain one (`confirm-provider` for the LEAD).
         If the replacement is declined, expires or is cancelled, nothing changes for this one.
         Only for an ACCEPTED assignment of an occurrence that is SCHEDULED, PROVIDER_CONFIRMED or

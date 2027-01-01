@@ -43,7 +43,7 @@ public class AssignmentQueries {
 			pay_public_holiday, pay_book_ref, pay_book_hash, pay_evaluated_at, override_reason_code, override_flags,
 			override_recommended, override_rank, override_note, override_requested_by, override_requested_at,
 			approval_id, replaces_assignment_id, approximate_distance_km, ended_at, end_reason, staff_reason_code,
-			withdrawal_reason_code, ended_by, note, version, created_at""";
+			withdrawal_reason_code, ended_by, late_withdrawal, note, version, created_at""";
 
 	private final JdbcClient jdbc;
 
@@ -85,9 +85,18 @@ public class AssignmentQueries {
 
 	}
 
-	/** How an assignment ended. */
+	/**
+	 * How an assignment ended.
+	 * @param lateWithdrawal whether it was a late withdrawal (assignment.yaml PROVIDER WITHDRAWAL)
+	 */
 	public record End(Instant at, String reason, @Nullable String staffReasonCode,
-			@Nullable String withdrawalReasonCode, @Nullable UUID endedBy) {
+			@Nullable String withdrawalReasonCode, @Nullable UUID endedBy, boolean lateWithdrawal) {
+
+		/** An end that is not a late withdrawal. */
+		public End(Instant at, String reason, @Nullable String staffReasonCode, @Nullable String withdrawalReasonCode,
+				@Nullable UUID endedBy) {
+			this(at, reason, staffReasonCode, withdrawalReasonCode, endedBy, false);
+		}
 
 	}
 
@@ -233,8 +242,8 @@ public class AssignmentQueries {
 					    override_note = :overrideNote, override_requested_by = :overrideRequestedBy,
 					    override_requested_at = :overrideRequestedAt, approval_id = :approvalId, ended_at = :endedAt,
 					    end_reason = :endReason, staff_reason_code = :staffReasonCode,
-					    withdrawal_reason_code = :withdrawalReasonCode, ended_by = :endedBy, note = :note,
-					    version = version + 1, updated_at = :now
+					    withdrawal_reason_code = :withdrawalReasonCode, ended_by = :endedBy,
+					    late_withdrawal = :lateWithdrawal, note = :note, version = version + 1, updated_at = :now
 					where market_id = :marketId and id = :id and version = :version""")
 				.paramSource(params(row, now))
 				.update();
@@ -252,6 +261,17 @@ public class AssignmentQueries {
 				row.status(), row.mode(), row.createdBy(), row.offer(), row.holdId(), row.commitmentId(),
 				row.response(), row.pay(), row.override(), row.replacesAssignmentId(), row.approximateDistanceKm(),
 				row.end(), row.note(), row.version() + 1, row.createdAt());
+	}
+
+	/** The provider's late withdrawals in the current market (their reliability record). */
+	public long countLateWithdrawals(UUID providerId) {
+		return this.jdbc.sql("""
+				select count(*) from assignments
+				where market_id = :marketId and provider_id = :providerId and late_withdrawal""")
+			.param("marketId", MarketScope.require())
+			.param("providerId", providerId)
+			.query(Long.class)
+			.single();
 	}
 
 	public Optional<AssignmentRow> find(UUID id) {
@@ -390,6 +410,7 @@ public class AssignmentQueries {
 		params.addValue("staffReasonCode", (end != null) ? end.staffReasonCode() : null);
 		params.addValue("withdrawalReasonCode", (end != null) ? end.withdrawalReasonCode() : null);
 		params.addValue("endedBy", (end != null) ? end.endedBy() : null);
+		params.addValue("lateWithdrawal", end != null && end.lateWithdrawal());
 		params.addValue("now", at(now));
 		return params;
 	}
@@ -420,7 +441,8 @@ public class AssignmentQueries {
 		Instant endedAt = nullableInstant(rs, "ended_at");
 		End end = (endedAt == null) ? null
 				: new End(endedAt, rs.getString("end_reason"), rs.getString("staff_reason_code"),
-						rs.getString("withdrawal_reason_code"), rs.getObject("ended_by", UUID.class));
+						rs.getString("withdrawal_reason_code"), rs.getObject("ended_by", UUID.class),
+						rs.getBoolean("late_withdrawal"));
 		return new AssignmentRow(rs.getObject("id", UUID.class), rs.getObject("occurrence_id", UUID.class),
 				rs.getObject("slot_id", UUID.class), rs.getObject("provider_id", UUID.class), rs.getString("role"),
 				rs.getString("status"), rs.getString("mode"), rs.getObject("created_by", UUID.class), offer,

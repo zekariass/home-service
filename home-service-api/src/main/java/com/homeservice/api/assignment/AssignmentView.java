@@ -66,7 +66,7 @@ public record AssignmentView(UUID id, UUID occurrenceId, UUID slotId, Assignment
 
 	/** How the assignment ended. */
 	public record End(Instant at, AssignmentEndReason reason, @Nullable StaffEndReasonCode staffReasonCode,
-			@Nullable String withdrawalReasonCode, @Nullable UUID endedBy) {
+			@Nullable String withdrawalReasonCode, @Nullable UUID endedBy, boolean lateWithdrawal) {
 
 	}
 

@@ -147,6 +147,30 @@ class StaffingContractIntegrationTest {
 		});
 	}
 
+	/** A late withdrawal through operations (Q13): the record escalated, and the occurrence back to SCHEDULED. */
+	@Test
+	@SuppressWarnings("unchecked")
+	void aLateWithdrawalAnswersAsTheContractSays() {
+		Map<String, Object> accepted = create(body("lockVersion", 0, "slotId", this.occurrence, "providerId",
+				this.provider, "mode", "RECORD_ACCEPTANCE", "response",
+				body("channel", "PHONE", "respondedAt", NOW.toString())), this.staff, 201);
+		Instant late = Instant.parse("2033-05-03T05:00:00Z");
+		this.clock.fixAt(late);
+		this.staff = token(ALL);
+
+		Map<String, Object> released = call(HttpMethod.POST,
+				"/api/v1/admin/assignments/" + accepted.get("id") + "/release", ASSIGNMENT + "/release",
+				body("lockVersion", accepted.get("lockVersion"), "reasonCode", "PROVIDER_CANNOT_ATTEND"), this.staff,
+				200);
+
+		assertThat((Map<String, Object>) released.get("ended")).containsEntry("staffReasonCode",
+				"PROVIDER_CANNOT_ATTEND");
+		Map<String, Object> record = call(HttpMethod.GET, "/api/v1/admin/occurrence-staffing/" + this.occurrence,
+				STAFFING, null, this.staff, 200);
+		assertThat(record).containsEntry("escalated", true).containsEntry("escalatedAt", late.toString())
+			.containsEntry("occurrenceStatus", "SCHEDULED");
+	}
+
 	@Test
 	void sectionsAreWithheldWithoutTheirPermissions() {
 		Map<String, Object> offered = create(body("lockVersion", 0, "slotId", this.occurrence, "providerId",

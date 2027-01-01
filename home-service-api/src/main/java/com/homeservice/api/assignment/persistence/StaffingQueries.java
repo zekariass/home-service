@@ -31,8 +31,11 @@ public class StaffingQueries {
 		this.jdbc = jdbc;
 	}
 
-	/** A stored staffing record; {@code version} is its lockVersion. */
-	public record RecordRow(UUID occurrenceId, UUID agreementId, long version) {
+	/**
+	 * A stored staffing record; {@code version} is its lockVersion, {@code escalatedAt} when it was
+	 * first escalated.
+	 */
+	public record RecordRow(UUID occurrenceId, UUID agreementId, long version, @Nullable Instant escalatedAt) {
 
 	}
 
@@ -44,7 +47,7 @@ public class StaffingQueries {
 
 	public Optional<RecordRow> find(UUID occurrenceId) {
 		return this.jdbc.sql("""
-				select id, agreement_id, version from assignment_staffing_records
+				select id, agreement_id, version, escalated_at from assignment_staffing_records
 				where market_id = :marketId and id = :id""")
 			.param("marketId", MarketScope.require())
 			.param("id", occurrenceId)
@@ -55,7 +58,7 @@ public class StaffingQueries {
 	/** Locks the record's row (lock-order step 1) and reads it as it is now. */
 	public Optional<RecordRow> lock(UUID occurrenceId) {
 		return this.jdbc.sql("""
-				select id, agreement_id, version from assignment_staffing_records
+				select id, agreement_id, version, escalated_at from assignment_staffing_records
 				where market_id = :marketId and id = :id for update""")
 			.param("marketId", MarketScope.require())
 			.param("id", occurrenceId)
@@ -96,6 +99,23 @@ public class StaffingQueries {
 			.update();
 		if (updated != 1) {
 			throw new IllegalStateException("No staffing record " + occurrenceId + " to change");
+		}
+	}
+
+	/**
+	 * Escalates the record, under its lock (ESCALATION AND THE QUEUE): {@code escalatedAt} is set
+	 * the first time and kept after.
+	 */
+	public void escalate(UUID occurrenceId, Instant now) {
+		int updated = this.jdbc.sql("""
+				update assignment_staffing_records set escalated_at = coalesce(escalated_at, :now)
+				where market_id = :marketId and id = :id""")
+			.param("marketId", MarketScope.require())
+			.param("id", occurrenceId)
+			.param("now", at(now))
+			.update();
+		if (updated != 1) {
+			throw new IllegalStateException("No staffing record " + occurrenceId + " to escalate");
 		}
 	}
 
@@ -165,7 +185,7 @@ public class StaffingQueries {
 
 	private static RecordRow record(ResultSet rs, int rowNumber) throws SQLException {
 		return new RecordRow(rs.getObject("id", UUID.class), rs.getObject("agreement_id", UUID.class),
-				rs.getLong("version"));
+				rs.getLong("version"), nullableInstant(rs, "escalated_at"));
 	}
 
 	private static SlotRow slot(ResultSet rs, int rowNumber) throws SQLException {

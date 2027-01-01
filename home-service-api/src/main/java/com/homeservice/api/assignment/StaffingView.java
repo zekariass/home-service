@@ -15,13 +15,17 @@ import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 /**
  * An occurrence's staffing record (assignment.yaml AdminOccurrenceStaffing, RECORDS). The pin is
  * personal data: the web layer leaves it out for a caller without {@code booking.view-requests}.
+ * @param escalatedAt when the record was first escalated (ESCALATION AND THE QUEUE)
+ * @param escalated whether it is escalated now: it was escalated, and a slot that has not ENDED is
+ * not FILLED or shows an attention code
  * @param lockVersion the record's version: it changes with every change of its slots or of any of
  * its assignments; 0 for the default record of an occurrence not yet staffed
  */
 public record StaffingView(UUID occurrenceId, UUID agreementId, String agreementReference, AgreementKind agreementKind,
 		AgreementStatus agreementStatus, String serviceCode, String variantCode, String riskTierCode,
 		OccurrenceStatus occurrenceStatus, Instant startsAt, Instant endsAt, ZoneId timeZone,
-		@Nullable UUID serviceZoneId, @Nullable GeoPoint serviceLocation, List<Slot> slots, long lockVersion) {
+		@Nullable UUID serviceZoneId, @Nullable GeoPoint serviceLocation, List<Slot> slots,
+		@Nullable Instant escalatedAt, boolean escalated, long lockVersion) {
 
 	public StaffingView {
 		slots = List.copyOf(slots);

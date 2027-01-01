@@ -17,7 +17,16 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * </pre>
  * Every event comes from an applied change request (decided by operations, or by the system once
  * automatic approval exists), a plan change or a cancelled agreement, so the actor is staff or
- * the system. Provider assignment (P1.C1: scheduled to provider confirmed) adds its rows later.
+ * the system.
+ * <p>
+ * The lead rows (assignment.yaml STATUS DOMAINS; Plan P1.C1), which only the assignment module
+ * applies, through {@link OccurrenceLeads}, from its ACCEPTED lead:
+ * <pre>
+ * | From                         | Event            | To                 | Actors                  |
+ * | SCHEDULED                    | CONFIRM_PROVIDER | PROVIDER_CONFIRMED | PROVIDER, STAFF, SYSTEM |
+ * | PROVIDER_CONFIRMED, EN_ROUTE | RELEASE_LEAD     | SCHEDULED          | STAFF, PROVIDER, SYSTEM |
+ * | PROVIDER_CONFIRMED, EN_ROUTE | REPLACE_LEAD     | PROVIDER_CONFIRMED | PROVIDER, STAFF, SYSTEM |
+ * </pre>
  * <p>
  * The visit-day rows (fulfilment.yaml, VISIT-DAY TRANSITIONS; Plan P1.E1a), which only the
  * fulfilment module applies, through {@link OccurrenceVisitDay}; their guards re-test the facts
@@ -36,8 +45,8 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * OPEN-QUESTION (P1.E0-C, Q2; https://github.com/zekariass/home-service/pull/46): these rows are the
  * contract's proposals (a check-in straight from PROVIDER_CONFIRMED, MISSED only by staff, a rejected
  * GPS check-in turning a visit under way into MISSED), for the owner to confirm. The rows from
- * EN_ROUTE for skip, reschedule, cancel, release-lead and replace-lead are scheduling's and
- * assignment's follow-ups; until then staff undo a departure first.
+ * EN_ROUTE for skip, reschedule and cancel are scheduling's follow-up; until then staff undo a
+ * departure first.
  */
 final class OccurrenceLifecycle {
 
@@ -128,6 +137,23 @@ final class OccurrenceLifecycle {
 		.transition(OccurrenceStatus.EN_ROUTE, OccurrenceEvent.CONFIRM_NO_ACCESS, OccurrenceStatus.NO_ACCESS)
 		.allowedActors(STAFF)
 		.guard(NO_ACCESS_REPORT_PENDING)
+		.add()
+		// The lead (assignment, through OccurrenceLeads).
+		.transition(OccurrenceStatus.SCHEDULED, OccurrenceEvent.CONFIRM_PROVIDER, OccurrenceStatus.PROVIDER_CONFIRMED)
+		.allowedActors(PROVIDER, STAFF, SYSTEM)
+		.add()
+		.transition(OccurrenceStatus.PROVIDER_CONFIRMED, OccurrenceEvent.RELEASE_LEAD, OccurrenceStatus.SCHEDULED)
+		.allowedActors(STAFF, PROVIDER, SYSTEM)
+		.add()
+		.transition(OccurrenceStatus.EN_ROUTE, OccurrenceEvent.RELEASE_LEAD, OccurrenceStatus.SCHEDULED)
+		.allowedActors(STAFF, PROVIDER, SYSTEM)
+		.add()
+		.transition(OccurrenceStatus.PROVIDER_CONFIRMED, OccurrenceEvent.REPLACE_LEAD,
+				OccurrenceStatus.PROVIDER_CONFIRMED)
+		.allowedActors(PROVIDER, STAFF, SYSTEM)
+		.add()
+		.transition(OccurrenceStatus.EN_ROUTE, OccurrenceEvent.REPLACE_LEAD, OccurrenceStatus.PROVIDER_CONFIRMED)
+		.allowedActors(PROVIDER, STAFF, SYSTEM)
 		.add()
 		.build();
 
