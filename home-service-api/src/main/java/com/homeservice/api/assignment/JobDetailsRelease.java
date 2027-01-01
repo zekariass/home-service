@@ -1,6 +1,7 @@
 package com.homeservice.api.assignment;
 
 import java.time.Instant;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
@@ -12,7 +13,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import com.homeservice.api.catalogue.CatalogueService;
 import com.homeservice.api.provider.ProviderCandidateView;
 import com.homeservice.api.provider.ProviderEligibilityService;
 import com.homeservice.api.provider.ProviderStatus;
@@ -46,16 +46,13 @@ class JobDetailsRelease {
 
 	private final ProviderEligibilityService eligibility;
 
-	private final CatalogueService catalogue;
-
 	private final MarketSettings markets;
 
 	private final SafeguardingGate safeguarding;
 
-	JobDetailsRelease(ProviderEligibilityService eligibility, CatalogueService catalogue, MarketSettings markets,
+	JobDetailsRelease(ProviderEligibilityService eligibility, MarketSettings markets,
 			SafeguardingGate safeguarding) {
 		this.eligibility = eligibility;
-		this.catalogue = catalogue;
 		this.markets = markets;
 		this.safeguarding = safeguarding;
 	}
@@ -106,7 +103,12 @@ class JobDetailsRelease {
 			return Release.WITHHELD;
 		}
 		try {
-			String currentTier = this.catalogue.getActiveService(service.serviceCode()).riskTier().code();
+			// Read without a lookup that throws: a service no longer active withholds them.
+			Optional<String> current = this.safeguarding.currentTier(service.serviceCode());
+			if (current.isEmpty()) {
+				return Release.WITHHELD;
+			}
+			String currentTier = current.get();
 			if (!this.eligibility.check(provider.id(), service.serviceCode()).eligible()) {
 				return Release.WITHHELD;
 			}

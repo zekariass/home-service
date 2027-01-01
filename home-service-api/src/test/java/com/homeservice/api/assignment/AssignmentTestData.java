@@ -70,6 +70,8 @@ final class AssignmentTestData {
 
 	private final List<UUID> services = new ArrayList<>();
 
+	private final List<UUID> categories = new ArrayList<>();
+
 	/**
 	 * A random middle block for this instance's provider references, which have the contract's
 	 * Reference format ({@code PV-XXXX-nnnn}; seeded city providers {@code PS-XXXX-nnnn}).
@@ -341,15 +343,27 @@ final class AssignmentTestData {
 	 * seed has none), with fake texts; deleted by {@link #deleteAll}. Returns its code.
 	 */
 	String enhancedService(Instant now) {
+		return enhancedService(now, CLEANING_CATEGORY, "");
+	}
+
+	/**
+	 * As {@link #enhancedService(Instant)}, in the category with this code: the seeded one, or a
+	 * test category of that code created now and deleted by {@link #deleteAll}.
+	 */
+	String enhancedService(Instant now, String categoryCode) {
+		return enhancedService(now, category(categoryCode, now), "-" + categoryCode);
+	}
+
+	private String enhancedService(Instant now, UUID categoryId, String suffix) {
 		UUID id = UuidV7.next();
-		String code = "test-care-" + this.batch.toLowerCase(java.util.Locale.ROOT);
+		String code = "test-care-" + this.batch.toLowerCase(java.util.Locale.ROOT) + suffix;
 		this.jdbc.sql("""
 				insert into services (id, market_id, category_id, risk_tier_id, code, sort_order, illustrative, active,
 				    version, created_at, updated_at)
 				values (:id, :market, :category, :tier, :code, 99, true, true, 0, :now, :now)""")
 			.param("id", id)
 			.param("market", ETHIOPIA)
-			.param("category", CLEANING_CATEGORY)
+			.param("category", categoryId)
 			.param("tier", ENHANCED_TIER)
 			.param("code", code)
 			.param("now", Timestamp.from(now))
@@ -372,6 +386,36 @@ final class AssignmentTestData {
 			.update();
 		this.services.add(id);
 		return code;
+	}
+
+	private UUID category(String code, Instant now) {
+		java.util.Optional<UUID> seeded = this.jdbc
+			.sql("select id from service_categories where market_id = :market and code = :code")
+			.param("market", ETHIOPIA)
+			.param("code", code)
+			.query(UUID.class)
+			.optional();
+		if (seeded.isPresent()) {
+			return seeded.get();
+		}
+		UUID id = UuidV7.next();
+		this.jdbc.sql("""
+				insert into service_categories (id, market_id, code, sort_order, illustrative, active, version,
+				    created_at, updated_at)
+				values (:id, :market, :code, 99, true, true, 0, :now, :now)""")
+			.param("id", id)
+			.param("market", ETHIOPIA)
+			.param("code", code)
+			.param("now", Timestamp.from(now))
+			.update();
+		this.jdbc.sql("""
+				insert into service_category_texts (service_category_id, language_code, name, description, needs_review)
+				values (:id, 'en', 'Test category', 'A made-up test category.', false),
+				    (:id, 'am', 'Test category', 'A made-up test category.', true)""")
+			.param("id", id)
+			.update();
+		this.categories.add(id);
+		return id;
 	}
 
 	/** Records the enhanced tier's two extra checks as passed for these providers. */
@@ -461,6 +505,13 @@ final class AssignmentTestData {
 		if (!this.services.isEmpty()) {
 			this.jdbc.sql("delete from services where id in (:ids)").param("ids", this.services).update();
 		}
+		if (!this.categories.isEmpty()) {
+			this.jdbc.sql("delete from service_category_texts where service_category_id in (:ids)")
+				.param("ids", this.categories)
+				.update();
+			this.jdbc.sql("delete from service_categories where id in (:ids)").param("ids", this.categories).update();
+		}
+		this.categories.clear();
 		this.services.clear();
 		this.providers.clear();
 		this.requests.clear();

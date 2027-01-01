@@ -10,6 +10,9 @@ final class SafeguardingCursor {
 
 	private static final String PREFIX = "o:";
 
+	/** Beyond any list this API pages through; a larger offset (a forged cursor) would overflow. */
+	static final int MAX_OFFSET = 1_000_000;
+
 	private SafeguardingCursor() {
 	}
 
@@ -29,7 +32,7 @@ final class SafeguardingCursor {
 				throw new IllegalArgumentException();
 			}
 			int offset = Integer.parseInt(text.substring(PREFIX.length()));
-			if (offset < 0) {
+			if (offset < 0 || offset > MAX_OFFSET) {
 				throw new IllegalArgumentException();
 			}
 			return offset;

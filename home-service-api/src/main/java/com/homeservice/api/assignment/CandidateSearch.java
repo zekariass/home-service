@@ -348,9 +348,29 @@ public class CandidateSearch {
 				}
 			}
 		}
+		boolean enhanced = this.markets.needsMeetAndGreet(resolved.summary().riskTierCode(),
+				resolved.service().riskTier().code());
 		return new SlotAssessment(providerId, true, mine.get().provider().reference(),
 				mine.get().provider().firstName(), List.copyOf(blockers), List.copyOf(mine.get().flags()),
-				recommended.contains(providerId), rank, mine.get().distance(), mine.get().skills(), resolved.summary());
+				recommended.contains(providerId), rank, mine.get().distance(), mine.get().skills(), resolved.summary(),
+				enhanced ? new SlotAssessment.Safeguarding(resolved.service().code(), resolved.summary().riskTierCode(),
+						resolved.customerId()) : null);
+	}
+
+	/**
+	 * The provider's safeguarding blocker for the slot now, or null when cleared or not needed: what
+	 * an assignment step checks again inside its transaction, after its locks, so a revocation
+	 * committed after the assessment still refuses the step (support.yaml Q9). Fail-closed.
+	 */
+	@Nullable CandidateBlockerCode safeguardingNow(SlotAssessment assessment) {
+		SlotAssessment.Safeguarding needed = assessment.safeguarding();
+		if (!assessment.found() || needed == null) {
+			return null;
+		}
+		return SafeguardingGate.blocker(this.safeguarding
+			.verdicts(needed.serviceCode(), needed.recordedRiskTierCode(), needed.customerId(),
+					List.of(assessment.providerId()))
+			.get(assessment.providerId()));
 	}
 
 	/**
@@ -361,18 +381,23 @@ public class CandidateSearch {
 	record SlotAssessment(UUID providerId, boolean found, @Nullable String providerReference,
 			@Nullable String displayName, List<CandidateBlockerCode> blockers, List<CandidateFlagCode> flags,
 			boolean recommended, @Nullable Integer rank, @Nullable Integer distanceMeters,
-			List<CandidateSearchView.Skill> skills, TargetSummary target) {
+			List<CandidateSearchView.Skill> skills, TargetSummary target, @Nullable Safeguarding safeguarding) {
+
+		/** What the safeguarding clearance of an enhanced-tier slot is asked about. */
+		record Safeguarding(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId) {
+
+		}
 
 		static SlotAssessment notFound(UUID providerId, TargetSummary target) {
 			return new SlotAssessment(providerId, false, null, null, List.of(), List.of(), false, null, null, List.of(),
-					target);
+					target, null);
 		}
 
 		/** The same assessment with these blockers. */
 		SlotAssessment withBlockers(List<CandidateBlockerCode> newBlockers) {
 			return new SlotAssessment(this.providerId, this.found, this.providerReference, this.displayName,
 					List.copyOf(newBlockers), this.flags, this.recommended, this.rank, this.distanceMeters, this.skills,
-					this.target);
+					this.target, this.safeguarding);
 		}
 
 	}

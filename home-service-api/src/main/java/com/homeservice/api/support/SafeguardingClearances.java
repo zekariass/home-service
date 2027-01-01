@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.homeservice.api.assignment.SafeguardingClearanceSource.Verdict;
 import com.homeservice.api.catalogue.CatalogueService;
 import com.homeservice.api.catalogue.ServiceNotFoundException;
+import com.homeservice.api.catalogue.ServiceSummaryView;
 import com.homeservice.api.catalogue.ServiceView;
 import com.homeservice.api.markets.MarketService;
 import com.homeservice.api.provider.PipelineStage;
@@ -143,25 +144,36 @@ public class SafeguardingClearances {
 	 * who have one, so a candidate search asks the provider and training modules only about the few
 	 * providers who met the household. When the tier recorded with the request or agreement differs
 	 * from the service's current one, both sets apply (the stricter wins), as assignment's own check
-	 * of the tiers does. FAIL CLOSED: a tier with no set clears nobody.
-	 * @throws ServiceNotFoundException for a service not active in the market (the caller fails
-	 * closed)
+	 * of the tiers does. FAIL CLOSED: a tier with no set, or a service not active in the market,
+	 * clears nobody.
+	 * <p>
+	 * It joins the caller's transaction (an assignment step's) and never marks it rollback-only: it
+	 * looks the service up without a lookup that throws, and an exception it throws itself rolls
+	 * nothing back, so assignment's fail-closed handling answers instead of a failed commit.
 	 */
-	@Transactional(readOnly = true)
+	@Transactional(readOnly = true, noRollbackFor = RuntimeException.class)
 	public Map<UUID, Verdict> verdicts(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId,
 			Collection<UUID> providerIds) {
 		MarketScope.require();
-		ServiceView service = this.catalogue.getActiveService(serviceCode);
+		Map<UUID, Verdict> verdicts = new HashMap<>();
+		Optional<ServiceSummaryView> active = this.catalogue.findActiveServices(null, null)
+			.stream()
+			.filter(found -> found.code().equals(serviceCode))
+			.findFirst();
+		if (active.isEmpty()) {
+			providerIds.forEach(id -> verdicts.put(id, Verdict.REQUIREMENT_NOT_MET));
+			return verdicts;
+		}
+		ServiceSummaryView service = active.get();
 		Optional<SafeguardingRequirementsView> config = this.requirements.current();
 		List<Optional<RequirementSet>> sets = new ArrayList<>();
-		sets.add(config.flatMap(found -> found.forService(service.code(), service.riskTier().code())));
-		if (!recordedRiskTierCode.equals(service.riskTier().code())) {
+		sets.add(config.flatMap(found -> found.forService(service.code(), service.riskTierCode())));
+		if (!recordedRiskTierCode.equals(service.riskTierCode())) {
 			sets.add(config.flatMap(found -> found.forService(service.code(), recordedRiskTierCode)));
 		}
-		Map<UUID, Verdict> verdicts = new HashMap<>();
 		providerIds.forEach(id -> verdicts.put(id, Verdict.CLEARED));
 		for (Optional<RequirementSet> set : sets) {
-			Map<UUID, Verdict> forSet = verdicts(service, set, customerId, providerIds);
+			Map<UUID, Verdict> forSet = verdicts(service.categoryCode(), set, customerId, providerIds);
 			forSet.forEach((id, verdict) -> verdicts.merge(id, verdict, SafeguardingClearances::stricter));
 		}
 		return verdicts;
@@ -180,7 +192,7 @@ public class SafeguardingClearances {
 		};
 	}
 
-	private Map<UUID, Verdict> verdicts(ServiceView service, Optional<RequirementSet> set, @Nullable UUID customerId,
+	private Map<UUID, Verdict> verdicts(String categoryCode, Optional<RequirementSet> set, @Nullable UUID customerId,
 			Collection<UUID> providerIds) {
 		Map<UUID, Verdict> verdicts = new HashMap<>();
 		if (set.isEmpty()) {
@@ -192,7 +204,7 @@ public class SafeguardingClearances {
 		List<Item> meetAndGreet = set.get().ofKind(SafeguardingRequirementKind.MEET_AND_GREET);
 		if (!meetAndGreet.isEmpty()) {
 			Set<UUID> met = (customerId == null) ? Set.of()
-					: approvedWith(customerId, service.categoryCode(), providerIds, meetAndGreet, today).keySet();
+					: approvedWith(customerId, categoryCode, providerIds, meetAndGreet, today).keySet();
 			remaining.removeIf(id -> {
 				if (met.contains(id)) {
 					return false;

@@ -8,16 +8,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import com.homeservice.api.catalogue.CatalogueService;
-import com.homeservice.api.catalogue.RiskTierView;
-import com.homeservice.api.catalogue.ServiceNotFoundException;
-import com.homeservice.api.catalogue.ServiceView;
 import com.homeservice.api.provider.ProviderCandidateView;
 import com.homeservice.api.provider.ProviderEligibilityService;
 import com.homeservice.api.provider.ProviderEligibilityView;
@@ -38,8 +33,6 @@ class JobDetailsReleaseTests {
 
 	ProviderEligibilityService eligibility;
 
-	CatalogueService catalogue;
-
 	MarketSettings markets;
 
 	SafeguardingGate safeguarding;
@@ -51,10 +44,9 @@ class JobDetailsReleaseTests {
 	@BeforeEach
 	void setUp() {
 		this.eligibility = mock(ProviderEligibilityService.class);
-		this.catalogue = mock(CatalogueService.class);
 		this.markets = mock(MarketSettings.class);
 		this.safeguarding = mock(SafeguardingGate.class);
-		this.release = new JobDetailsRelease(this.eligibility, this.catalogue, this.markets, this.safeguarding);
+		this.release = new JobDetailsRelease(this.eligibility, this.markets, this.safeguarding);
 		this.provider = provider(ProviderStatus.ACTIVE);
 		currentTier("standard");
 		when(this.markets.needsMeetAndGreet("standard", "standard")).thenReturn(false);
@@ -117,7 +109,7 @@ class JobDetailsReleaseTests {
 		when(this.eligibility.check(PROVIDER, "house-cleaning")).thenThrow(new IllegalStateException("down"));
 		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
 
-		when(this.catalogue.getActiveService("house-cleaning")).thenThrow(new ServiceNotFoundException("house-cleaning"));
+		when(this.safeguarding.currentTier("house-cleaning")).thenReturn(java.util.Optional.empty());
 		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
 	}
 
@@ -128,9 +120,7 @@ class JobDetailsReleaseTests {
 	}
 
 	private void currentTier(String code) {
-		ServiceView service = mock(ServiceView.class);
-		when(service.riskTier()).thenReturn(new RiskTierView(UUID.randomUUID(), code, List.of()));
-		when(this.catalogue.getActiveService("house-cleaning")).thenReturn(service);
+		when(this.safeguarding.currentTier("house-cleaning")).thenReturn(java.util.Optional.of(code));
 	}
 
 	private static ProviderCandidateView provider(ProviderStatus status) {

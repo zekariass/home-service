@@ -15,7 +15,9 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 /**
  * Q1 fails closed: no migration grants the safeguarding officer's permission to any role, so no
  * meet-and-greet is approved, and no enhanced-tier visit assigned, until the owner appoints an
- * officer. Comments are ignored; any statement naming the permission fails the test.
+ * officer. Comments are ignored; any statement naming the permission fails the test. It fails by
+ * design once the owner seeds an officer role: that change replaces this test with one for the
+ * appointed role.
  */
 class SafeguardingOfficerSeedTests {
 

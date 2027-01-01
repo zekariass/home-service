@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 import com.homeservice.api.assignment.SafeguardingClearanceSource.Verdict;
+import com.homeservice.api.catalogue.CatalogueService;
 
 /**
  * The safeguarding gate fails closed (support.yaml MODULE DEPENDENCIES, FAIL CLOSED): without a
@@ -67,7 +68,8 @@ class SafeguardingGateTests {
 		if (source != null) {
 			beans.addBean("source", source);
 		}
-		return new SafeguardingGate(beans.getBeanProvider(SafeguardingClearanceSource.class));
+		return new SafeguardingGate(beans.getBeanProvider(SafeguardingClearanceSource.class),
+				org.mockito.Mockito.mock(MarketSettings.class), org.mockito.Mockito.mock(CatalogueService.class));
 	}
 
 }

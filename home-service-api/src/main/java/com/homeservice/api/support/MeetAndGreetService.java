@@ -20,6 +20,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,8 +43,10 @@ import com.homeservice.api.scheduling.agreement.AgreementKind;
 import com.homeservice.api.scheduling.agreement.AgreementNotFoundException;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.AgreementView;
+import com.homeservice.api.shared.access.MeetAndGreetStatusChanged;
 import com.homeservice.api.shared.access.SensitiveDetailsAccess;
 import com.homeservice.api.shared.access.SensitiveDetailsAccessLog;
+import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.ActorType;
@@ -145,13 +148,15 @@ public class MeetAndGreetService {
 
 	private final SensitiveDetailsAccessLog accessLog;
 
+	private final ApplicationEventPublisher events;
+
 	private final Clock clock;
 
 	MeetAndGreetService(MeetAndGreetRepository meetAndGreets, SafeguardingStaffNoteRepository notes,
 			SafeguardingClearances clearances, SafeguardingRequirements requirements, CatalogueService catalogue,
 			ProviderDirectory providers, RequestService requests, AgreementService agreements,
 			MarketPermissions permissions, StatusHistory history, AuditLog audit, SensitiveDetailsAccessLog accessLog,
-			Clock clock) {
+			ApplicationEventPublisher events, Clock clock) {
 		this.meetAndGreets = meetAndGreets;
 		this.notes = notes;
 		this.clearances = clearances;
@@ -164,6 +169,7 @@ public class MeetAndGreetService {
 		this.history = history;
 		this.audit = audit;
 		this.accessLog = accessLog;
+		this.events = events;
 		this.clock = clock;
 	}
 
@@ -273,7 +279,7 @@ public class MeetAndGreetService {
 		checkNote(note, "/note");
 		TransitionResult<MeetAndGreetStatus, Event> result = apply(found, Event.RESCHEDULE, staff, true);
 		checkTimes(scheduledStart, scheduledEnd, now);
-		checkMode(mode, found.isForPlacement(), found.getCategoryCode(), counted(found));
+		checkMode(mode, forPlacementNow(found), found.getCategoryCode(), counted(found));
 		found.reschedule(mode.name(), scheduledStart, scheduledEnd);
 		record(found, result, staff, null, now);
 		note(found.id(), SafeguardingStaffNoteKind.RESCHEDULING, note, staffId(staff), now);
@@ -300,7 +306,7 @@ public class MeetAndGreetService {
 			throw invalid("It cannot have been held in the future.", "/heldAt", "in_future");
 		}
 		if (outcome == MeetAndGreetResult.SUITABLE) {
-			checkMode(mode, found.isForPlacement(), found.getCategoryCode(), counted(found));
+			checkMode(mode, forPlacementNow(found), found.getCategoryCode(), counted(found));
 			if (!stillCleared(found)) {
 				throw invalid("The provider does not meet the safeguarding requirements for this service.",
 						"/providerId", "provider_not_cleared");
@@ -401,8 +407,13 @@ public class MeetAndGreetService {
 
 	private void record(MeetAndGreetEntity found, TransitionResult<MeetAndGreetStatus, Event> result, Actor actor,
 			@Nullable String reasonCode, Instant now) {
-		this.history.recordTransition(MeetAndGreetLifecycle.RECORD_TYPE, found.id(), MarketScope.require(), result,
-				SOURCE, reasonCode, now);
+		UUID marketId = MarketScope.require();
+		this.history.recordTransition(MeetAndGreetLifecycle.RECORD_TYPE, found.id(), marketId, result, SOURCE,
+				reasonCode, now);
+		// Delivered after commit (assignment releases a revoked provider's later work with the household).
+		this.events.publishEvent(new MeetAndGreetStatusChanged(UuidV7.next(), marketId, found.id(),
+				found.getProviderId(), found.getCustomerId(), found.getCategoryCode(), result.from().name(),
+				result.to().name()));
 	}
 
 	/** Q6(a): the decider neither recorded the outcome nor conducted the meet-and-greet. */
@@ -429,6 +440,23 @@ public class MeetAndGreetService {
 		return !this.meetAndGreets
 			.findForHousehold(found.getCustomerId(), found.getCategoryCode(), List.of(found.getProviderId()), COUNTED)
 			.isEmpty();
+	}
+
+	/**
+	 * Whether the meet-and-greet is for a placement now: read again from its request or agreement
+	 * (a request's model can change after scheduling), the recorded flag only when the request is
+	 * no longer found.
+	 */
+	private boolean forPlacementNow(MeetAndGreetEntity found) {
+		UUID requestId = found.getRequestId();
+		if (requestId != null) {
+			return this.requests.findSummary(requestId)
+				.map(request -> request.model() == ServiceModel.PLACEMENT)
+				.orElse(found.isForPlacement());
+		}
+		UUID agreementId = found.getAgreementId();
+		return (agreementId != null) ? this.agreements.get(agreementId).kind() == AgreementKind.PLACEMENT
+				: found.isForPlacement();
 	}
 
 	/** Q6 (owner decision): the first meet-and-greet for a placement in a listed category is in person. */

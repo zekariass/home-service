@@ -18,13 +18,18 @@
 #   this is the `safeguardingNotRequiredRiskTierCodes` proposed below, under its existing name).
 #   Without a bean, every provider lacks the meet-and-greet; when the SPI throws, or leaves a
 #   provider out, that provider is not cleared. Both fail closed.
-# - Q9 is applied when the data is read, with no events or timers: the clearance is computed from
-#   stored data on every read, so the candidate search, every assignment step and the job details
-#   see a lapse or a revocation at once. The staffing view flags ACCEPTED work whose provider is no
-#   longer cleared as PROVIDER_NOT_ELIGIBLE, and the provider's job details are withheld. Nothing is
-#   cancelled. Still to come (P1.S1-2): `SafeguardingClearanceChanged`, `MeetAndGreetStatusChanged`,
-#   the re-verification and expiry timers, the listeners, and assignment's re-check entry point.
-#   The re-verification lapse itself applies by date already.
+# - Q9 is applied when the data is read: the clearance is computed from stored data on every read,
+#   so the candidate search, every assignment step (again inside its transaction, after its locks)
+#   and the job details see a lapse or a revocation at once. The staffing view flags ACCEPTED work
+#   whose provider is no longer cleared as PROVIDER_NOT_ELIGIBLE, and the job details are withheld.
+# - A REVOCATION also ends work (decided for P1.S1-1 as Q9's fail-closed reading, "nothing is
+#   cancelled, staff replace them"; OPEN-QUESTION, https://github.com/zekariass/home-service/pull/122):
+#   every status change publishes `MeetAndGreetStatusChanged` (IDs and codes only), and on a
+#   REVOKED one assignment ends the provider's pending work and releases their ACCEPTED work of
+#   visits not yet begun with that household that the clearance no longer covers, as the system,
+#   with AssignmentEndReason SAFEGUARDING_REVOKED. The visits stay, unstaffed, for staff to staff
+#   again. A lapse by time has no timer yet and ends nothing (P1.S1-2, with
+#   `SafeguardingClearanceChanged`, the expiry timers and a check-in gate in fulfilment).
 # - The access log is written through the shared `SensitiveDetailsAccessRecorder`. Booking's staff
 #   reads of `child_or_elderly` answers (they no longer go to the AuditLog) and the assigned
 #   provider's enhanced-tier job details (`getMyJob`, `listMyJobs`, `acceptMyJobOffer`) are
@@ -341,8 +346,9 @@
 #   It NEVER contains the details themselves: no answer, note, name, phone number, address, age,
 #   health information or free text, and no query-string or body value. A response that WITHHOLDS
 #   the details (booking's `withheldQuestions`) is not an access and writes nothing.
-# - Written BEFORE the details leave the server, in its own transaction, by the recorder (MODULE
-#   DEPENDENCIES). If it cannot be written, nothing is shown: the operation answers 503
+# - Written BEFORE the details leave the server, by the recorder (MODULE DEPENDENCIES), in the
+#   reading operation's transaction when it has one (it joins it, so an entry and a write the
+#   operation makes commit together), otherwise in a transaction of its own. If it cannot be written, nothing is shown: the operation answers 503
 #   `urn:home-service:problem:access-log-unavailable` (AccessLogUnavailable, below; other modules'
 #   operations reference it, Follow-ups). Fail closed. The other way round is accepted: a GRANTED
 #   entry written for a response that then fails (a later error, a dropped connection) stays in
@@ -445,7 +451,8 @@
 #             (communications module) and the queue lists the review as overdue.
 #
 # Events (published after commit, MarketEvent, IDs and codes only, no personal data):
-#   `MeetAndGreetStatusChanged` (eventId, marketId, meetAndGreetId, providerId, from, to), for
+#   `MeetAndGreetStatusChanged` (eventId, marketId, meetAndGreetId, providerId, customerId,
+#     categoryCode, from, to), for assignment (a REVOCATION releases the provider, see above) and
 #     the communications module (notify the provider and the household);
 #   `FirstVisitReviewStatusChanged` (eventId, marketId, reviewId, occurrenceId, providerId, from,
 #     to), for the communications module (notify the safeguarding officer);

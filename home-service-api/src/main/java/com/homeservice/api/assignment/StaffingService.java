@@ -327,11 +327,12 @@ public class StaffingService {
 	 * requirements with the household (a check lapsed, a meet-and-greet revoked) stands as NOT_ELIGIBLE:
 	 * the slot is flagged PROVIDER_NOT_ELIGIBLE and staff replace them; nothing is cancelled
 	 * automatically, and the job's details are withheld ({@link JobDetailsRelease}; support.yaml Q9).
-	 * The agreement's recorded tier decides here (the details' release also checks the current one).
+	 * The agreement's recorded tier and the catalogue's current one both decide, as in the candidate
+	 * search and the details' release.
 	 */
 	private void flagUncleared(List<UUID> accepted, AgreedServiceView agreed, UUID household,
 			Map<UUID, Standing> standings) {
-		if (accepted.isEmpty() || !this.markets.needsMeetAndGreet(agreed.riskTierCode(), agreed.riskTierCode())) {
+		if (accepted.isEmpty() || !this.safeguarding.applies(agreed.serviceCode(), agreed.riskTierCode())) {
 			return;
 		}
 		this.safeguarding.verdicts(agreed.serviceCode(), agreed.riskTierCode(), household, accepted).forEach((id, verdict) -> {

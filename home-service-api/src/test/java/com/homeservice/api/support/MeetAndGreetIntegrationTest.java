@@ -17,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
+import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.assignment.AssignmentTestAccess;
@@ -57,6 +58,9 @@ class MeetAndGreetIntegrationTest {
 
 	@Autowired
 	AgreementService agreements;
+
+	@Autowired
+	JdbcClient jdbc;
 
 	AssignmentTestAccess assignment;
 
@@ -257,6 +261,56 @@ class MeetAndGreetIntegrationTest {
 	}
 
 	@Test
+	void anApprovalInOneCategoryDoesNotClearTheHouseholdInAnother() {
+		clearForMeetAndGreet();
+		this.safeguarding.approved(this.provider, this.agreement, this.recorder, this.officer);
+		String childcare = this.assignment.enhancedService(NOW, "childcare");
+
+		assertThat(clearance().met()).as("cleared in the category of the approval").isTrue();
+		SafeguardingClearanceView other = inMarket(() -> this.clearances.check(this.provider, childcare,
+				this.household));
+		assertThat(other.met()).isFalse();
+		assertThat(item(other, "meet-and-greet").reason())
+			.isEqualTo(SafeguardingClearanceReason.MEET_AND_GREET_NOT_APPROVED);
+	}
+
+	@Test
+	void theFirstMeetAndGreetForAChildcarePlacementIsInPerson() {
+		clearForMeetAndGreet();
+		activate(this.provider, "childcare");
+		UUID placement = agreementFor(this.assignment.enhancedService(NOW, "childcare"));
+		placement(placement);
+
+		assertThatExceptionOfType(InvalidSafeguardingInputException.class)
+			.isThrownBy(() -> this.safeguarding.scheduled(this.provider, placement, this.recorder))
+			.satisfies(ex -> assertThat(ex.errors()).extracting(InvalidSafeguardingInputException.InputError::code)
+				.containsExactly("in_person_required"));
+		Instant start = NOW.plus(Duration.ofHours(1));
+		MeetAndGreetView inPerson = inMarket(() -> this.meetAndGreets.schedule(this.recorder,
+				"test-key-" + UuidV7.next(), new MeetAndGreetView.Schedule(this.provider, null, placement,
+						MeetAndGreetMode.IN_PERSON, start, start.plus(Duration.ofMinutes(30)), null)));
+		this.safeguarding.track(inPerson.id());
+		assertThat(inPerson.status()).isEqualTo(MeetAndGreetStatus.SCHEDULED);
+	}
+
+	@Test
+	void theOutcomeReadsThePlacementAgainFromTheAgreement() {
+		clearForMeetAndGreet();
+		activate(this.provider, "childcare");
+		UUID agreementId = agreementFor(this.assignment.enhancedService(NOW, "childcare"));
+		MeetAndGreetView scheduled = this.safeguarding.scheduled(this.provider, agreementId, this.recorder);
+		placement(agreementId);
+		this.clock.fixAt(NOW.plus(Duration.ofHours(2)));
+
+		assertThatExceptionOfType(InvalidSafeguardingInputException.class)
+			.isThrownBy(() -> inMarket(() -> this.meetAndGreets.recordOutcome(this.recorder, scheduled.id(),
+					scheduled.lockVersion(), MeetAndGreetResult.SUITABLE, scheduled.scheduledStart(),
+					MeetAndGreetMode.VIDEO, UUID.fromString(this.recorder.id()), null)))
+			.satisfies(ex -> assertThat(ex.errors()).extracting(InvalidSafeguardingInputException.InputError::code)
+				.containsExactly("in_person_required"));
+	}
+
+	@Test
 	void aStandardServiceNeedsNoMeetAndGreet() {
 		clearForMeetAndGreet();
 		UUID occurrence = this.assignment.occurrence(LocalDate.of(2033, 5, 3), LocalTime.of(10, 0),
@@ -267,6 +321,43 @@ class MeetAndGreetIntegrationTest {
 			.isThrownBy(() -> this.safeguarding.scheduled(this.provider, standard, this.recorder))
 			.satisfies(ex -> assertThat(ex.errors()).extracting(InvalidSafeguardingInputException.InputError::code)
 				.containsExactly("meet_and_greet_not_required"));
+	}
+
+	/** A one-time order of this service for the household, and its agreement's ID. */
+	private UUID agreementFor(String serviceCode) {
+		UUID occurrence = this.assignment.occurrence(serviceCode, this.household, LocalDate.of(2033, 5, 3),
+				LocalTime.of(14, 0), Duration.ofHours(2), "Example");
+		return inMarket(() -> this.agreements.occurrence(occurrence)).agreementId();
+	}
+
+	/** Makes the agreement a placement, as a placement booking would have (test setup only). */
+	private void placement(UUID agreementId) {
+		this.jdbc.sql("update agreements set kind = 'PLACEMENT' where id = :id").param("id", agreementId).update();
+	}
+
+	/** Activates the provider in the category with a skill of it, as provider onboarding would. */
+	private void activate(UUID providerId, String categoryCode) {
+		this.jdbc.sql("""
+				insert into provider_skills (id, market_id, provider_id, skill_code, category_code, certification_level,
+				    recorded_by_type, recorded_at, version, created_at, updated_at)
+				values (:id, :market, :provider, :skill, :category, 'level-1', 'SYSTEM', :now, 0, :now, :now)""")
+			.param("id", UuidV7.next())
+			.param("market", SafeguardingTestData.ETHIOPIA)
+			.param("provider", providerId)
+			.param("skill", "test-" + categoryCode)
+			.param("category", categoryCode)
+			.param("now", java.sql.Timestamp.from(NOW))
+			.update();
+		this.jdbc.sql("""
+				insert into provider_category_activations (id, market_id, provider_id, category_code, active,
+				    activated_by_type, activated_at, version, created_at, updated_at)
+				values (:id, :market, :provider, :category, true, 'SYSTEM', :now, 0, :now, :now)""")
+			.param("id", UuidV7.next())
+			.param("market", SafeguardingTestData.ETHIOPIA)
+			.param("provider", providerId)
+			.param("category", categoryCode)
+			.param("now", java.sql.Timestamp.from(NOW))
+			.update();
 	}
 
 	private void clearForMeetAndGreet() {

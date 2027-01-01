@@ -3,6 +3,7 @@ package com.homeservice.api.assignment;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -12,6 +13,8 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import com.homeservice.api.assignment.SafeguardingClearanceSource.Verdict;
+import com.homeservice.api.catalogue.CatalogueService;
+import com.homeservice.api.catalogue.ServiceSummaryView;
 
 /**
  * The safeguarding gate of enhanced-tier work (support.yaml, CLEARANCE; Plan P1.S1: "a provider
@@ -31,8 +34,38 @@ class SafeguardingGate {
 
 	private final ObjectProvider<SafeguardingClearanceSource> sources;
 
-	SafeguardingGate(ObjectProvider<SafeguardingClearanceSource> sources) {
+	private final MarketSettings markets;
+
+	private final CatalogueService catalogue;
+
+	SafeguardingGate(ObjectProvider<SafeguardingClearanceSource> sources, MarketSettings markets,
+			CatalogueService catalogue) {
 		this.sources = sources;
+		this.markets = markets;
+		this.catalogue = catalogue;
+	}
+
+	/**
+	 * The catalogue's current risk tier of the service, or empty when it is no longer active. It reads
+	 * the active services without a lookup that throws, so a caller's transaction is never marked
+	 * rollback-only.
+	 */
+	Optional<String> currentTier(String serviceCode) {
+		return this.catalogue.findActiveServices(null, null)
+			.stream()
+			.filter(service -> service.code().equals(serviceCode))
+			.map(ServiceSummaryView::riskTierCode)
+			.findFirst();
+	}
+
+	/**
+	 * Whether a visit of the service needs the safeguarding clearance: its recorded tier or the
+	 * catalogue's current one is not exempt ({@code meet-and-greet-exempt-risk-tier-codes}). A service
+	 * that is no longer active counts as needing it (fail closed).
+	 */
+	boolean applies(String serviceCode, String recordedRiskTierCode) {
+		return currentTier(serviceCode).map(current -> this.markets.needsMeetAndGreet(recordedRiskTierCode, current))
+			.orElse(true);
 	}
 
 	/** Each provider's verdict, fail-closed. */

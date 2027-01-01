@@ -97,12 +97,14 @@ class AssignmentReactions {
 
 	private final LeadStatus lead;
 
+	private final SafeguardingGate safeguarding;
+
 	private final TransactionTemplate transaction;
 
 	AssignmentReactions(AssignmentService service, AssignmentQueries assignments, StaffingQueries staffing,
 			TimeBlockQueries blocks, ProviderTime time, ProviderStandings standings, AgreementService agreements,
 			Timers timers, LockWaits lockWaits, ApplicationEventPublisher events, LeadStatus lead,
-			PlatformTransactionManager transactionManager) {
+			SafeguardingGate safeguarding, PlatformTransactionManager transactionManager) {
 		this.service = service;
 		this.assignments = assignments;
 		this.staffing = staffing;
@@ -114,6 +116,7 @@ class AssignmentReactions {
 		this.lockWaits = lockWaits;
 		this.events = events;
 		this.lead = lead;
+		this.safeguarding = safeguarding;
 		this.transaction = new TransactionTemplate(transactionManager);
 	}
 
@@ -177,6 +180,56 @@ class AssignmentReactions {
 			}
 		}
 		end(endings, now);
+	}
+
+	// ---- Safeguarding ----
+
+	/**
+	 * A meet-and-greet of the provider with the household was revoked (support.yaml Q9, decided for
+	 * P1.S1-1 as its fail-closed reading, "nothing is cancelled, staff replace them"): every piece of
+	 * the provider's work with that household whose visit still needs the safeguarding clearance and
+	 * for which the provider is no longer cleared ({@link SafeguardingGate}) ends. Pending work is
+	 * CANCELLED and ACCEPTED work of occurrences that have not begun is RELEASED [system,
+	 * SAFEGUARDING_REVOKED]; the visits stay, unstaffed, for staff to staff again. Work of occurrences
+	 * that have begun stays, flagged PROVIDER_NOT_ELIGIBLE with its details withheld. Decided on the
+	 * records as they are now, so a later approval with the household leaves new work alone.
+	 * <p>
+	 * OPEN-QUESTION (support.yaml Q9; https://github.com/zekariass/home-service/pull/122): whether a
+	 * revocation should release accepted work (built here), and whether a lapse by time should do the
+	 * same (it has no timer yet, P1.S1-2).
+	 */
+	void safeguardingRevoked(UUID providerId, UUID customerId) {
+		inBoundedTransaction(() -> {
+			Instant now = this.time.now();
+			List<String> held = Stream.of(AssignmentStatus.values())
+				.filter(AssignmentStatus::holdsSlot)
+				.map(AssignmentStatus::name)
+				.toList();
+			Map<UUID, OccurrenceView> occurrences = new HashMap<>();
+			List<Ending> endings = new ArrayList<>();
+			for (AssignmentRow row : this.assignments.forProvider(providerId, held)) {
+				OccurrenceView occurrence = occurrences.computeIfAbsent(row.occurrenceId(), this.agreements::occurrence);
+				if (!occurrence.status().isOpen()
+						|| !customerId.equals(this.agreements.get(occurrence.agreementId()).recipientCustomerId())) {
+					continue;
+				}
+				Optional<AgreedServiceView> service = this.agreements.agreedService(occurrence.agreementId());
+				if (service.isPresent() && (!this.safeguarding.applies(service.get().serviceCode(),
+						service.get().riskTierCode())
+						|| this.safeguarding.cleared(service.get().serviceCode(), service.get().riskTierCode(),
+								customerId, providerId))) {
+					continue;
+				}
+				AssignmentStatus current = AssignmentStatus.valueOf(row.status());
+				if (current.pending()) {
+					endings.add(new Ending(row, AssignmentEvent.CANCEL, AssignmentEndReason.SAFEGUARDING_REVOKED));
+				}
+				else if (current == AssignmentStatus.ACCEPTED && AssignmentService.withdrawable(occurrence, now)) {
+					endings.add(new Ending(row, AssignmentEvent.RELEASE, AssignmentEndReason.SAFEGUARDING_REVOKED));
+				}
+			}
+			end(endings, now);
+		});
 	}
 
 	// ---- Occurrence and agreement changes ----

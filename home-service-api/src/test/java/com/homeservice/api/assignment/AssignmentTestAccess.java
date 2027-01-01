@@ -91,6 +91,11 @@ public final class AssignmentTestAccess {
 		return this.data.enhancedService(now);
 	}
 
+	/** As {@link #enhancedService(Instant)}, in the category with this code (a test one if not seeded). */
+	public String enhancedService(Instant now, String categoryCode) {
+		return this.data.enhancedService(now, categoryCode);
+	}
+
 	/** Records the enhanced tier's police clearance and health check as passed, recorded at {@code at}. */
 	public void passEnhancedChecks(java.util.List<UUID> providerIds, Instant at) {
 		this.data.passEnhancedChecks(providerIds, at);
