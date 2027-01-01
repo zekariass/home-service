@@ -6746,7 +6746,7 @@ export interface paths {
         put?: never;
         /**
          * Publish a module's draft as its next version (staff)
-         * @description Publishes the draft as version `currentVersion + 1` (1 for the first), which never changes afterwards; the module becomes PUBLISHED and the draft stays, as a copy of the new version, for the next edit. The draft must be complete (422 at the pointer otherwise): at least one language (`languages_required`); every text translated in each of its languages (`translation_missing`); at least one lesson (`lessons_required`); a quiz or `practicalSignOffRequired` (`assessment_required`); each question with options and exactly one correct option for SINGLE_CHOICE, at least one for MULTIPLE_CHOICE (`correct_option_required`, `too_many_correct_options`); every file AVAILABLE (`file_not_available`). Attempts already issued keep their version (file header). Recorded in the AuditLog. Not allowed for a RETIRED module (409); `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.publish-modules` and `training.view-modules`.
+         * @description Publishes the draft as version `currentVersion + 1` (1 for the first), which never changes afterwards; the module becomes PUBLISHED and the draft stays, as a copy of the new version, for the next edit. The draft must be complete (422 at the pointer otherwise): at least one language (`languages_required`); every text translated in each of its languages (`translation_missing`); at least one lesson (`lessons_required`); a quiz or `practicalSignOffRequired` (`assessment_required`); each question with options and exactly one correct option for SINGLE_CHOICE, at least one for MULTIPLE_CHOICE (`correct_option_required`, `too_many_correct_options`); each lesson a question names named by at least two questions (`lesson_needs_more_questions`, Q9); every file AVAILABLE (`file_not_available`). Attempts already issued keep their version (file header). Recorded in the AuditLog. Not allowed for a RETIRED module (409); `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.publish-modules` and `training.view-modules`.
          */
         post: operations["publishAdminTrainingModule"];
         delete?: never;
@@ -17828,7 +17828,7 @@ export interface components {
             prompts: components["schemas"]["TrainingTexts"];
             media?: components["schemas"]["TrainingMediaRef"][];
             options: components["schemas"]["QuizOption"][];
-            /** @description The lesson the question is about. When it is answered wrongly, the provider is told to review that lesson (`MyQuizResult.missedLessonIds`, Q9). Optional. */
+            /** @description The lesson the question is about. When it is answered wrongly, the provider is told to review that lesson (`MyQuizResult.missedLessonIds`, Q9). Optional; to be published, a lesson named here is named by at least two questions (`lesson_needs_more_questions`). */
             lessonId?: components["schemas"]["TrainingItemId"];
         };
         /** @description The quiz as staff edit it, a fixed list of questions graded by the server (file header "QUIZZES"). */
@@ -17998,7 +17998,7 @@ export interface components {
             quizPassMarkPercent: number;
             /** @description Retakes after the first attempt before the wait applies, counted in FAILED attempts since the latest pass (Q3). Absent: no limit. */
             quizRetakeLimit?: number;
-            /** @description Hours to wait, after the last FAILED attempt of a used-up limit, before the next attempt can be issued; then the count starts again (Q3). 0: no wait. */
+            /** @description Hours to wait, after the last FAILED attempt of a used-up limit, before the next attempt can be issued; then the count starts again (Q3). 0: no wait, so the retake limit refuses nothing. */
             quizRetakeWaitHours: number;
             /** @description How long an issued attempt stays open for its answers (Q4). */
             quizAttemptExpiryHours: number;

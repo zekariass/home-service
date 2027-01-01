@@ -120,14 +120,14 @@ final class TrainingFixtures {
 
 	/**
 	 * Complete content in Amharic and English: two lessons and, when asked, the two-question quiz,
-	 * whose first question is about lesson-1 (Q9) and whose second names no lesson.
+	 * both of whose questions are about lesson-1 (Q9; a published lesson needs two questions).
 	 */
 	static TrainingModuleContent content(boolean quiz, boolean signOff) {
 		TrainingQuiz questions = new TrainingQuiz(List.of(
 				new QuizQuestion("q-1", QuizQuestionType.SINGLE_CHOICE, texts("Test question one"), null,
 						List.of(option("a", true), option("b", false)), "lesson-1"),
 				new QuizQuestion("q-2", QuizQuestionType.MULTIPLE_CHOICE, texts("Test question two"), null,
-						List.of(option("a", true), option("b", false), option("c", true)), null)));
+						List.of(option("a", true), option("b", false), option("c", true)), "lesson-1")));
 		return new TrainingModuleContent(texts("Test module"), texts("Test summary"), List.of(CATEGORY),
 				List.of("am", "en"), signOff, null,
 				List.of(new TrainingLesson("lesson-1", texts("Test lesson one"), texts("Test body one"), List.of()),

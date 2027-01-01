@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
@@ -476,21 +477,34 @@ class MyTrainingIntegrationTest {
 	void theProviderIsToldTheLessonsOfTheQuestionsTheyMissed() {
 		TrainingModuleView module = this.fixtures.published(true, false);
 
-		// q-1 (about lesson-1) wrong, q-2 (no lesson) right.
+		// Both questions are about lesson-1. q-1 wrong, q-2 right.
 		MyQuizAttemptView first = this.fixtures.submit(this.provider,
 				this.fixtures.issue(this.provider, module.id(), 1).attemptId(), FAILING);
 		assertThat(first.result().missedLessonIds()).containsExactly("lesson-1");
-		// Both wrong: q-2 names no lesson, so it adds nothing, and lesson-1 is listed once.
+		// Both wrong: lesson-1 is listed once.
 		MyQuizAttemptView second = this.fixtures.submit(this.provider,
 				this.fixtures.issue(this.provider, module.id(), 1).attemptId(),
 				submission("en", answer("q-1", "b"), answer("q-2", "a")));
 		assertThat(second.result().missedLessonIds()).containsExactly("lesson-1");
-		// Only q-2 wrong: nothing to review, and the provider is still not told the score.
+		// Only q-2 wrong: the same answer, so the provider is not told which question was wrong, nor the score.
 		MyQuizAttemptView third = this.fixtures.submit(this.provider,
 				this.fixtures.issue(this.provider, module.id(), 1).attemptId(),
 				submission("en", answer("q-1", "a"), answer("q-2", "a")));
-		assertThat(third.result().missedLessonIds()).isEmpty();
+		assertThat(third.result().missedLessonIds()).containsExactly("lesson-1");
 		assertThat(third.result().outcome()).isEqualTo(QuizOutcome.FAILED);
+		// A question that names no lesson adds nothing.
+		TrainingModuleContent content = TrainingFixtures.content(true, false);
+		TrainingQuiz withoutLessons = new TrainingQuiz(Objects.requireNonNull(content.quiz())
+			.questions()
+			.stream()
+			.map(question -> new QuizQuestion(question.id(), question.type(), question.prompts(), question.media(),
+					question.options(), null))
+			.toList());
+		TrainingModuleView noLessons = this.fixtures.published(TrainingFixtures.uniqueCode("test-module"),
+				new TrainingModuleContent(content.names(), content.summaries(), content.categoryCodes(),
+						content.languages(), false, null, content.lessons(), withoutLessons));
+		assertThat(this.fixtures.submit(this.provider, this.fixtures.issue(this.provider, noLessons.id(), 1).attemptId(),
+				FAILING).result().missedLessonIds()).isEmpty();
 		// The same lessons when the attempt is read again.
 		assertThat(my(() -> this.fixtures.my.attempt(account(), first.attemptId())).result().missedLessonIds())
 			.containsExactly("lesson-1");

@@ -82,6 +82,21 @@ class DraftChecksTests {
 			.containsExactly(new InputError("/content/quiz/questions/0/lessonId", "unknown_lesson"));
 	}
 
+	/**
+	 * Q9: a published lesson is named by at least two questions, so the lessons a provider is told
+	 * to review never say which question was wrong. A draft may have fewer.
+	 */
+	@Test
+	void aLessonNamedByOneQuestionOnlyIsNotPublished() {
+		TrainingModuleContent one = withQuestion(new QuizQuestion("q-1", QuizQuestionType.SINGLE_CHOICE,
+				texts("Test question"), null, List.of(option("a", true), option("b", false)), "lesson-1"));
+
+		assertThat(draft(one)).isEmpty();
+		assertThat(publication(one))
+			.containsExactly(new InputError("/content/quiz/questions/0/lessonId", "lesson_needs_more_questions"));
+		assertThat(publication(content(true, false))).isEmpty();
+	}
+
 	@Test
 	void everyMediaFileMustBeOneOfTheModules() {
 		TrainingModuleContent base = content(true, false);

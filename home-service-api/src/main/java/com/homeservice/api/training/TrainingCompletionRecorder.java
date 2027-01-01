@@ -69,16 +69,17 @@ class TrainingCompletionRecorder {
 	 * {@link TrainingModuleCompleted} after commit; then awards every certification level the
 	 * provider's completions now meet, in the same transaction ({@link CertificationAwards}).
 	 * A COMPLETED completion that is due for a refresher (Q6, {@link #refresherDue}) is replaced
-	 * when newer evidence exists: it is WITHDRAWN, and the new completion rests on the latest
-	 * evidence instead of the earliest.
+	 * when evidence newer than the expiry exists: it is WITHDRAWN, and the new completion rests on
+	 * the latest evidence instead of the earliest. Older evidence changes nothing, so it stays due.
 	 * @param current the module's current content, which says what a completion needs
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
 	Optional<TrainingCompletionEntity> evaluate(UUID providerId, UUID moduleId, TrainingModuleContent current) {
 		Optional<TrainingCompletionEntity> existing = this.completions.findByProviderIdAndModuleIdAndStatus(providerId,
 				moduleId, TrainingCompletionStatus.COMPLETED);
-		boolean refresh = existing.isPresent() && refresherDue(existing.get(),
-				this.storedAwards.findByProviderIdOrderByAwardedAtDescIdDesc(providerId));
+		Optional<Instant> expiredAt = existing.isPresent() ? refresherDueSince(existing.get(),
+				this.storedAwards.findByProviderIdOrderByAwardedAtDescIdDesc(providerId)) : Optional.empty();
+		boolean refresh = expiredAt.isPresent();
 		if (existing.isPresent() && !refresh) {
 			return Optional.empty();
 		}
@@ -114,7 +115,10 @@ class TrainingCompletionRecorder {
 			return Optional.empty();
 		}
 		if (refresh) {
-			if (!evidenceAt.isAfter(existing.get().getCompletedAt())) {
+			// Only evidence newer than the expiry is a refresher. Older evidence (say a second sign-off
+			// recorded before the expiry) would replace the completion with one that earns nothing and
+			// is no longer due for a refresher, which would strand the level; so it changes nothing.
+			if (!evidenceAt.isAfter(latest(existing.get().getCompletedAt(), expiredAt.get()))) {
 				return Optional.empty();
 			}
 			withdrawOnly(existing.get());
@@ -143,17 +147,30 @@ class TrainingCompletionRecorder {
 	 * @param providerAwards the provider's awards
 	 */
 	static boolean refresherDue(TrainingCompletionEntity completion, List<CertificationAwardEntity> providerAwards) {
-		boolean expired = false;
+		return refresherDueSince(completion, providerAwards).isPresent();
+	}
+
+	/**
+	 * When the completion became due for a refresher ({@link #refresherDue}): the latest end of the
+	 * EXPIRED awards that rest on it; empty when it is not due.
+	 * <p>
+	 * A module on the paths of two skills is not due while the other skill's award resting on the
+	 * same completion is still ACTIVE (fail-closed; the PR lists it as an open question).
+	 */
+	static Optional<Instant> refresherDueSince(TrainingCompletionEntity completion,
+			List<CertificationAwardEntity> providerAwards) {
+		Optional<Instant> expiredAt = Optional.empty();
 		for (CertificationAwardEntity award : providerAwards) {
 			if (!CertificationAwards.completionIds(award).contains(completion.id())) {
 				continue;
 			}
 			if (award.getStatus() != CertificationAwardStatus.EXPIRED) {
-				return false;
+				return Optional.empty();
 			}
-			expired = true;
+			Instant endedAt = Objects.requireNonNull(award.getEndedAt(), "endedAt");
+			expiredAt = Optional.of(expiredAt.isEmpty() ? endedAt : latest(expiredAt.get(), endedAt));
 		}
-		return expired;
+		return expiredAt;
 	}
 
 	/** The modules of the COMPLETED completions that are due for a refresher ({@link #refresherDue}). */

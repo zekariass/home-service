@@ -452,6 +452,66 @@ class CertificationIntegrationTest {
 		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isEqualTo("level-1");
 	}
 
+	/**
+	 * Q6: evidence from before the expiry is no refresher. A failed refresher try with a second sign-off
+	 * recorded before the expiry leaves the completion alone, so the level stays refreshable.
+	 */
+	@Test
+	void evidenceFromBeforeTheExpiryLeavesTheLevelRefreshable() {
+		TrainingModuleView module = this.fixtures.published(true, true);
+		this.fixtures.path(SKILL, level("level-1", 12, module.id()));
+		Provider provider = this.fixtures.provider();
+		this.fixtures.pass(provider, module.id());
+		this.clock.fixAt(NOW.plusSeconds(60));
+		this.fixtures.signOff(provider, module.id(), SignOffOutcome.COMPETENT);
+		this.clock.fixAt(NOW.plusSeconds(120));
+		this.fixtures.signOff(provider, module.id(), SignOffOutcome.COMPETENT);
+		UUID firstCompletion = completionOf(provider, module.id());
+		Timer timer = this.fixtures.expiryTimersOf(award(provider, "level-1").id()).getFirst();
+		this.clock.fixAt(timer.dueAt());
+		this.fixtures.fire(timer);
+
+		this.clock.fixAt(timer.dueAt().plusSeconds(3600));
+		this.fixtures.submit(provider, this.fixtures.issue(provider, module.id(), 1).attemptId(),
+				TrainingFixtures.FAILING);
+
+		assertThat(this.fixtures.statusOf("training_completions", firstCompletion)).isEqualTo("COMPLETED");
+		assertThat(progress(provider, module.id()).refresherDue()).isTrue();
+		this.clock.fixAt(timer.dueAt().plusSeconds(7200));
+		this.fixtures.pass(provider, module.id());
+		assertThat(this.fixtures.statusOf("training_completions", firstCompletion)).isEqualTo("WITHDRAWN");
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isEqualTo("level-1");
+	}
+
+	/**
+	 * Q6 with Q7: a completion that a revoked award rests on is not due for a refresher, even when
+	 * another level on it expired, so a refresher never gives back the revoked level.
+	 */
+	@Test
+	void anExpiredLevelIsNotRefreshedWhileARevokedLevelRestsOnTheSameCompletion() {
+		TrainingModuleView first = this.fixtures.published(true, false);
+		TrainingModuleView second = this.fixtures.published(true, false);
+		this.fixtures.path(SKILL, level("level-1", 12, first.id()), level("level-2", null, second.id()));
+		Provider provider = this.fixtures.provider();
+		this.fixtures.pass(provider, first.id());
+		this.fixtures.pass(provider, second.id());
+		CertificationAwardView levelTwo = award(provider, "level-2");
+		this.clock.fixAt(NOW.plusSeconds(3600));
+		inEthiopia(() -> this.fixtures.awards.revoke(levelTwo.id(), "Test reason", STAFF));
+		Timer timer = this.fixtures.expiryTimersOf(award(provider, "level-1").id()).getFirst();
+		this.clock.fixAt(timer.dueAt());
+		this.fixtures.fire(timer);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
+
+		this.clock.fixAt(timer.dueAt().plusSeconds(3600));
+		assertThat(progress(provider, first.id()).refresherDue()).isNull();
+		assertThatThrownBy(() -> this.fixtures.issue(provider, first.id(), 1))
+			.isInstanceOf(TrainingStateConflictException.class);
+		assertThat(this.fixtures.awardsOf(provider.id()))
+			.noneMatch(found -> found.status() == CertificationAwardStatus.ACTIVE);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
+	}
+
 	private UUID completionOf(Provider provider, UUID moduleId) {
 		return this.fixtures.jdbc
 			.sql("select id from training_completions where provider_id = :provider and module_id = :module "
