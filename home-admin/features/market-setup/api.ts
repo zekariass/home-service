@@ -141,7 +141,8 @@ export interface MarketSetupApi {
   getPack(code: string): Promise<ApiResult<MarketPack>>;
   recordEvidence(code: string, item: string, input: Schema<"AdminMarketPackEvidenceInput">): Promise<ApiResult<MarketPackItem>>;
   withdrawEvidence(code: string, item: string, input: Schema<"AdminMarketPackEvidenceWithdrawal">, idempotencyKey: string): Promise<ApiResult<MarketPackItem>>;
-  listGoLiveRequests(query?: { status?: GoLiveStatus; market?: string }): Promise<ApiResult<GoLiveRequestList>>;
+  /** One page; pass the last page's `nextCursor` as `cursor` for the next one. */
+  listGoLiveRequests(query?: { status?: GoLiveStatus; market?: string; cursor?: string }): Promise<ApiResult<GoLiveRequestList>>;
   createGoLiveRequest(code: string, input: Schema<"AdminGoLiveRequestInput">, idempotencyKey: string): Promise<ApiResult<GoLiveRequest>>;
   getGoLiveRequest(code: string, requestId: string): Promise<ApiResult<GoLiveRequest>>;
   withdrawGoLiveRequest(code: string, requestId: string, input: Schema<"AdminGoLiveRequestWithdrawal">, idempotencyKey: string): Promise<ApiResult<GoLiveRequest>>;
@@ -232,7 +233,7 @@ export function createMarketSetupApi({ baseUrl, fetch: fetchImpl = fetch }: Mark
     recordEvidence: (code, itemCode, body) => call("PUT", item(code, itemCode), { body }),
     withdrawEvidence: (code, itemCode, body, idempotencyKey) => call("POST", `${item(code, itemCode)}/withdrawal`, { body, idempotencyKey }),
     listGoLiveRequests: (values = {}) =>
-      call("GET", `/api/v1/admin/go-live-requests${query({ status: values.status, market: values.market === undefined ? undefined : segment(values.market, MARKET_CODE, "market code") })}`),
+      call("GET", `/api/v1/admin/go-live-requests${query({ status: values.status, market: values.market === undefined ? undefined : segment(values.market, MARKET_CODE, "market code"), cursor: values.cursor })}`),
     createGoLiveRequest: (code, body, idempotencyKey) => call("POST", `${market(code)}/go-live-requests`, { body, idempotencyKey }),
     getGoLiveRequest: (code, id) => call("GET", request(code, id)),
     withdrawGoLiveRequest: (code, id, body, idempotencyKey) => call("POST", `${request(code, id)}/withdrawal`, { body, idempotencyKey }),

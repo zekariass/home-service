@@ -1,7 +1,7 @@
 "use client";
 
 import { createTranslator, type Locale } from "@home-service/i18n/admin";
-import { useActionState, useId, useState, type ReactNode } from "react";
+import { startTransition, useActionState, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import type { InputError } from "./api";
 import styles from "./market-setup.module.css";
@@ -42,7 +42,7 @@ export function useAttempt(action: ServerAction) {
   const send = (fields: Attempt["fields"]) => {
     const next = planAttempt(attempt, outcome, fields, newKey);
     setAttempt(next);
-    dispatch(formDataOf(next));
+    startTransition(() => dispatch(formDataOf(next)));
   };
   return { outcome, pending, frozen, send };
 }
@@ -67,6 +67,11 @@ export function RetryNotice({ locale, pending }: { locale: Locale; pending: bool
  * record's identity, lockVersion and market as hidden fields, disables itself while the action runs
  * or while a retry is owed, and shows the API's refusal as a translated message with the
  * correlation ID.
+ *
+ * It submits through `onSubmit`, not `<form action>`: React resets a form's uncontrolled fields
+ * after its action, refused or not, which would throw away the operator's edits after a 422 and
+ * show other values than the "kept as sent" of a retry. So the fields keep what was sent, and are
+ * reset (to the values the page now has) only after the action is done.
  */
 export function ActionForm({
   locale,
@@ -85,10 +90,17 @@ export function ActionForm({
   onSubmit?: (formData: FormData) => boolean;
 }) {
   const { outcome, pending, frozen, send } = useAttempt(action);
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (outcome.status === "done") form.current?.reset();
+  }, [outcome]);
   return (
     <form
+      ref={form}
       className={className ?? styles.subRows}
-      action={(formData) => {
+      onSubmit={(event) => {
+        event.preventDefault();
+        const formData = new FormData(event.currentTarget);
         if (!frozen && onSubmit !== undefined && !onSubmit(formData)) return;
         send(fieldsOf(formData));
       }}
