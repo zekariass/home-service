@@ -202,14 +202,29 @@ public class PaymentLinkService {
 	 */
 	@Transactional
 	public CreatedPaymentLink createReminderLink(UUID invoiceId) {
+		return createReminderLink(invoiceId, null);
+	}
+
+	/**
+	 * As {@link #createReminderLink(UUID)}, expiring at {@code expiresAt} instead of after the
+	 * configured lifetime: a payment reminder's link expires when the invoice's grace period ends
+	 * (decided by the owner, 2027-01-01, PR #128 open question 4).
+	 */
+	@Transactional
+	public CreatedPaymentLink createReminderLink(UUID invoiceId, @Nullable Instant expiresAt) {
 		UUID marketId = MarketScope.require();
 		NewLink created = newLink(invoiceId, PaymentLinkOrigin.PAYMENT_REMINDER, null, LINKS, marketId,
-				this.payments.now());
+				this.payments.now(), expiresAt);
 		return new CreatedPaymentLink(view(created.link()), created.url());
 	}
 
 	private NewLink newLink(UUID invoiceId, PaymentLinkOrigin origin, @Nullable UUID staffUserId, Actor actor,
 			UUID marketId, Instant now) {
+		return newLink(invoiceId, origin, staffUserId, actor, marketId, now, null);
+	}
+
+	private NewLink newLink(UUID invoiceId, PaymentLinkOrigin origin, @Nullable UUID staffUserId, Actor actor,
+			UUID marketId, Instant now, @Nullable Instant expiresAt) {
 		InvoiceView invoice = this.invoices.get(invoiceId);
 		if (invoice.status() == InvoiceStatus.DRAFT) {
 			throw new InvoiceNotFoundException(invoiceId);
@@ -226,7 +241,7 @@ public class PaymentLinkService {
 		String keyId = this.secrets.currentKeyId();
 		PaymentLinkEntity link = this.links.save(new PaymentLinkEntity(invoiceId, origin, staffUserId, keyId,
 				this.secrets.hmac(keyId, PaymentSecrets.Purpose.PAYMENT_LINK_TOKEN, token).orElseThrow(),
-				now.plus(this.properties.links().lifetime())));
+				(expiresAt != null) ? expiresAt : now.plus(this.properties.links().lifetime())));
 		this.history.recordTransition(StatusChange.created(PaymentRecords.PAYMENT_LINK, link.id(), marketId,
 				link.getStatus(), "CREATE", actor, PaymentService.SOURCE, null, now));
 		this.timers.schedule(TimerRequest

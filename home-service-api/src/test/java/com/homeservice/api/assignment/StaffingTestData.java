@@ -226,6 +226,14 @@ final class StaffingTestData {
 					WHERE assignment_id IN (SELECT id FROM assignments WHERE occurrence_id IN (:ids))""")
 				.params(ids)
 				.update();
+			// The providers told that a visit was removed from their work (VisitRemovedNotices).
+			String removedNotices = """
+					SELECT id FROM notifications WHERE notification_type = 'assignment.visit-removed'
+					  AND recipient_id IN (SELECT provider_id FROM assignments WHERE occurrence_id IN (:ids))""";
+			this.jdbc.sql("DELETE FROM notification_deliveries WHERE notification_id IN (" + removedNotices + ")")
+				.params(ids)
+				.update();
+			this.jdbc.sql("DELETE FROM notifications WHERE id IN (" + removedNotices + ")").params(ids).update();
 			this.jdbc.sql("DELETE FROM assignments WHERE occurrence_id IN (:ids)").params(ids).update();
 			this.jdbc.sql("DELETE FROM assignment_staffing_slots WHERE occurrence_id IN (:ids)").params(ids).update();
 			this.jdbc.sql("DELETE FROM assignment_staffing_records WHERE id IN (:ids)").params(ids).update();

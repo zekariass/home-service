@@ -98,6 +98,50 @@ class BillingPeriodsTests {
 		assertThat(BillingPeriods.dueAt(issued, issued.minus(Duration.ofHours(1)), terms)).isEqualTo(issued);
 	}
 
+	/**
+	 * Plan P1.R1: cycles are whole local days, so a cycle across a month end, a leap day or a
+	 * year end is still 28 days, and a cycle's invoice is issued its lead time before the cycle's
+	 * first local midnight.
+	 */
+	@Test
+	void cyclesAreWholeLocalDaysAcrossMonthEndsLeapDaysAndYearEnds() {
+		LocalDate anchor = LocalDate.of(2028, 1, 31);
+		BillingPeriods.Period second = BillingPeriods.period(BillingCadence.CYCLE, anchor, 28, 1);
+		// 31 January + 28 days is 28 February 2028; + 56 days is 27 March (2028 has a 29 February).
+		assertThat(second.startsOn()).isEqualTo(LocalDate.of(2028, 2, 28));
+		assertThat(second.endsOn()).isEqualTo(LocalDate.of(2028, 3, 27));
+		BillingPeriods.Period yearEnd = BillingPeriods.period(BillingCadence.CYCLE, LocalDate.of(2029, 12, 10), 28, 0);
+		assertThat(yearEnd.endsOn()).isEqualTo(LocalDate.of(2030, 1, 7));
+		assertThat(BillingPeriods.endOf(yearEnd, ADDIS_ABABA)).isEqualTo(Instant.parse("2030-01-06T21:00:00Z"));
+	}
+
+	/**
+	 * Plan P1.R1, in a zone with daylight saving (any market's zone may have it): a cycle's bounds
+	 * are local midnights, so the cycle is 28 days minus the hour the clocks go forward, and its
+	 * visits keep their local start time on either side of the change.
+	 */
+	@Test
+	void aCycleAcrossADaylightSavingChangeKeepsLocalMidnightsAndLocalStartTimes() {
+		ZoneId berlin = ZoneId.of("Europe/Berlin");
+		// Monday 12 March 2029 to Monday 9 April; clocks go forward on Sunday 25 March.
+		BillingPeriods.Period cycle = BillingPeriods.period(BillingCadence.CYCLE, LocalDate.of(2029, 3, 12), 28, 0);
+		assertThat(BillingPeriods.startOf(cycle, berlin)).isEqualTo(Instant.parse("2029-03-11T23:00:00Z"));
+		assertThat(BillingPeriods.endOf(cycle, berlin)).isEqualTo(Instant.parse("2029-04-08T22:00:00Z"));
+		assertThat(Duration.between(BillingPeriods.startOf(cycle, berlin), BillingPeriods.endOf(cycle, berlin)))
+			.isEqualTo(Duration.ofDays(28).minusHours(1));
+		BillingPeriods.Period next = BillingPeriods.period(BillingCadence.CYCLE, LocalDate.of(2029, 3, 12), 28, 1);
+		assertThat(BillingPeriods.issueAt(next, berlin, Duration.ofDays(7)))
+			.isEqualTo(Instant.parse("2029-04-01T22:00:00Z"));
+		assertThat(BillingPeriods.slotStart(LocalDate.of(2029, 3, 19), LocalTime.of(9, 0), berlin))
+			.isEqualTo(Instant.parse("2029-03-19T08:00:00Z"));
+		assertThat(BillingPeriods.slotStart(LocalDate.of(2029, 3, 26), LocalTime.of(9, 0), berlin))
+			.isEqualTo(Instant.parse("2029-03-26T07:00:00Z"));
+		ScheduleRule.Weekly mondays = new ScheduleRule.Weekly(LocalDate.of(2029, 3, 12), null,
+				EnumSet.of(DayOfWeek.MONDAY), LocalTime.of(9, 0), Duration.ofHours(4), 1);
+		assertThat(BillingPeriods.slotDates(mondays, cycle, Set.of())).containsExactly(LocalDate.of(2029, 3, 12),
+				LocalDate.of(2029, 3, 19), LocalDate.of(2029, 3, 26), LocalDate.of(2029, 4, 2));
+	}
+
 	@Test
 	void instantsAreKeptToTheMicrosecond() {
 		assertThat(BillingPeriods.micros(Instant.parse("2028-09-01T06:00:00.123456789Z")))

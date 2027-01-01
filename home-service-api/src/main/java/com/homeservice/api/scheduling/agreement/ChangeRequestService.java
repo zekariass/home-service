@@ -296,9 +296,10 @@ public class ChangeRequestService {
 	 * covers the day it would resume on. That holds in whichever order an adjacent pause's start
 	 * and this end run.
 	 * <p>
-	 * P1.R1 (pausing for an unpaid cycle) must tell its own pause apart from a customer's: this end
-	 * resumes an agreement paused for any reason, and a pause continuing an adjacent one cannot
-	 * tell a staff pause from it (see {@link #continuesAppliedPause}).
+	 * This end resumes an agreement paused for any reason, and a pause continuing an adjacent one
+	 * cannot tell a staff pause from it (see {@link #continuesAppliedPause}). An unpaid cycle (Plan
+	 * P1.R1) does not pause the agreement: it holds the visits ({@link AgreementService#setUnpaidHold}),
+	 * and a pause ending leaves that hold as it is.
 	 */
 	@Transactional
 	void endPause(UUID changeRequestId) {
@@ -489,12 +490,18 @@ public class ChangeRequestService {
 	 * when it is applied: not another open visit's start (two open visits of one agreement never
 	 * start at once; the database refuses it too), and not the start of a visit the schedule plans
 	 * but has not generated yet (beyond the horizon), which would otherwise give way to the
-	 * rescheduled visit when it is generated, and the customer would lose it unannounced.
+	 * rescheduled visit when it is generated, and the customer would lose it unannounced. Nor a
+	 * date a recurring plan's unpaid hold covers ({@link Reason#INVALID_TIME};
+	 * {@link AgreementService#setUnpaidHold}): the visit would be made while the cycle is unpaid.
 	 */
 	private void requireFreeStart(AgreementEntity agreement, OccurrenceEntity rescheduled, Instant newStart) {
 		if (newStart.equals(rescheduled.getStartsAt())) {
 			throw new ChangeRequestRefusedException(Reason.INVALID_TIME,
 					"The new start is the visit's start: nothing to reschedule");
+		}
+		if (UnpaidHold.covers(agreement.getUnpaidHoldFrom(), newStart, agreement.getTimeZone())) {
+			throw new ChangeRequestRefusedException(Reason.INVALID_TIME,
+					"The plan's visits from " + agreement.getUnpaidHoldFrom() + " are on hold for an unpaid cycle");
 		}
 		boolean taken = this.occurrences
 			.findByAgreementIdAndStatusInOrderByStartsAtAscIdAsc(agreement.id(),
@@ -733,6 +740,9 @@ public class ChangeRequestService {
 
 	private void applyChange(ChangeRequestEntity request, AgreementEntity agreement, Actor actor, String source,
 			Instant now) {
+		// Every applied change moves the agreement's version, so it and a concurrent unpaid hold
+		// (which read the hold, or the visits, the other one changes) never both commit.
+		this.agreements.touch(agreement);
 		switch (request.getKind()) {
 			case RESCHEDULE -> applyReschedule(request, agreement, actor, source, now);
 			case SKIP -> this.occurrenceTransitions.apply(

@@ -39,7 +39,7 @@ final class SchedulingViews {
 				agreement.getRecipientCustomerId(), agreement.getBusinessAccountId(), agreement.getPolicyKey(),
 				agreement.getTimeZone(), agreement.getHolidayRule(), agreement.getAgreedPrice(), agreement.policies(),
 				schedule(current), (next != null) ? schedule(next) : null, agreement.getGeneratedUntil(),
-				agreement.getVersion());
+				agreement.getUnpaidHoldFrom(), agreement.getVersion());
 	}
 
 	static ScheduleView schedule(ScheduleEntity schedule) {
@@ -51,7 +51,8 @@ final class SchedulingViews {
 		return new OccurrenceView(occurrence.id(), occurrence.getAgreementId(), occurrence.getScheduleId(),
 				occurrence.getStatus(), occurrence.getSlot(), occurrence.getStartsAt(), occurrence.getEndsAt(),
 				occurrence.getTimeZone(), occurrence.isOnPublicHoliday(), occurrence.getExtension(),
-				occurrence.getLocks(), occurrence.isLockedAt(now, lockWindow), occurrence.getReplacesOccurrenceId());
+				occurrence.getLocks(), occurrence.isLockedAt(now, lockWindow), occurrence.getReplacesOccurrenceId(),
+				occurrence.isHeldUnpaid());
 	}
 
 	/** @param proposed the proposed schedule of a scope change, else {@code null} */

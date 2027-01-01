@@ -1,6 +1,7 @@
 package com.homeservice.api.scheduling.persistence;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -100,6 +101,13 @@ public class AgreementEntity extends MarketScopedEntity {
 
 	@Column(name = "generation_number", nullable = false)
 	private int generationNumber;
+
+	/**
+	 * A recurring plan's visits from this local date on are on hold, because a cycle invoice stayed
+	 * unpaid past its grace period (Design §6.3, Plan P1.R1); {@code null} when nothing is on hold.
+	 */
+	@Column(name = "unpaid_hold_from")
+	private @Nullable LocalDate unpaidHoldFrom;
 
 	@ElementCollection(fetch = FetchType.LAZY)
 	@CollectionTable(name = "agreement_policies", joinColumns = @JoinColumn(name = "agreement_id"))
@@ -224,6 +232,10 @@ public class AgreementEntity extends MarketScopedEntity {
 		return this.generationNumber;
 	}
 
+	public @Nullable LocalDate getUnpaidHoldFrom() {
+		return this.unpaidHoldFrom;
+	}
+
 	/** The policy versions it holds, by kind. */
 	public Map<PolicyKind, PolicyVersion> policies() {
 		Map<PolicyKind, PolicyVersion> versions = new EnumMap<>(PolicyKind.class);
@@ -254,6 +266,14 @@ public class AgreementEntity extends MarketScopedEntity {
 		this.generatedUntil = Objects.requireNonNull(generatedUntil, "generatedUntil");
 		this.nextGenerationAt = nextGenerationAt;
 		this.generationNumber++;
+	}
+
+	/**
+	 * Puts the visits from {@code from} on (local dates) on hold for an unpaid cycle, or releases the
+	 * hold ({@code null}). Only {@code AgreementService.setUnpaidHold} calls this.
+	 */
+	public void holdUnpaidFrom(@Nullable LocalDate from) {
+		this.unpaidHoldFrom = from;
 	}
 
 	/** Stops rolling generation, for an agreement that has ended. */

@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -108,6 +109,9 @@ public class BillingService {
 
 	private static final Actor BILLING = Actor.system("billing-schedule");
 
+	/** Who holds and releases a plan's visits for an unpaid cycle. */
+	private static final Actor UNPAID_HOLD = Actor.system("billing-unpaid-hold");
+
 	private final BillingScheduleRepository schedules;
 
 	private final InvoiceRepository invoices;
@@ -175,7 +179,7 @@ public class BillingService {
 				(cadence == BillingCadence.CYCLE) ? this.properties.planCycleDays() : null,
 				agreement.schedule().rule().startsOn(), agreement.timeZone(), agreement.agreedPrice(),
 				this.currencies.require(currency)));
-		issueDuePeriods(schedule, agreement, source, false);
+		issueDuePeriods(schedule, agreement, source, false, null);
 		return BillingViews.schedule(schedule);
 	}
 
@@ -205,7 +209,7 @@ public class BillingService {
 			schedule.end(period, now());
 			return;
 		}
-		issueDuePeriods(schedule, agreement, "system", false);
+		issueDuePeriods(schedule, agreement, "system", false, null);
 	}
 
 	/**
@@ -264,18 +268,79 @@ public class BillingService {
 		if (agreement.status() == AgreementStatus.AWAITING_PAYMENT) {
 			return;
 		}
-		issueDuePeriods(found.get(), agreement, "system", true);
+		issueDuePeriods(found.get(), agreement, "system", true, null);
+	}
+
+	/**
+	 * Holds or releases a recurring plan's visits after one of its invoices became overdue or stopped
+	 * being overdue (Design §6.3; Plan P1.R1; {@code UnpaidPlanHolds}): the plan's visits are on hold
+	 * from the first day of its earliest cycle invoice that is overdue, and not at all when none is
+	 * ({@link AgreementService#setUnpaidHold}). Only cycle invoices after the first count: an overdue
+	 * additional charge (an extension, a late-cancellation fee) holds nothing, and the first invoice
+	 * (period 0) is the first payment, which confirms the agreement ({@link #confirmFirstPayment})
+	 * rather than holding its visits. Does nothing for an agreement that is not a recurring plan, or
+	 * has no billing schedule.
+	 * <p>
+	 * Decided from the invoices as they are now, not from the event that caused it, so events handled
+	 * in any order, and again, end in the same hold. <b>Lock order</b>: the plan's billing schedule
+	 * first (pessimistic write), which serialises every decision for one plan, as the issue timer
+	 * ({@link #issuePeriod}) and {@link #catchUpAfterConfirmation} take it first too; then the
+	 * invoices are read, as committed by then; then scheduling changes the agreement and its
+	 * occurrences under their optimistic versions, like every other scheduling change. If a
+	 * concurrent change of the agreement wins, this transaction fails at commit, the listener
+	 * ({@code UnpaidPlanHolds}) is retried, and it decides again from the invoices.
+	 * <p>
+	 * An invoice written off or voided by credit stops holding the plan's visits, like a paid one
+	 * (decided by the owner, 2027-01-01, PR #128 open question 3).
+	 * <p>
+	 * While the plan is on hold, no new cycle is invoiced ({@link #issueDuePeriods}); when the hold
+	 * is released, the cycles catch up as after a confirmation: the current one is invoiced, one that
+	 * ended meanwhile is not (decided by the owner, 2027-01-01, PR #128 open question 6). The current
+	 * cycle is invoiced only for its visits still ahead of the release, at the per-visit price, and
+	 * is due by the first of them; with none left, it is not invoiced.
+	 * <p>
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/128): part-cycle catch-up bills
+	 * remaining visits at the per-visit price — derived from owner decisions 2 and 6 (2027-01-01).
+	 */
+	@Transactional
+	void holdUnpaidVisits(UUID agreementId) {
+		Optional<BillingScheduleEntity> found = this.schedules.findByAgreementId(agreementId)
+			.flatMap(schedule -> this.schedules.lockById(schedule.id()));
+		if (found.isEmpty() || found.get().getCadence() != BillingCadence.CYCLE) {
+			return;
+		}
+		LocalDate from = this.invoices.findEarliestLaterPeriodStart(agreementId, InvoiceKind.PERIOD,
+				InvoiceStatus.OVERDUE);
+		AgreementView agreement;
+		LocalDate before;
+		try {
+			before = this.agreements.get(agreementId).unpaidHoldFrom();
+			agreement = this.agreements.setUnpaidHold(agreementId, from, UNPAID_HOLD, "system");
+		}
+		catch (AgreementNotFoundException gone) {
+			// Nothing left to hold.
+			return;
+		}
+		if (before != null && agreement.unpaidHoldFrom() == null && found.get().getEndedAt() == null
+				&& agreement.status() != AgreementStatus.AWAITING_PAYMENT) {
+			// Released: the cycles not invoiced while on hold catch up (the current one is invoiced for
+			// the visits it has left, one that ended meanwhile is not).
+			issueDuePeriods(found.get(), agreement, "system", true, now());
+		}
 	}
 
 	/**
 	 * Issues the schedule's next period if its time has come (period 0 always has), and so on until
 	 * one lies ahead, which gets an issue timer. Ends the schedule when the agreement has ended or
 	 * the schedule rule has no more periods.
-	 * @param catchingUp whether the agreement was just confirmed: periods that have ended are then
-	 * skipped, not issued (open question 15)
+	 * @param catchingUp whether the agreement was just confirmed, or its unpaid hold released:
+	 * periods that have ended are then skipped, not issued (open question 15)
+	 * @param visitsAfter when the unpaid hold was released: a cycle invoices only its visits starting
+	 * after it (the visits before it were held, and the customer does not pay for them); otherwise
+	 * {@code null}, every visit of the cycle
 	 */
 	private void issueDuePeriods(BillingScheduleEntity schedule, AgreementView agreement, String source,
-			boolean catchingUp) {
+			boolean catchingUp, @Nullable Instant visitsAfter) {
 		Instant now = now();
 		ZoneId zone = schedule.getTimeZone();
 		while (true) {
@@ -298,6 +363,12 @@ public class BillingService {
 					waitFor(schedule, number, issueAt);
 					return;
 				}
+				// Decided by the owner, 2027-01-01 (PR #128, open question 6): no new cycle invoice while
+				// the plan's visits are on hold for an unpaid cycle; releasing the hold catches up
+				// (holdUnpaidVisits), as a confirmation does.
+				if (agreement.unpaidHoldFrom() != null) {
+					return;
+				}
 				// OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open question 15):
 				// placeholder, a period that ended while the agreement awaited its first payment is
 				// not billed.
@@ -306,7 +377,7 @@ public class BillingService {
 					continue;
 				}
 			}
-			issue(schedule, agreement, period, rule, source);
+			issue(schedule, agreement, period, rule, source, visitsAfter);
 			schedule.waitForPeriod(number + 1, now);
 		}
 	}
@@ -320,9 +391,12 @@ public class BillingService {
 			.withIdempotencyKey(ISSUE_PERIOD_ACTION + ":" + schedule.id() + ":" + number));
 	}
 
-	/** Issues one period's invoice, unless it already has one or charges nothing. */
+	/**
+	 * Issues one period's invoice, unless it already has one or charges nothing.
+	 * @param visitsAfter a cycle charges only the visits starting after this, if given
+	 */
 	private void issue(BillingScheduleEntity schedule, AgreementView agreement, BillingPeriods.Period period,
-			ScheduleRule rule, String source) {
+			ScheduleRule rule, String source, @Nullable Instant visitsAfter) {
 		if (this.invoices.findByBillingScheduleIdAndPeriodNumber(schedule.id(), period.number()).isPresent()) {
 			return;
 		}
@@ -340,13 +414,25 @@ public class BillingService {
 				occurrencesToLock = List.of(occurrence.id());
 			}
 			case CYCLE -> {
-				List<LocalDate> visits = BillingPeriods.slotDates(rule, period, skippedHolidays(agreement, period));
+				List<OccurrenceView> generated = this.agreements.occurrences(agreement.id());
+				Set<LocalDate> notCharged = new HashSet<>(skippedHolidays(agreement, period));
+				// A visit the unpaid hold skipped and did not restore (it started inside the lock window
+				// when the hold was released) is not charged: the hold took it away.
+				generated.stream()
+					.filter(OccurrenceView::heldUnpaid)
+					.forEach(occurrence -> notCharged.add(occurrence.startsAt().atZone(zone).toLocalDate()));
+				// On release, only the visits ahead: the hold took the others away.
+				List<LocalDate> visits = BillingPeriods.slotDates(rule, period, notCharged)
+					.stream()
+					.filter(date -> visitsAfter == null
+							|| BillingPeriods.slotStart(date, rule.startTime(), zone).isAfter(visitsAfter))
+					.toList();
 				if (visits.isEmpty()) {
 					return;
 				}
 				line = new NewInvoiceLine(InvoiceItem.VISIT, visits.size(), schedule.getUnitPrice(), null, null);
 				serviceStart = BillingPeriods.slotStart(visits.getFirst(), rule.startTime(), zone);
-				occurrencesToLock = generatedVisits(agreement, Set.copyOf(visits), zone);
+				occurrencesToLock = generatedVisits(generated, Set.copyOf(visits), zone);
 			}
 			case MONTH -> {
 				List<LocalDate> shifts = BillingPeriods.slotDates(rule, period, Set.of());
@@ -368,9 +454,9 @@ public class BillingService {
 	}
 
 	/** The open occurrences already generated on the billed dates of a plan's cycle. */
-	private List<UUID> generatedVisits(AgreementView agreement, Set<LocalDate> billedDates, ZoneId zone) {
-		return this.agreements.occurrences(agreement.id())
-			.stream()
+	private static List<UUID> generatedVisits(List<OccurrenceView> generated, Set<LocalDate> billedDates,
+			ZoneId zone) {
+		return generated.stream()
 			.filter(occurrence -> occurrence.status().isOpen())
 			.filter(occurrence -> billedDates.contains(occurrence.startsAt().atZone(zone).toLocalDate()))
 			.map(OccurrenceView::id)

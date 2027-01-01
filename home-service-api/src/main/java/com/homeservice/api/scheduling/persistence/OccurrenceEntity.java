@@ -70,6 +70,9 @@ public class OccurrenceEntity extends MarketScopedEntity {
 	@Column(name = "replaces_occurrence_id", updatable = false)
 	private @Nullable UUID replacesOccurrenceId;
 
+	@Column(name = "held_unpaid", nullable = false)
+	private boolean heldUnpaid;
+
 	@ElementCollection(fetch = FetchType.LAZY)
 	@Fetch(FetchMode.SUBSELECT)
 	@CollectionTable(name = "occurrence_locks", joinColumns = @JoinColumn(name = "occurrence_id"))
@@ -199,6 +202,16 @@ public class OccurrenceEntity extends MarketScopedEntity {
 			throw new IllegalArgumentException("An extension must be shorter than the occurrence: " + extension);
 		}
 		this.extendedMinutes = Math.toIntExact(extension.toMinutes());
+	}
+
+	/** Whether a recurring plan's unpaid hold skipped it (and releasing the hold restores it). */
+	public boolean isHeldUnpaid() {
+		return this.heldUnpaid;
+	}
+
+	/** Marks it skipped by, or no longer held by, a plan's unpaid hold. */
+	public void holdUnpaid(boolean held) {
+		this.heldUnpaid = held;
 	}
 
 	/** Adds a lock; returns whether it was not there yet. */
