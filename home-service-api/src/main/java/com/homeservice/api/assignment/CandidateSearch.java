@@ -76,7 +76,9 @@ import com.homeservice.api.provider.ProviderInvalidInputException;
 import com.homeservice.api.provider.ProviderRequirementsView.CertificationLevel;
 import com.homeservice.api.provider.ProviderRequirementsView.SkillDefinition;
 import com.homeservice.api.scheduling.agreement.AgreedServiceView;
+import com.homeservice.api.scheduling.agreement.AgreementKind;
 import com.homeservice.api.scheduling.agreement.AgreementService;
+import com.homeservice.api.scheduling.agreement.AgreementView;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 import com.homeservice.api.scheduling.agreement.OccurrenceView;
 import com.homeservice.api.scheduling.agreement.ServiceLocationView;
@@ -354,7 +356,7 @@ public class CandidateSearch {
 				mine.get().provider().firstName(), List.copyOf(blockers), List.copyOf(mine.get().flags()),
 				recommended.contains(providerId), rank, mine.get().distance(), mine.get().skills(), resolved.summary(),
 				enhanced ? new SlotAssessment.Safeguarding(resolved.service().code(), resolved.summary().riskTierCode(),
-						resolved.customerId()) : null);
+						resolved.customerId(), resolved.forPlacement()) : null);
 	}
 
 	/**
@@ -368,7 +370,7 @@ public class CandidateSearch {
 			return null;
 		}
 		return SafeguardingGate.blocker(this.safeguarding
-			.verdicts(needed.serviceCode(), needed.recordedRiskTierCode(), needed.customerId(),
+			.verdicts(needed.serviceCode(), needed.recordedRiskTierCode(), needed.customerId(), needed.forPlacement(),
 					List.of(assessment.providerId()))
 			.get(assessment.providerId()));
 	}
@@ -384,7 +386,8 @@ public class CandidateSearch {
 			List<CandidateSearchView.Skill> skills, TargetSummary target, @Nullable Safeguarding safeguarding) {
 
 		/** What the safeguarding clearance of an enhanced-tier slot is asked about. */
-		record Safeguarding(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId) {
+		record Safeguarding(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId,
+				boolean forPlacement) {
 
 		}
 
@@ -533,8 +536,12 @@ public class CandidateSearch {
 	}
 
 	/** The target, the service and the address the search is for. */
+	/**
+	 * @param forPlacement whether the work is a placement: the agreement's kind; true for a request,
+	 * whose model the recorded target does not hold (fail closed, safeguarding only)
+	 */
 	private record Resolved(TargetSummary summary, ServiceView service, GeoPoint pin, @Nullable UUID customerId,
-			List<String> recordedLanguages, @Nullable UUID requestTargetId) {
+			List<String> recordedLanguages, @Nullable UUID requestTargetId, boolean forPlacement) {
 
 		Instant startsAt() {
 			return this.summary.startsAt();
@@ -573,7 +580,8 @@ public class CandidateSearch {
 					"/target/occurrenceId", "service_location_unknown");
 		}
 		ServiceView service = activeService(agreed.get().serviceCode(), "/target/occurrenceId");
-		UUID customerId = this.agreements.get(occurrence.agreementId()).recipientCustomerId();
+		AgreementView agreement = this.agreements.get(occurrence.agreementId());
+		UUID customerId = agreement.recipientCustomerId();
 		if (slot.skillCode() != null && relevantSkills(service, slot.skillCode()).isEmpty()) {
 			throw new InvalidAssignmentInputException("The slot's skill is not one of the service's category.",
 					"/target/slotId", "unknown_skill");
@@ -581,7 +589,8 @@ public class CandidateSearch {
 		TargetSummary summary = new TargetSummary(TargetType.OCCURRENCE, occurrence.id(), slot.id(), null,
 				AssignmentRole.valueOf(slot.role()), slot.skillCode(), service.code(), agreed.get().riskTierCode(),
 				occurrence.startsAt(), occurrence.endsAt(), occurrence.timeZone(), location.get().coverageZoneId());
-		return new Resolved(summary, service, location.get().pin(), customerId, List.of(), null);
+		return new Resolved(summary, service, location.get().pin(), customerId, List.of(), null,
+				agreement.kind() == AgreementKind.PLACEMENT);
 	}
 
 	/**
@@ -628,7 +637,7 @@ public class CandidateSearch {
 				target.endsAt(), market.timeZone(), recorded.coverageZoneId());
 		GeoPoint pin = new GeoPoint(Objects.requireNonNull(recorded.pinLatitude()),
 				Objects.requireNonNull(recorded.pinLongitude()));
-		return new Resolved(summary, service, pin, recorded.customerId(), recorded.languageCodes(), recorded.id());
+		return new Resolved(summary, service, pin, recorded.customerId(), recorded.languageCodes(), recorded.id(), true);
 	}
 
 	private ServiceView activeService(String code, String pointer) {
@@ -797,7 +806,7 @@ public class CandidateSearch {
 		// fail-closed: asked in one call for the whole search.
 		Map<UUID, SafeguardingClearanceSource.Verdict> clearance = enhanced
 				? this.safeguarding.verdicts(target.service().code(), target.summary().riskTierCode(),
-						target.customerId(), ids) : Map.of();
+						target.customerId(), target.forPlacement(), ids) : Map.of();
 		List<String> languages = query.languageCodes().isEmpty() ? target.recordedLanguages() : query.languageCodes();
 
 		List<Assessed> assessed = new ArrayList<>();

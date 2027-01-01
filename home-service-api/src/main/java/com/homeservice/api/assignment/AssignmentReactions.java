@@ -30,7 +30,9 @@ import com.homeservice.api.assignment.persistence.StaffingQueries;
 import com.homeservice.api.assignment.persistence.TimeBlockQueries;
 import com.homeservice.api.assignment.persistence.TimeBlockQueries.BlockRow;
 import com.homeservice.api.scheduling.agreement.AgreedServiceView;
+import com.homeservice.api.scheduling.agreement.AgreementKind;
 import com.homeservice.api.scheduling.agreement.AgreementService;
+import com.homeservice.api.scheduling.agreement.AgreementView;
 import com.homeservice.api.scheduling.agreement.AgreementStatus;
 import com.homeservice.api.scheduling.agreement.OccurrenceView;
 import com.homeservice.api.shared.id.UuidV7;
@@ -194,9 +196,9 @@ class AssignmentReactions {
 	 * that have begun stays, flagged PROVIDER_NOT_ELIGIBLE with its details withheld. Decided on the
 	 * records as they are now, so a later approval with the household leaves new work alone.
 	 * <p>
-	 * OPEN-QUESTION (support.yaml Q9; https://github.com/zekariass/home-service/pull/122): whether a
-	 * revocation should release accepted work (built here), and whether a lapse by time should do the
-	 * same (it has no timer yet, P1.S1-2).
+	 * Owner decisions 2027-01-01 (support.yaml Q9; https://github.com/zekariass/home-service/pull/122):
+	 * a revocation releases accepted work (built here); a lapse by time is treated like a revocation,
+	 * decided 2027-01-01: yes, built in P1.S1-2 with the lapse timers.
 	 */
 	void safeguardingRevoked(UUID providerId, UUID customerId) {
 		inBoundedTransaction(() -> {
@@ -209,15 +211,15 @@ class AssignmentReactions {
 			List<Ending> endings = new ArrayList<>();
 			for (AssignmentRow row : this.assignments.forProvider(providerId, held)) {
 				OccurrenceView occurrence = occurrences.computeIfAbsent(row.occurrenceId(), this.agreements::occurrence);
-				if (!occurrence.status().isOpen()
-						|| !customerId.equals(this.agreements.get(occurrence.agreementId()).recipientCustomerId())) {
+				AgreementView agreement = this.agreements.get(occurrence.agreementId());
+				if (!occurrence.status().isOpen() || !customerId.equals(agreement.recipientCustomerId())) {
 					continue;
 				}
 				Optional<AgreedServiceView> service = this.agreements.agreedService(occurrence.agreementId());
 				if (service.isPresent() && (!this.safeguarding.applies(service.get().serviceCode(),
 						service.get().riskTierCode())
 						|| this.safeguarding.cleared(service.get().serviceCode(), service.get().riskTierCode(),
-								customerId, providerId))) {
+								customerId, agreement.kind() == AgreementKind.PLACEMENT, providerId))) {
 					continue;
 				}
 				AssignmentStatus current = AssignmentStatus.valueOf(row.status());

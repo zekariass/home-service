@@ -25,8 +25,8 @@ class AssignmentClearanceSource implements SafeguardingClearanceSource {
 
 	@Override
 	public Map<UUID, Verdict> verdicts(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId,
-			Collection<UUID> providerIds) {
-		return this.clearances.verdicts(serviceCode, recordedRiskTierCode, customerId, providerIds);
+			boolean forPlacement, Collection<UUID> providerIds) {
+		return this.clearances.verdicts(serviceCode, recordedRiskTierCode, customerId, forPlacement, providerIds);
 	}
 
 }

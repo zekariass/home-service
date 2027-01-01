@@ -97,8 +97,9 @@ class JobDetailsRelease {
 	 * is recorded in the access log (RELEASED_LOGGED). Fail-closed: a check that cannot be answered
 	 * withholds them.
 	 * @param customerId the agreement's recipient customer, the household (support.yaml Q5)
+	 * @param forPlacement whether the agreement is a placement
 	 */
-	Release decide(ProviderCandidateView provider, AgreedServiceView service, UUID customerId) {
+	Release decide(ProviderCandidateView provider, AgreedServiceView service, UUID customerId, boolean forPlacement) {
 		if (provider.status() != ProviderStatus.ACTIVE) {
 			return Release.WITHHELD;
 		}
@@ -115,7 +116,8 @@ class JobDetailsRelease {
 			if (!this.markets.needsMeetAndGreet(service.riskTierCode(), currentTier)) {
 				return Release.RELEASED;
 			}
-			return this.safeguarding.cleared(service.serviceCode(), service.riskTierCode(), customerId, provider.id()) ? Release.RELEASED_LOGGED
+			return this.safeguarding.cleared(service.serviceCode(), service.riskTierCode(), customerId, forPlacement,
+					provider.id()) ? Release.RELEASED_LOGGED
 					: Release.WITHHELD;
 		}
 		catch (RuntimeException ex) {

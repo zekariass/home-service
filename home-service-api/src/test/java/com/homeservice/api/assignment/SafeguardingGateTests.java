@@ -28,30 +28,30 @@ class SafeguardingGateTests {
 	void withoutASourceNobodyIsCleared() {
 		SafeguardingGate gate = gate(null);
 
-		assertThat(gate.verdicts("child-minding", "enhanced-safeguarding", UUID.randomUUID(), List.of(FIRST)))
+		assertThat(gate.verdicts("child-minding", "enhanced-safeguarding", UUID.randomUUID(), false, List.of(FIRST)))
 			.containsEntry(FIRST, Verdict.MEET_AND_GREET_NOT_RECORDED);
-		assertThat(gate.cleared("child-minding", "enhanced-safeguarding", UUID.randomUUID(), FIRST)).isFalse();
+		assertThat(gate.cleared("child-minding", "enhanced-safeguarding", UUID.randomUUID(), false, FIRST)).isFalse();
 	}
 
 	@Test
 	void aSourceThatThrowsClearsNobody() {
-		SafeguardingGate gate = gate((service, tier, household, providers) -> {
+		SafeguardingGate gate = gate((service, tier, household, placement, providers) -> {
 			throw new IllegalStateException("down");
 		});
 
-		assertThat(gate.verdicts("child-minding", "enhanced-safeguarding", UUID.randomUUID(), List.of(FIRST, SECOND)))
+		assertThat(gate.verdicts("child-minding", "enhanced-safeguarding", UUID.randomUUID(), false, List.of(FIRST, SECOND)))
 			.containsEntry(FIRST, Verdict.REQUIREMENT_NOT_MET)
 			.containsEntry(SECOND, Verdict.REQUIREMENT_NOT_MET);
 	}
 
 	@Test
 	void aProviderTheSourceLeavesOutIsNotCleared() {
-		SafeguardingGate gate = gate((service, tier, household, providers) -> Map.of(FIRST, Verdict.CLEARED));
+		SafeguardingGate gate = gate((service, tier, household, placement, providers) -> Map.of(FIRST, Verdict.CLEARED));
 
-		assertThat(gate.verdicts("child-minding", "enhanced-safeguarding", UUID.randomUUID(), List.of(FIRST, SECOND)))
+		assertThat(gate.verdicts("child-minding", "enhanced-safeguarding", UUID.randomUUID(), false, List.of(FIRST, SECOND)))
 			.containsEntry(FIRST, Verdict.CLEARED)
 			.containsEntry(SECOND, Verdict.REQUIREMENT_NOT_MET);
-		assertThat(gate.cleared("child-minding", "enhanced-safeguarding", UUID.randomUUID(), SECOND)).isFalse();
+		assertThat(gate.cleared("child-minding", "enhanced-safeguarding", UUID.randomUUID(), false, SECOND)).isFalse();
 	}
 
 	@Test

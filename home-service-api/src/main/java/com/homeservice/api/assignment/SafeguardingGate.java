@@ -70,7 +70,7 @@ class SafeguardingGate {
 
 	/** Each provider's verdict, fail-closed. */
 	Map<UUID, Verdict> verdicts(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId,
-			Collection<UUID> providerIds) {
+			boolean forPlacement, Collection<UUID> providerIds) {
 		Map<UUID, Verdict> verdicts = new HashMap<>();
 		if (providerIds.isEmpty()) {
 			return verdicts;
@@ -82,7 +82,7 @@ class SafeguardingGate {
 		}
 		Map<UUID, Verdict> answered;
 		try {
-			answered = source.verdicts(serviceCode, recordedRiskTierCode, customerId, providerIds);
+			answered = source.verdicts(serviceCode, recordedRiskTierCode, customerId, forPlacement, providerIds);
 		}
 		catch (RuntimeException ex) {
 			log.warn("Treating {} providers as not cleared: the safeguarding clearance could not be checked ({})",
@@ -97,8 +97,9 @@ class SafeguardingGate {
 	}
 
 	/** Whether one provider is cleared, fail-closed. */
-	boolean cleared(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId, UUID providerId) {
-		return verdicts(serviceCode, recordedRiskTierCode, customerId, java.util.List.of(providerId))
+	boolean cleared(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId, boolean forPlacement,
+			UUID providerId) {
+		return verdicts(serviceCode, recordedRiskTierCode, customerId, forPlacement, java.util.List.of(providerId))
 			.get(providerId) == Verdict.CLEARED;
 	}
 

@@ -31,6 +31,7 @@ import com.homeservice.api.assignment.persistence.StaffingQueries.SlotRow;
 import com.homeservice.api.provider.ProviderCandidateView;
 import com.homeservice.api.provider.ProviderDirectory;
 import com.homeservice.api.scheduling.agreement.AgreedServiceView;
+import com.homeservice.api.scheduling.agreement.AgreementKind;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.AgreementStatus;
 import com.homeservice.api.scheduling.agreement.AgreementView;
@@ -304,7 +305,8 @@ public class StaffingService {
 				.map(AssignmentRow::providerId)
 				.toList();
 			accepted.forEach(id -> standings.put(id, standing(named.get(id), agreed)));
-			flagUncleared(accepted, agreed, agreement.recipientCustomerId(), standings);
+			flagUncleared(accepted, agreed, agreement.recipientCustomerId(), agreement.kind() == AgreementKind.PLACEMENT,
+					standings);
 		}
 		for (SlotRow slot : slots) {
 			List<AssignmentRow> theirs = rows.stream().filter(row -> row.slotId().equals(slot.id())).toList();
@@ -330,12 +332,12 @@ public class StaffingService {
 	 * The agreement's recorded tier and the catalogue's current one both decide, as in the candidate
 	 * search and the details' release.
 	 */
-	private void flagUncleared(List<UUID> accepted, AgreedServiceView agreed, UUID household,
+	private void flagUncleared(List<UUID> accepted, AgreedServiceView agreed, UUID household, boolean forPlacement,
 			Map<UUID, Standing> standings) {
 		if (accepted.isEmpty() || !this.safeguarding.applies(agreed.serviceCode(), agreed.riskTierCode())) {
 			return;
 		}
-		this.safeguarding.verdicts(agreed.serviceCode(), agreed.riskTierCode(), household, accepted).forEach((id, verdict) -> {
+		this.safeguarding.verdicts(agreed.serviceCode(), agreed.riskTierCode(), household, forPlacement, accepted).forEach((id, verdict) -> {
 			if (verdict != SafeguardingClearanceSource.Verdict.CLEARED && standings.get(id) == Standing.ASSIGNABLE) {
 				standings.put(id, Standing.NOT_ELIGIBLE);
 			}

@@ -73,10 +73,13 @@ import com.homeservice.api.support.persistence.SafeguardingStaffNoteRepository;
  * and again when a SUITABLE outcome is recorded (422 {@code provider_not_cleared});</li>
  * <li>(c) after a REVOKED one, only the officer may schedule another for the same provider,
  * household and category (403);</li>
- * <li>(d) video counts like in person, except that the FIRST meet-and-greet of a provider with a
- * household for a PLACEMENT in a category the market lists ({@code inPersonFirstPlacementCategoryCodes},
- * seeded [childcare]) is in person (422 {@code in_person_required} at {@code /mode}; owner
- * decision on Q6, 2026-12-31). "First" means no APPROVED or EXPIRED one with them exists, so a
+ * <li>(d) video counts like in person, except for a PLACEMENT in a category the market lists
+ * ({@code inPersonFirstPlacementCategoryCodes}, seeded [childcare]): its FIRST meet-and-greet of a
+ * provider with a household is in person (422 {@code in_person_required} at {@code /mode}; owner
+ * decision on Q6, 2026-12-31), and only an APPROVED in-person one clears the provider for it
+ * (owner decision 2027-01-01, {@link SafeguardingClearances#inPersonOnly}). "First" means no
+ * APPROVED or EXPIRED in-person one with them exists in the category, whatever visit it was held
+ * for: an earlier in-person approval for a one-time visit counts, a video one never does, and a
  * new one after a revocation is in person too.</li>
  * </ul>
  * The household is the recipient customer of the request or agreement (Q5). Free text goes only
@@ -256,7 +259,7 @@ public class MeetAndGreetService {
 				&& !this.permissions.has(SafeguardingPermissions.APPROVE)) {
 			throw new AccessNotPermittedException();
 		}
-		boolean counted = earlier.stream().anyMatch(found -> COUNTED.contains(found.getStatus()));
+		boolean counted = earlier.stream().anyMatch(MeetAndGreetService::countsInPerson);
 		checkMode(input.mode(), household.forPlacement(), service.categoryCode(), counted);
 		MeetAndGreetEntity created = new MeetAndGreetEntity(input.providerId(), household.customerId(), service.code(),
 				service.categoryCode(), input.requestId(), input.agreementId(), household.forPlacement(),
@@ -437,9 +440,15 @@ public class MeetAndGreetService {
 
 	/** Whether the provider already has a counted meet-and-greet with the household in the category. */
 	private boolean counted(MeetAndGreetEntity found) {
-		return !this.meetAndGreets
+		return this.meetAndGreets
 			.findForHousehold(found.getCustomerId(), found.getCategoryCode(), List.of(found.getProviderId()), COUNTED)
-			.isEmpty();
+			.stream()
+			.anyMatch(MeetAndGreetService::countsInPerson);
+	}
+
+	/** An APPROVED or EXPIRED in-person one: what makes a later one for a placement not the first. */
+	private static boolean countsInPerson(MeetAndGreetEntity found) {
+		return COUNTED.contains(found.getStatus()) && MeetAndGreetMode.IN_PERSON.name().equals(found.getMode());
 	}
 
 	/**

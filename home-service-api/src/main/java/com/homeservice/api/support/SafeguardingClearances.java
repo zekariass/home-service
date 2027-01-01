@@ -153,7 +153,7 @@ public class SafeguardingClearances {
 	 */
 	@Transactional(readOnly = true, noRollbackFor = RuntimeException.class)
 	public Map<UUID, Verdict> verdicts(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId,
-			Collection<UUID> providerIds) {
+			boolean forPlacement, Collection<UUID> providerIds) {
 		MarketScope.require();
 		Map<UUID, Verdict> verdicts = new HashMap<>();
 		Optional<ServiceSummaryView> active = this.catalogue.findActiveServices(null, null)
@@ -172,8 +172,9 @@ public class SafeguardingClearances {
 			sets.add(config.flatMap(found -> found.forService(service.code(), recordedRiskTierCode)));
 		}
 		providerIds.forEach(id -> verdicts.put(id, Verdict.CLEARED));
+		boolean inPersonOnly = inPersonOnly(forPlacement, service.categoryCode(), config);
 		for (Optional<RequirementSet> set : sets) {
-			Map<UUID, Verdict> forSet = verdicts(service.categoryCode(), set, customerId, providerIds);
+			Map<UUID, Verdict> forSet = verdicts(service.categoryCode(), set, customerId, inPersonOnly, providerIds);
 			forSet.forEach((id, verdict) -> verdicts.merge(id, verdict, SafeguardingClearances::stricter));
 		}
 		return verdicts;
@@ -192,8 +193,22 @@ public class SafeguardingClearances {
 		};
 	}
 
+	/**
+	 * Whether only an IN_PERSON approval clears: for a placement in a category the market lists
+	 * ({@code inPersonFirstPlacementCategoryCodes}; every category when the list cannot be read, fail
+	 * closed). Owner decision 2027-01-01 (support.yaml Q6): a childcare placement needs an approved
+	 * in-person meet-and-greet with the household in the category; an earlier in-person one counts,
+	 * even one held for a one-time visit, and a video approval never clears a placement.
+	 */
+	static boolean inPersonOnly(boolean forPlacement, String categoryCode,
+			Optional<SafeguardingRequirementsView> config) {
+		return forPlacement && config.map(SafeguardingRequirementsView::inPersonFirstPlacementCategoryCodes)
+			.map(listed -> listed.contains(categoryCode))
+			.orElse(true);
+	}
+
 	private Map<UUID, Verdict> verdicts(String categoryCode, Optional<RequirementSet> set, @Nullable UUID customerId,
-			Collection<UUID> providerIds) {
+			boolean inPersonOnly, Collection<UUID> providerIds) {
 		Map<UUID, Verdict> verdicts = new HashMap<>();
 		if (set.isEmpty()) {
 			providerIds.forEach(id -> verdicts.put(id, Verdict.REQUIREMENT_NOT_MET));
@@ -204,7 +219,7 @@ public class SafeguardingClearances {
 		List<Item> meetAndGreet = set.get().ofKind(SafeguardingRequirementKind.MEET_AND_GREET);
 		if (!meetAndGreet.isEmpty()) {
 			Set<UUID> met = (customerId == null) ? Set.of()
-					: approvedWith(customerId, categoryCode, providerIds, meetAndGreet, today).keySet();
+					: approvedWith(customerId, categoryCode, providerIds, meetAndGreet, today, inPersonOnly).keySet();
 			remaining.removeIf(id -> {
 				if (met.contains(id)) {
 					return false;
@@ -277,8 +292,10 @@ public class SafeguardingClearances {
 			return new SafeguardingClearanceView.Item(item.code(), item.kind(), SafeguardingItemStatus.NOT_EVALUATED,
 					SafeguardingClearanceReason.HOUSEHOLD_NOT_GIVEN, null, null);
 		}
+		// The staff view answers for a visit: any approved mode counts (a placement's in-person rule
+		// applies in assignment's verdicts, which know the work).
 		Map<UUID, MeetAndGreetEntity> approved = approvedWith(customerId, categoryCode, List.of(providerId), List.of(item),
-				today());
+				today(), false);
 		MeetAndGreetEntity found = approved.get(providerId);
 		if (found == null) {
 			return SafeguardingClearanceView.Item.notMet(item, SafeguardingClearanceReason.MEET_AND_GREET_NOT_APPROVED);
@@ -287,9 +304,12 @@ public class SafeguardingClearances {
 				lastDay(java.util.Objects.requireNonNull(found.getDecidedAt()), item.reverifyAfterMonths()), found.id());
 	}
 
-	/** The providers' APPROVED meet-and-greets with the household in the category, still in date. */
+	/**
+	 * The providers' APPROVED meet-and-greets with the household in the category, still in date;
+	 * held IN_PERSON only when {@code inPersonOnly}.
+	 */
 	private Map<UUID, MeetAndGreetEntity> approvedWith(UUID customerId, String categoryCode,
-			Collection<UUID> providerIds, List<Item> items, LocalDate today) {
+			Collection<UUID> providerIds, List<Item> items, LocalDate today, boolean inPersonOnly) {
 		Map<UUID, MeetAndGreetEntity> approved = new HashMap<>();
 		if (providerIds.isEmpty()) {
 			return approved;
@@ -300,7 +320,8 @@ public class SafeguardingClearances {
 				LocalDate until = lastDay(java.util.Objects.requireNonNull(found.getDecidedAt()), item.reverifyAfterMonths());
 				return until == null || !until.isBefore(today);
 			});
-			if (inDate) {
+			boolean modeCounts = !inPersonOnly || MeetAndGreetMode.IN_PERSON.name().equals(found.getMode());
+			if (inDate && modeCounts) {
 				approved.put(found.getProviderId(), found);
 			}
 		}

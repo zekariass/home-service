@@ -2,6 +2,7 @@ package com.homeservice.api.assignment;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -58,21 +59,21 @@ class JobDetailsReleaseTests {
 	void anActiveEligibleProviderReceivesTheDetailsOfAStandardTierVisit() {
 		eligible(true);
 
-		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.RELEASED);
+		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD, false)).isEqualTo(JobDetailsRelease.Release.RELEASED);
 	}
 
 	@Test
 	void anIneligibleProviderDoesNot() {
 		eligible(false);
 
-		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
+		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD, false)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
 	}
 
 	@Test
 	void aSuspendedProviderDoesNotWhateverTheTier() {
 		eligible(true);
 
-		assertThat(this.release.decide(provider(ProviderStatus.SUSPENDED), service("standard"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
+		assertThat(this.release.decide(provider(ProviderStatus.SUSPENDED), service("standard"), HOUSEHOLD, false)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
 		verify(this.eligibility, never()).check(any(), any());
 	}
 
@@ -80,19 +81,19 @@ class JobDetailsReleaseTests {
 	void anEnhancedTierVisitIsWithheldByItsRecordedTierOrTheCurrentOne() {
 		eligible(true);
 
-		assertThat(this.release.decide(this.provider, service("enhanced-safeguarding"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
+		assertThat(this.release.decide(this.provider, service("enhanced-safeguarding"), HOUSEHOLD, false)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
 		currentTier("enhanced-safeguarding");
-		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
+		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD, false)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
 	}
 
 	@Test
 	void anEnhancedTierVisitIsReleasedAndLoggedOnlyWhenTheGateClearsTheProviderForTheHousehold() {
 		eligible(true);
-		when(this.safeguarding.cleared("house-cleaning", "enhanced-safeguarding", HOUSEHOLD, PROVIDER)).thenReturn(true);
+		when(this.safeguarding.cleared("house-cleaning", "enhanced-safeguarding", HOUSEHOLD, false, PROVIDER)).thenReturn(true);
 
-		assertThat(this.release.decide(this.provider, service("enhanced-safeguarding"), HOUSEHOLD))
+		assertThat(this.release.decide(this.provider, service("enhanced-safeguarding"), HOUSEHOLD, false))
 			.isEqualTo(JobDetailsRelease.Release.RELEASED_LOGGED);
-		assertThat(this.release.decide(this.provider, service("enhanced-safeguarding"), UUID.randomUUID()))
+		assertThat(this.release.decide(this.provider, service("enhanced-safeguarding"), UUID.randomUUID(), false))
 			.isEqualTo(JobDetailsRelease.Release.WITHHELD);
 	}
 
@@ -100,17 +101,17 @@ class JobDetailsReleaseTests {
 	void aStandardTierVisitNeverAsksTheGate() {
 		eligible(true);
 
-		this.release.decide(this.provider, service("standard"), HOUSEHOLD);
-		verify(this.safeguarding, never()).cleared(any(), any(), any(), any());
+		this.release.decide(this.provider, service("standard"), HOUSEHOLD, false);
+		verify(this.safeguarding, never()).cleared(any(), any(), any(), anyBoolean(), any());
 	}
 
 	@Test
 	void aCheckThatCannotBeAnsweredWithholdsThem() {
 		when(this.eligibility.check(PROVIDER, "house-cleaning")).thenThrow(new IllegalStateException("down"));
-		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
+		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD, false)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
 
 		when(this.safeguarding.currentTier("house-cleaning")).thenReturn(java.util.Optional.empty());
-		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
+		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD, false)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
 	}
 
 	private void eligible(boolean eligible) {

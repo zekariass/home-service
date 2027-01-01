@@ -304,7 +304,7 @@ class SafeguardedAssignmentIntegrationTest {
 		TransactionTemplate transaction = new TransactionTemplate(this.transactionManager);
 
 		Boolean cleared = inMarket(() -> transaction.execute(status -> this.gate.cleared("test-no-such-service",
-				"enhanced-safeguarding", this.household, this.provider)));
+				"enhanced-safeguarding", this.household, false, this.provider)));
 
 		assertThat(cleared).as("an unknown service is not cleared, and the transaction commits").isFalse();
 	}

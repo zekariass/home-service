@@ -109,7 +109,13 @@ public final class SafeguardingTestData {
 	 * {@code officer}; the clock is put back afterwards.
 	 */
 	public MeetAndGreetView approved(UUID providerId, UUID agreementId, Actor recorder, Actor officer) {
-		MeetAndGreetView held = awaitingApproval(providerId, agreementId, recorder);
+		return approved(providerId, agreementId, recorder, officer, MeetAndGreetMode.VIDEO);
+	}
+
+	/** As {@link #approved(UUID, UUID, Actor, Actor)}, scheduled and held in this mode. */
+	public MeetAndGreetView approved(UUID providerId, UUID agreementId, Actor recorder, Actor officer,
+			MeetAndGreetMode mode) {
+		MeetAndGreetView held = awaitingApproval(providerId, agreementId, recorder, mode);
 		MeetAndGreetView decided = MarketScope.call(ETHIOPIA, () -> this.meetAndGreets.decide(officer, held.id(),
 				held.lockVersion(), SafeguardingDecision.APPROVE, null));
 		return decided;
@@ -117,13 +123,18 @@ public final class SafeguardingTestData {
 
 	/** As {@link #approved}, left AWAITING_APPROVAL; the recorder also conducted it. */
 	public MeetAndGreetView awaitingApproval(UUID providerId, UUID agreementId, Actor recorder) {
-		MeetAndGreetView scheduled = scheduled(providerId, agreementId, recorder);
+		return awaitingApproval(providerId, agreementId, recorder, MeetAndGreetMode.VIDEO);
+	}
+
+	private MeetAndGreetView awaitingApproval(UUID providerId, UUID agreementId, Actor recorder,
+			MeetAndGreetMode mode) {
+		MeetAndGreetView scheduled = scheduled(providerId, agreementId, recorder, mode);
 		Instant now = this.clock.instant();
 		this.clock.fixAt(now.plus(Duration.ofHours(2)));
 		try {
 			return MarketScope.call(ETHIOPIA, () -> this.meetAndGreets.recordOutcome(recorder, scheduled.id(),
 					scheduled.lockVersion(), MeetAndGreetResult.SUITABLE, scheduled.scheduledStart(),
-					MeetAndGreetMode.VIDEO, UUID.fromString(recorder.id()), null));
+					mode, UUID.fromString(recorder.id()), null));
 		}
 		finally {
 			this.clock.fixAt(now);
@@ -132,10 +143,14 @@ public final class SafeguardingTestData {
 
 	/** A SCHEDULED meet-and-greet an hour from now, by video. */
 	public MeetAndGreetView scheduled(UUID providerId, UUID agreementId, Actor staff) {
+		return scheduled(providerId, agreementId, staff, MeetAndGreetMode.VIDEO);
+	}
+
+	private MeetAndGreetView scheduled(UUID providerId, UUID agreementId, Actor staff, MeetAndGreetMode mode) {
 		Instant start = this.clock.instant().plus(Duration.ofHours(1));
 		MeetAndGreetView scheduled = MarketScope.call(ETHIOPIA, () -> this.meetAndGreets.schedule(staff,
 				"test-key-" + UuidV7.next(), new MeetAndGreetView.Schedule(providerId, null, agreementId,
-						MeetAndGreetMode.VIDEO, start, start.plus(Duration.ofMinutes(30)), null)));
+						mode, start, start.plus(Duration.ofMinutes(30)), null)));
 		this.records.add(scheduled.id());
 		return scheduled;
 	}

@@ -21,6 +21,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.assignment.AssignmentTestAccess;
+import com.homeservice.api.assignment.SafeguardingClearanceSource;
 import com.homeservice.api.identity.AccessNotPermittedException;
 import com.homeservice.api.identity.IdentityTestData;
 import com.homeservice.api.scheduling.agreement.AgreementService;
@@ -294,6 +295,29 @@ class MeetAndGreetIntegrationTest {
 	}
 
 	@Test
+	void onlyAnInPersonApprovalClearsAProviderForAChildcarePlacement() {
+		String childcare = this.assignment.enhancedService(NOW, "childcare");
+		UUID oneTimeVisit = agreementFor(childcare);
+		UUID byVideo = this.provider;
+		UUID inPerson = this.assignment.providerAtBole("Other", 50, NOW);
+		for (UUID id : List.of(byVideo, inPerson)) {
+			this.assignment.passEnhancedChecks(List.of(id), NOW);
+			this.safeguarding.completeTraining(id, NOW);
+			activate(id, "childcare");
+		}
+		this.safeguarding.approved(byVideo, oneTimeVisit, this.recorder, this.officer, MeetAndGreetMode.VIDEO);
+		this.safeguarding.approved(inPerson, oneTimeVisit, this.recorder, this.officer, MeetAndGreetMode.IN_PERSON);
+
+		assertThat(verdicts(childcare, false, byVideo, inPerson)).as("a visit: either mode clears")
+			.containsEntry(byVideo, SafeguardingClearanceSource.Verdict.CLEARED)
+			.containsEntry(inPerson, SafeguardingClearanceSource.Verdict.CLEARED);
+		assertThat(verdicts(childcare, true, byVideo, inPerson))
+			.as("a later placement: the video approval never clears, the in-person one from the visit does")
+			.containsEntry(byVideo, SafeguardingClearanceSource.Verdict.MEET_AND_GREET_NOT_RECORDED)
+			.containsEntry(inPerson, SafeguardingClearanceSource.Verdict.CLEARED);
+	}
+
+	@Test
 	void theOutcomeReadsThePlacementAgainFromTheAgreement() {
 		clearForMeetAndGreet();
 		activate(this.provider, "childcare");
@@ -321,6 +345,12 @@ class MeetAndGreetIntegrationTest {
 			.isThrownBy(() -> this.safeguarding.scheduled(this.provider, standard, this.recorder))
 			.satisfies(ex -> assertThat(ex.errors()).extracting(InvalidSafeguardingInputException.InputError::code)
 				.containsExactly("meet_and_greet_not_required"));
+	}
+
+	private java.util.Map<UUID, SafeguardingClearanceSource.Verdict> verdicts(String serviceCode, boolean forPlacement,
+			UUID... providerIds) {
+		return inMarket(() -> this.clearances.verdicts(serviceCode, "enhanced-safeguarding", this.household,
+				forPlacement, List.of(providerIds)));
 	}
 
 	/** A one-time order of this service for the household, and its agreement's ID. */

@@ -18569,7 +18569,7 @@ export interface components {
             accessLogRetentionMonths?: number;
             /** @description True while the retention is a placeholder, not confirmed for the market. */
             accessLogRetentionIllustrative: boolean;
-            /** @description The service categories whose FIRST meet-and-greet of a provider with a household for a PLACEMENT must be in person (owner decision on Q6, 2026-12-31; ILLUSTRATIVE, seeded [childcare]); video counts for every later one and for every other category. "First" means the provider has no APPROVED or EXPIRED meet-and-greet with the household in the category, so one after a revocation is in person too. Added by P1.S1. */
+            /** @description The service categories whose FIRST meet-and-greet of a provider with a household for a PLACEMENT must be in person (owner decision on Q6, 2026-12-31; ILLUSTRATIVE, seeded [childcare]), and only an APPROVED in-person one clears a provider for such a placement (owner decision 2027-01-01); video counts for every other category and for visits that are not placements. "First" means the provider has no APPROVED or EXPIRED in-person meet-and-greet with the household in the category, whatever visit it was held for, so one after a revocation is in person too. Added by P1.S1. */
             inPersonFirstPlacementCategoryCodes: components["schemas"]["Code"][];
         };
         /**

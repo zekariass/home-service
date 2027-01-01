@@ -42,7 +42,9 @@ import com.homeservice.api.provider.ProviderCandidateView;
 import com.homeservice.api.provider.ProviderDirectory;
 import com.homeservice.api.provider.ProviderSelfService;
 import com.homeservice.api.scheduling.agreement.AgreedServiceView;
+import com.homeservice.api.scheduling.agreement.AgreementKind;
 import com.homeservice.api.scheduling.agreement.AgreementService;
+import com.homeservice.api.scheduling.agreement.AgreementView;
 import com.homeservice.api.scheduling.agreement.JobCardView;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 import com.homeservice.api.scheduling.agreement.OccurrenceView;
@@ -407,10 +409,12 @@ public class ProviderJobService {
 		AgreedServiceView service = agreed.get();
 		AssignmentProperties.Jobs settings = this.markets.current().settings().jobs();
 		JobDetailsRelease.Window window = JobDetailsRelease.Window.of(occurrence, settings);
-		UUID household = this.agreements.get(occurrence.agreementId()).recipientCustomerId();
+		AgreementView agreement = this.agreements.get(occurrence.agreementId());
+		UUID household = agreement.recipientCustomerId();
+		boolean forPlacement = agreement.kind() == AgreementKind.PLACEMENT;
 		JobDetailsRelease.Release release = receives.computeIfAbsent(
-				service.serviceCode() + "|" + service.riskTierCode() + "|" + household,
-				ignored -> this.release.decide(provider, service, household));
+				service.serviceCode() + "|" + service.riskTierCode() + "|" + household + "|" + forPlacement,
+				ignored -> this.release.decide(provider, service, household, forPlacement));
 		boolean mayReceive = release.released();
 		// The contract's MyJobDetails requires the first name of the person at home: a job card without
 		// one has no details to show (WITHHELD; the provider calls operations).

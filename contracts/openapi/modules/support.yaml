@@ -22,14 +22,15 @@
 #   so the candidate search, every assignment step (again inside its transaction, after its locks)
 #   and the job details see a lapse or a revocation at once. The staffing view flags ACCEPTED work
 #   whose provider is no longer cleared as PROVIDER_NOT_ELIGIBLE, and the job details are withheld.
-# - A REVOCATION also ends work (decided for P1.S1-1 as Q9's fail-closed reading, "nothing is
-#   cancelled, staff replace them"; OPEN-QUESTION, https://github.com/zekariass/home-service/pull/122):
+# - A REVOCATION also ends work (owner decision 2027-01-01, https://github.com/zekariass/home-service/pull/122):
 #   every status change publishes `MeetAndGreetStatusChanged` (IDs and codes only), and on a
 #   REVOKED one assignment ends the provider's pending work and releases their ACCEPTED work of
 #   visits not yet begun with that household that the clearance no longer covers, as the system,
 #   with AssignmentEndReason SAFEGUARDING_REVOKED. The visits stay, unstaffed, for staff to staff
-#   again. A lapse by time has no timer yet and ends nothing (P1.S1-2, with
-#   `SafeguardingClearanceChanged`, the expiry timers and a check-in gate in fulfilment).
+#   again. A lapse by time (police clearance, health check or training expiring) is treated like a
+#   revocation: decided 2027-01-01: yes, built in P1.S1-2 with the lapse timers (release from that
+#   household's enhanced-tier visits dated on or after the lapse date, a reminder 30 days before,
+#   ILLUSTRATIVE and per market). Until then a lapse ends nothing.
 # - The access log is written through the shared `SensitiveDetailsAccessRecorder`. Booking's staff
 #   reads of `child_or_elderly` answers (they no longer go to the AuditLog) and the assigned
 #   provider's enhanced-tier job details (`getMyJob`, `listMyJobs`, `acceptMyJobOffer`) are
@@ -269,9 +270,14 @@
 #       shortlisting, or allow a supervised meet-and-greet before it.
 #   (c) After a REVOKED meet-and-greet, only staff with `support.approve-safeguarding` may schedule
 #       another for the same provider, household and category (403 otherwise).
-#   (d) Video and in-person count the same, except that the FIRST meet-and-greet for a placement in
-#       a category of `inPersonFirstPlacementCategoryCodes` (seeded [childcare]) is in person (owner
-#       decision, 2026-12-31; 422 `in_person_required`). The provider's time is not held for it (staff check the
+#   (d) Video and in-person count the same, except for a placement in a category of
+#       `inPersonFirstPlacementCategoryCodes` (seeded [childcare]): its FIRST meet-and-greet is in
+#       person (owner decision, 2026-12-31; 422 `in_person_required`), and only an APPROVED
+#       IN_PERSON one with the household in the category clears the provider for it (owner decision
+#       2027-01-01). An earlier in-person approval counts, even one held for a one-time visit; a
+#       video approval never clears a placement. The clearance endpoint answers for a visit (any
+#       mode); assignment applies the placement rule, and counts a request as a placement because
+#       its recorded target does not hold the model (fail closed). The provider's time is not held for it (staff check the
 #       provider's work schedule, assignment `getAdminProviderWorkSchedule`); the household's own
 #       agreement is part of what staff record as SUITABLE, not a separate consent.
 #   (e) Whether placements (P1.P0-C) use this record for their meet-and-greet step is for that task
@@ -2002,9 +2008,11 @@ components:
           description: >-
             The service categories whose FIRST meet-and-greet of a provider with a household for a
             PLACEMENT must be in person (owner decision on Q6, 2026-12-31; ILLUSTRATIVE, seeded
-            [childcare]); video counts for every later one and for every other category. "First"
-            means the provider has no APPROVED or EXPIRED meet-and-greet with the household in the
-            category, so one after a revocation is in person too. Added by P1.S1.
+            [childcare]), and only an APPROVED in-person one clears a provider for such a placement
+            (owner decision 2027-01-01); video counts for every other category and for visits that
+            are not placements. "First" means the provider has no APPROVED or EXPIRED in-person
+            meet-and-greet with the household in the category, whatever visit it was held for, so
+            one after a revocation is in person too. Added by P1.S1.
           uniqueItems: true
           items:
             $ref: './catalogue.yaml#/components/schemas/Code'

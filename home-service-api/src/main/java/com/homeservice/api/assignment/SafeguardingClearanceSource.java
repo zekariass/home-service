@@ -25,9 +25,12 @@ public interface SafeguardingClearanceSource {
 	 * its requirements and those of the service's current tier apply
 	 * @param customerId the household (the recipient customer), or null when unknown: nobody is
 	 * then cleared for a requirement that needs a meet-and-greet
+	 * @param forPlacement whether the work is a placement, true when not known (fail closed): a
+	 * placement in a category the market lists ({@code inPersonFirstPlacementCategoryCodes}) is
+	 * cleared only by an IN_PERSON approval (owner decision 2027-01-01)
 	 */
 	Map<UUID, Verdict> verdicts(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId,
-			Collection<UUID> providerIds);
+			boolean forPlacement, Collection<UUID> providerIds);
 
 	/** One provider's verdict. */
 	enum Verdict {
