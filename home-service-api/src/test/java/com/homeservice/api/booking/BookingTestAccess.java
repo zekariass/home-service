@@ -36,9 +36,6 @@ public final class BookingTestAccess {
 	/** The {@code child_or_elderly} question of the safeguarded service. */
 	public static final String PROTECTED_QUESTION = BookingFixtures.PROTECTED_QUESTION;
 
-	/** The audit action of staff shown protected answers. */
-	public static final String SAFEGUARDING_VIEWED = Safeguarding.VIEWED_ACTION;
-
 	private BookingTestAccess() {
 	}
 

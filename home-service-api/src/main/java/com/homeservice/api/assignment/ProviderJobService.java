@@ -42,11 +42,15 @@ import com.homeservice.api.provider.ProviderCandidateView;
 import com.homeservice.api.provider.ProviderDirectory;
 import com.homeservice.api.provider.ProviderSelfService;
 import com.homeservice.api.scheduling.agreement.AgreedServiceView;
+import com.homeservice.api.scheduling.agreement.AgreementKind;
 import com.homeservice.api.scheduling.agreement.AgreementService;
+import com.homeservice.api.scheduling.agreement.AgreementView;
 import com.homeservice.api.scheduling.agreement.JobCardView;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 import com.homeservice.api.scheduling.agreement.OccurrenceView;
 import com.homeservice.api.scheduling.agreement.ServiceLocationView;
+import com.homeservice.api.shared.access.SensitiveDetailsAccess;
+import com.homeservice.api.shared.access.SensitiveDetailsAccessLog;
 
 /**
  * The provider app's job offers and jobs (assignment.yaml JOB OFFERS, CUSTOMER DATA IN OFFERS AND
@@ -69,6 +73,16 @@ public class ProviderJobService {
 	static final String DECLINE_OPERATION = "declineMyJobOffer";
 
 	static final String WITHDRAW_OPERATION = "withdrawFromMyJob";
+
+	static final String GET_JOB_OPERATION = "getMyJob";
+
+	static final String LIST_JOBS_OPERATION = "listMyJobs";
+
+	/** The record type of an assignment in the access log (support.yaml AccessedRecordType). */
+	static final String ACCESS_RECORD_TYPE = "assignment.assignment";
+
+	/** The section, and the purpose, of a job's details in the access log (support.yaml Q11). */
+	static final String JOB_DETAILS_SECTION = "job-details";
 
 	/** The default range of {@link #jobs}: today and the next {@value} days. */
 	public static final int DEFAULT_DAYS = 14;
@@ -104,6 +118,8 @@ public class ProviderJobService {
 
 	private final AssignmentIdempotency idempotency;
 
+	private final SensitiveDetailsAccessLog accessLog;
+
 	private final Clock clock;
 
 	private final TransactionTemplate reads;
@@ -111,7 +127,7 @@ public class ProviderJobService {
 	ProviderJobService(AssignmentService steps, AssignmentQueries assignments, StaffingQueries staffing,
 			AgreementService agreements, CoverageService coverage, ProviderSelfService self,
 			ProviderDirectory providers, ProviderAvailabilityService calendars, JobDetailsRelease release,
-			MarketSettings markets, AssignmentIdempotency idempotency, Clock clock,
+			MarketSettings markets, AssignmentIdempotency idempotency, SensitiveDetailsAccessLog accessLog, Clock clock,
 			PlatformTransactionManager transactionManager) {
 		this.steps = steps;
 		this.assignments = assignments;
@@ -124,6 +140,7 @@ public class ProviderJobService {
 		this.release = release;
 		this.markets = markets;
 		this.idempotency = idempotency;
+		this.accessLog = accessLog;
 		this.clock = clock;
 		this.reads = new TransactionTemplate(transactionManager);
 		this.reads.setReadOnly(true);
@@ -180,7 +197,7 @@ public class ProviderJobService {
 				ACCEPT_OPERATION, idempotencyKey, "POST", path, fields(recordedAt, null)));
 		if (start instanceof Replay replay) {
 			throwRefusal(replay);
-			return job(accountId, assignmentId);
+			return job(accountId, assignmentId, ACCEPT_OPERATION);
 		}
 		Run run = (Run) start;
 		try {
@@ -191,7 +208,7 @@ public class ProviderJobService {
 			this.idempotency.settle(run, answered);
 			throw answered;
 		}
-		return job(accountId, assignmentId);
+		return job(accountId, assignmentId, ACCEPT_OPERATION);
 	}
 
 	/**
@@ -237,7 +254,8 @@ public class ProviderJobService {
 	 * {@value #MAX_DAYS} days after it
 	 */
 	public List<MyJobView> jobs(UUID accountId, @Nullable LocalDate from, @Nullable LocalDate to) {
-		return read(() -> {
+		List<SensitiveDetailsAccess> accesses = new ArrayList<>();
+		List<MyJobView> listed = read(() -> {
 			UUID providerId = this.self.recordOf(accountId);
 			Instant now = this.clock.instant();
 			ZoneId zone = this.calendars.get(providerId).timeZone();
@@ -250,7 +268,7 @@ public class ProviderJobService {
 				throw new InvalidDateRangeException("to is more than " + MAX_DAYS + " days after from");
 			}
 			ProviderCandidateView provider = this.providers.find(providerId).orElseThrow();
-			Map<String, Boolean> receives = new HashMap<>();
+			Map<String, JobDetailsRelease.Release> receives = new HashMap<>();
 			List<MyJobView> jobs = new ArrayList<>();
 			for (AssignmentRow row : this.assignments.forProvider(providerId,
 					List.of(AssignmentStatus.ACCEPTED.name()))) {
@@ -259,11 +277,14 @@ public class ProviderJobService {
 				if (UNLISTED.contains(occurrence.status()) || day.isBefore(first) || day.isAfter(last)) {
 					continue;
 				}
-				jobView(row, occurrence, provider, now, receives).ifPresent(jobs::add);
+				jobView(row, occurrence, provider, now, receives, accesses, LIST_JOBS_OPERATION).ifPresent(jobs::add);
 			}
 			jobs.sort(Comparator.comparing(MyJobView::startsAt).thenComparing(MyJobView::assignmentId));
 			return jobs;
 		});
+		// Before the details leave the server, after the read-only transaction (support.yaml ACCESS LOG).
+		this.accessLog.record(accesses);
+		return listed;
 	}
 
 	/**
@@ -272,14 +293,22 @@ public class ProviderJobService {
 	 * released from
 	 */
 	public MyJobView job(UUID accountId, UUID assignmentId) {
-		return read(() -> {
+		return job(accountId, assignmentId, GET_JOB_OPERATION);
+	}
+
+	private MyJobView job(UUID accountId, UUID assignmentId, String operationId) {
+		List<SensitiveDetailsAccess> accesses = new ArrayList<>();
+		MyJobView job = read(() -> {
 			UUID providerId = this.self.recordOf(accountId);
 			AssignmentRow row = ownJob(assignmentId, providerId);
 			OccurrenceView occurrence = this.agreements.occurrence(row.occurrenceId());
 			ProviderCandidateView provider = this.providers.find(providerId).orElseThrow();
-			return jobView(row, occurrence, provider, this.clock.instant(), new HashMap<>())
+			return jobView(row, occurrence, provider, this.clock.instant(), new HashMap<>(), accesses, operationId)
 				.orElseThrow(() -> new AssignmentNotFoundException(assignmentId));
 		});
+		// Before the details leave the server, after the read-only transaction (support.yaml ACCESS LOG).
+		this.accessLog.record(accesses);
+		return job;
 	}
 
 	/**
@@ -362,8 +391,14 @@ public class ProviderJobService {
 		return (end != null) ? end.at() : null;
 	}
 
+	/**
+	 * The job as the provider sees it. Released details of an enhanced-tier job are the child's or
+	 * elderly person's details (support.yaml Q11): each is added to {@code accesses}, which the caller
+	 * records before it returns the view.
+	 */
 	private Optional<MyJobView> jobView(AssignmentRow row, OccurrenceView occurrence, ProviderCandidateView provider,
-			Instant now, Map<String, Boolean> receives) {
+			Instant now, Map<String, JobDetailsRelease.Release> receives, List<SensitiveDetailsAccess> accesses,
+			String operationId) {
 		Optional<AgreedServiceView> agreed = this.agreements.agreedService(occurrence.agreementId());
 		Optional<ServiceLocationView> location = this.agreements.serviceLocation(occurrence.agreementId());
 		Optional<CoverageZoneView> area = location.flatMap(this::area);
@@ -374,8 +409,13 @@ public class ProviderJobService {
 		AgreedServiceView service = agreed.get();
 		AssignmentProperties.Jobs settings = this.markets.current().settings().jobs();
 		JobDetailsRelease.Window window = JobDetailsRelease.Window.of(occurrence, settings);
-		boolean mayReceive = receives.computeIfAbsent(service.serviceCode() + "|" + service.riskTierCode(),
-				ignored -> this.release.mayReceive(provider, service));
+		AgreementView agreement = this.agreements.get(occurrence.agreementId());
+		UUID household = agreement.recipientCustomerId();
+		boolean forPlacement = agreement.kind() == AgreementKind.PLACEMENT;
+		JobDetailsRelease.Release release = receives.computeIfAbsent(
+				service.serviceCode() + "|" + service.riskTierCode() + "|" + household + "|" + forPlacement,
+				ignored -> this.release.decide(provider, service, household, forPlacement));
+		boolean mayReceive = release.released();
 		// The contract's MyJobDetails requires the first name of the person at home: a job card without
 		// one has no details to show (WITHHELD; the provider calls operations).
 		JobCardView card = this.agreements.jobCard(occurrence.agreementId()).orElse(null);
@@ -384,8 +424,11 @@ public class ProviderJobService {
 				now);
 		MyJobView.Details details = null;
 		if (detailsStatus == MyJobDetailsStatus.RELEASED) {
-			// The one place a job's household details are built for a provider: P1.S1 records each
-			// read of an enhanced-tier job's details here (support.yaml access log).
+			// The one place a job's household details are built for a provider.
+			if (release == JobDetailsRelease.Release.RELEASED_LOGGED) {
+				accesses.add(SensitiveDetailsAccess.byAssignedProvider(provider.id(), row.id(), household,
+						ACCESS_RECORD_TYPE, row.id(), List.of(JOB_DETAILS_SECTION), JOB_DETAILS_SECTION, operationId));
+			}
 			ServiceLocationView at = location.get();
 			details = new MyJobView.Details(at.address(), at.coverageZoneId(), at.pin(), Objects.requireNonNull(firstName),
 					JobDetailsRelease.maskPhoneNumbers(Objects.requireNonNull(card).customerNotes(),

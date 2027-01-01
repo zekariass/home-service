@@ -1690,7 +1690,7 @@ paths:
         '422':
           $ref: '#/components/responses/ProviderActionInvalidInput'
         '503':
-          $ref: '#/components/responses/AssignmentStepBusy'
+          $ref: '#/components/responses/JobAcceptanceUnavailable'
   /api/v1/provider/job-offers/{assignmentId}/decline:
     parameters:
       - $ref: '#/components/parameters/AssignmentId'
@@ -1789,6 +1789,8 @@ paths:
           $ref: './identity.yaml#/components/responses/Unauthorized'
         '403':
           $ref: './identity.yaml#/components/responses/Forbidden'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   /api/v1/provider/jobs/{assignmentId}:
     parameters:
       - $ref: '#/components/parameters/AssignmentId'
@@ -1836,6 +1838,8 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   /api/v1/provider/jobs/{assignmentId}/withdrawal:
     parameters:
       - $ref: '#/components/parameters/AssignmentId'
@@ -3727,9 +3731,12 @@ components:
         RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED. CANCELLED:
         WITHDRAWN_BY_STAFF, OCCURRENCE_ENDED, OCCURRENCE_RETIMED (a plan change moved the visit),
         AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED,
-        SLOT_REMOVED. RELEASED: RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED,
-        PROVIDER_OFFBOARDED.
-      enum: [PROVIDER_DECLINED, RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED, WITHDRAWN_BY_STAFF, RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, OCCURRENCE_RETIMED, AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED, SLOT_REMOVED]
+        SLOT_REMOVED, SAFEGUARDING_REVOKED. RELEASED: RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED,
+        OCCURRENCE_ENDED, PROVIDER_OFFBOARDED, SAFEGUARDING_REVOKED. SAFEGUARDING_REVOKED: the
+        officer revoked the provider's meet-and-greet with the household, and the provider's pending
+        work and accepted work of visits that have not begun with that household ended [system]; the
+        visits stay, for staff to staff again (support.yaml Q9, P1.S1-1; OPEN-QUESTION).
+      enum: [PROVIDER_DECLINED, RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED, WITHDRAWN_BY_STAFF, RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, OCCURRENCE_RETIMED, AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED, SLOT_REMOVED, SAFEGUARDING_REVOKED]
     StaffEndReasonCode:
       type: string
       description: >-
@@ -3782,8 +3789,13 @@ components:
       description: >-
         A mandatory requirement the provider fails: never overridable (file header, CANDIDATE
         SEARCH; Q5, Q16). HOUSEHOLD_BLOCK covers both a customer's "do not send again" and an
-        upheld unsafe-household flag, and never says which.
-      enum: [PROVIDER_NOT_ELIGIBLE, TIME_CONFLICT, ON_LEAVE, WORK_LIMIT, HOUSEHOLD_BLOCK, MEET_AND_GREET_NOT_RECORDED, ALREADY_ON_OCCURRENCE]
+        upheld unsafe-household flag, and never says which. MEET_AND_GREET_NOT_RECORDED: no
+        approved meet-and-greet with the household in the service's category (support.yaml).
+        SAFEGUARDING_REQUIREMENT_NOT_MET: another safeguarding requirement of the service is not
+        met (a police clearance or health check not satisfied or due for re-verification, the
+        safeguarding training module not completed, or the clearance could not be checked), never
+        which (support.yaml CLEARANCE; P1.S1).
+      enum: [PROVIDER_NOT_ELIGIBLE, TIME_CONFLICT, ON_LEAVE, WORK_LIMIT, HOUSEHOLD_BLOCK, MEET_AND_GREET_NOT_RECORDED, ALREADY_ON_OCCURRENCE, SAFEGUARDING_REQUIREMENT_NOT_MET]
     CandidateFlagCode:
       type: string
       description: >-
@@ -3824,7 +3836,8 @@ components:
         LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED: the slot is open after its last offer. PROVIDER_WITHDREW:
         open after the provider withdrew or was offboarded. PROVIDER_NOT_ELIGIBLE,
         PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE: the ACCEPTED provider's
-        situation changed (Q7, Q16). HOLD_CONVERSION_FAILED: a booking hold could not become an
+        situation changed (Q7, Q16); PROVIDER_NOT_ELIGIBLE also shows on a slot left open by a
+        revoked meet-and-greet (end reason SAFEGUARDING_REVOKED). HOLD_CONVERSION_FAILED: a booking hold could not become an
         offer (Q10). OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED: an enhanced-tier
         override. REPLACEMENT_DECLINED: a replacement offer was declined or expired; the current
         provider stays. OCCURRENCE_RETIMED: a plan change moved the visit and its pending offers
@@ -6848,6 +6861,42 @@ components:
             status: 503
             detail: Too many candidate searches are running. Try again shortly.
             correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+    JobAcceptanceUnavailable:
+      description: >-
+        503, with one of two problem types. `urn:home-service:problem:candidate-search-busy`
+        (as AssignmentStepBusy): the re-check of the provider got no turn; nothing was changed, and
+        the Idempotency-Key does not keep this answer; retry with the same key after `Retry-After`
+        seconds. `urn:home-service:problem:access-log-unavailable` (support.yaml
+        AccessLogUnavailable): the offer WAS accepted, but the job it answers with holds the
+        released details of an enhanced-tier visit, whose read could not be recorded in the access
+        log, so nothing is shown (fail closed). The acceptance is kept: retry with the same
+        Idempotency-Key, which answers with the job once the read can be recorded.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+        Retry-After:
+          $ref: './identity.yaml#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            busy:
+              summary: The re-check got no turn; nothing changed
+              value:
+                type: urn:home-service:problem:candidate-search-busy
+                title: Service Unavailable
+                status: 503
+                detail: Too many candidate searches are running. Try again shortly.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+            accessLogUnavailable:
+              summary: Accepted, but the details' read could not be recorded
+              value:
+                type: urn:home-service:problem:access-log-unavailable
+                title: Access log unavailable
+                status: 503
+                detail: The access could not be recorded, so the details are not shown. Retry later.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
     ProviderJobConflict:
       description: >-
         409 for the provider. `urn:home-service:problem:assignment-state-conflict`: the job can no

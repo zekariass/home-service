@@ -89,9 +89,10 @@ import com.homeservice.api.shared.timers.Timers;
  * can have changed meanwhile, the provider's time ({@link CandidateSearch#timeBlockers}).
  * <p>
  * OPEN-QUESTION (assignment.yaml Q5; https://github.com/zekariass/home-service/pull/50): an
- * override on an enhanced-safeguarding service is maker-checker (P1.C1b-2). It cannot be reached
- * yet: every such visit has the MEET_AND_GREET_NOT_RECORDED blocker, which no override lifts, and
- * this service refuses such an override in any case (fail-closed).
+ * override on an enhanced-safeguarding service is maker-checker (P1.C1b-2). Until that is built,
+ * this service refuses such an override (fail-closed); the safeguarding blockers
+ * (MEET_AND_GREET_NOT_RECORDED, SAFEGUARDING_REQUIREMENT_NOT_MET, {@link SafeguardingGate}) are
+ * never overridable in any case.
  */
 @Service
 public class AssignmentService {
@@ -1286,7 +1287,8 @@ public class AssignmentService {
 
 	/**
 	 * An assessment made before the step's transaction, with the blockers of the provider's time
-	 * replaced by what they are now ({@link CandidateSearch#timeBlockers}). The caller holds the
+	 * replaced by what they are now ({@link CandidateSearch#timeBlockers}) and the safeguarding
+	 * clearance checked again ({@link CandidateSearch#safeguardingNow}). The caller holds the
 	 * staffing record's and the provider's locks, so these stand until it commits.
 	 */
 	private SlotAssessment withTimeNow(SlotAssessment assessment, UUID providerId, OccurrenceView occurrence,
@@ -1298,6 +1300,12 @@ public class AssignmentService {
 		assessment.blockers().stream().filter(blocker -> !TIME_BLOCKERS.contains(blocker)).forEach(blockers::add);
 		blockers.addAll(this.search.timeBlockers(providerId, occurrence.id(), occurrence.startsAt(),
 				occurrence.endsAt(), ignoredAssignment));
+		// The safeguarding clearance again, after the locks: a meet-and-greet revoked (or a check
+		// lapsed) since the assessment refuses the step (support.yaml Q9; fail-closed).
+		CandidateBlockerCode safeguarding = this.search.safeguardingNow(assessment);
+		if (safeguarding != null) {
+			blockers.add(safeguarding);
+		}
 		return assessment.withBlockers(List.copyOf(blockers));
 	}
 

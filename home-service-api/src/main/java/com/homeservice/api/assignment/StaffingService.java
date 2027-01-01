@@ -31,6 +31,7 @@ import com.homeservice.api.assignment.persistence.StaffingQueries.SlotRow;
 import com.homeservice.api.provider.ProviderCandidateView;
 import com.homeservice.api.provider.ProviderDirectory;
 import com.homeservice.api.scheduling.agreement.AgreedServiceView;
+import com.homeservice.api.scheduling.agreement.AgreementKind;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.AgreementStatus;
 import com.homeservice.api.scheduling.agreement.AgreementView;
@@ -101,11 +102,14 @@ public class StaffingService {
 
 	private final TransactionTemplate readOnly;
 
+	private final SafeguardingGate safeguarding;
+
 	StaffingService(StaffingQueries staffing, AssignmentQueries assignments, AgreementService agreements,
 			ProviderDirectory providers, CandidateSearch search, MarketSettings markets,
 			AutomaticRunCoverage automaticRuns, AuditLog audit, ApplicationEventPublisher events, ProviderTime time,
-			ProviderStandings standings, PlatformTransactionManager transactionManager) {
+			ProviderStandings standings, SafeguardingGate safeguarding, PlatformTransactionManager transactionManager) {
 		this.standings = standings;
+		this.safeguarding = safeguarding;
 		this.staffing = staffing;
 		this.assignments = assignments;
 		this.agreements = agreements;
@@ -296,9 +300,13 @@ public class StaffingService {
 		List<StaffingView.Slot> slotViews = new ArrayList<>();
 		Map<UUID, Standing> standings = new HashMap<>();
 		if (withStandings && NOT_BEGUN.contains(occurrence.status())) {
-			rows.stream()
+			List<UUID> accepted = rows.stream()
 				.filter(row -> row.status().equals(AssignmentStatus.ACCEPTED.name()))
-				.forEach(row -> standings.put(row.providerId(), standing(named.get(row.providerId()), agreed)));
+				.map(AssignmentRow::providerId)
+				.toList();
+			accepted.forEach(id -> standings.put(id, standing(named.get(id), agreed)));
+			flagUncleared(accepted, agreed, agreement.recipientCustomerId(), agreement.kind() == AgreementKind.PLACEMENT,
+					standings);
 		}
 		for (SlotRow slot : slots) {
 			List<AssignmentRow> theirs = rows.stream().filter(row -> row.slotId().equals(slot.id())).toList();
@@ -314,6 +322,26 @@ public class StaffingService {
 				location.map(ServiceLocationView::coverageZoneId).orElse(null),
 				location.map(ServiceLocationView::pin).orElse(null), slotViews, escalatedAt, escalated,
 				record.map(RecordRow::version).orElse(0L));
+	}
+
+	/**
+	 * An ACCEPTED provider of an enhanced-tier visit who is no longer cleared for its safeguarding
+	 * requirements with the household (a check lapsed, a meet-and-greet revoked) stands as NOT_ELIGIBLE:
+	 * the slot is flagged PROVIDER_NOT_ELIGIBLE and staff replace them; nothing is cancelled
+	 * automatically, and the job's details are withheld ({@link JobDetailsRelease}; support.yaml Q9).
+	 * The agreement's recorded tier and the catalogue's current one both decide, as in the candidate
+	 * search and the details' release.
+	 */
+	private void flagUncleared(List<UUID> accepted, AgreedServiceView agreed, UUID household, boolean forPlacement,
+			Map<UUID, Standing> standings) {
+		if (accepted.isEmpty() || !this.safeguarding.applies(agreed.serviceCode(), agreed.riskTierCode())) {
+			return;
+		}
+		this.safeguarding.verdicts(agreed.serviceCode(), agreed.riskTierCode(), household, forPlacement, accepted).forEach((id, verdict) -> {
+			if (verdict != SafeguardingClearanceSource.Verdict.CLEARED && standings.get(id) == Standing.ASSIGNABLE) {
+				standings.put(id, Standing.NOT_ELIGIBLE);
+			}
+		});
 	}
 
 	/** The ACCEPTED provider's standing for the service now, fail-closed. */
@@ -365,7 +393,9 @@ public class StaffingService {
 							switch (reason) {
 								case PROVIDER_WITHDREW, PROVIDER_OFFBOARDED ->
 									attention.add(StaffingAttention.PROVIDER_WITHDREW);
-								case PROVIDER_NOT_ELIGIBLE -> attention.add(StaffingAttention.PROVIDER_NOT_ELIGIBLE);
+								// A revocation left it open: staff see why (support.yaml Q9).
+								case PROVIDER_NOT_ELIGIBLE, SAFEGUARDING_REVOKED ->
+									attention.add(StaffingAttention.PROVIDER_NOT_ELIGIBLE);
 								case PROVIDER_SUSPENDED -> attention.add(StaffingAttention.PROVIDER_SUSPENDED);
 								case OCCURRENCE_RETIMED -> attention.add(StaffingAttention.OCCURRENCE_RETIMED);
 								default -> {

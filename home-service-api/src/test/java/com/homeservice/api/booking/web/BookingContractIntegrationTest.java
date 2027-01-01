@@ -490,9 +490,8 @@ class BookingContractIntegrationTest {
 	}
 
 	private int viewed(String offerId) {
-		return this.jdbc.sql("SELECT count(*) FROM audit_log WHERE action = :action AND target_id = :target")
-			.param("action", BookingTestAccess.SAFEGUARDING_VIEWED)
-			.param("target", offerId)
+		return this.jdbc.sql("SELECT count(*) FROM sensitive_details_accesses WHERE record_id = :target")
+			.param("target", java.util.UUID.fromString(offerId))
 			.query(Integer.class)
 			.single();
 	}

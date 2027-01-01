@@ -3,12 +3,50 @@
 # service and a household, meet-and-greet records, first-visit supervisor reviews, the
 # safeguarding queue, and the access log of sensitive household details (Design §3.2, §4.2 step 3,
 # §7.3, §7.4, §8.1, §8.2, §8.5, §9.1, §9.2, §12.2, §12.4, §15.2, §15.5, §15.8, §16, §19 items 7, 8
-# and 18; Plan P1.S0-C). Owned by the support module. Not implemented yet: every operation is
-# `x-implementation: planned` until P1.S1 implements it and removes the marker. P1.S2 (Admin:
-# safeguarding queue, meet-and-greet and first-visit reviews, access log) builds against the mock
-# server meanwhile. Cases, complaints, incidents, SOS and unsafe-household flags (P1.G3) are the
+# and 18; Plan P1.S0-C). Owned by the support module. P1.S1-1 implements the requirements, the
+# clearance, the meet-and-greets and the access log (IMPLEMENTATION STATUS, below); the queue and
+# the first-visit reviews stay `x-implementation: planned` for P1.S1-2. P1.S2 (Admin) builds the
+# planned ones against the mock server meanwhile. Cases, complaints, incidents, SOS and unsafe-household flags (P1.G3) are the
 # same module's and are added to this file by their own contract work; nothing here defines them.
 # Service-guarantee claims (P1.V0-C) are in the section GUARANTEE CLAIMS at the end of this header.
+#
+# IMPLEMENTATION STATUS (P1.S1-1). Kept simple (owner: "make a simple system"); where the text
+# below proposes more, this is what runs:
+# - Assignment's SPI `SafeguardingClearanceSource` and the blocker SAFEGUARDING_REQUIREMENT_NOT_MET
+#   exist; support implements the SPI. Assignment asks it for every risk tier that is not in its
+#   existing setting `meet-and-greet-exempt-risk-tier-codes` (seeded [standard], ILLUSTRATIVE, Q2;
+#   this is the `safeguardingNotRequiredRiskTierCodes` proposed below, under its existing name).
+#   Without a bean, every provider lacks the meet-and-greet; when the SPI throws, or leaves a
+#   provider out, that provider is not cleared. Both fail closed.
+# - Q9 is applied when the data is read: the clearance is computed from stored data on every read,
+#   so the candidate search, every assignment step (again inside its transaction, after its locks)
+#   and the job details see a lapse or a revocation at once. The staffing view flags ACCEPTED work
+#   whose provider is no longer cleared as PROVIDER_NOT_ELIGIBLE, and the job details are withheld.
+# - A REVOCATION also ends work (owner decision 2027-01-01, https://github.com/zekariass/home-service/pull/122):
+#   every status change publishes `MeetAndGreetStatusChanged` (IDs and codes only), and on a
+#   REVOKED one assignment ends the provider's pending work and releases their ACCEPTED work of
+#   visits not yet begun with that household that the clearance no longer covers, as the system,
+#   with AssignmentEndReason SAFEGUARDING_REVOKED. The visits stay, unstaffed, for staff to staff
+#   again. A lapse by time (police clearance, health check or training expiring) is treated like a
+#   revocation: decided 2027-01-01: yes, built in P1.S1-2 with the lapse timers (release from that
+#   household's enhanced-tier visits dated on or after the lapse date, a reminder 30 days before,
+#   ILLUSTRATIVE and per market). Until then a lapse ends nothing.
+# - The access log is written through the shared `SensitiveDetailsAccessRecorder`. Booking's staff
+#   reads of `child_or_elderly` answers (they no longer go to the AuditLog) and the assigned
+#   provider's enhanced-tier job details (`getMyJob`, `listMyJobs`, `acceptMyJobOffer`) are
+#   recorded, along with the staff notes read here. A CHILD_OR_ELDERLY file download is refused
+#   until a module maps its files to a household (no file purpose is CHILD_OR_ELDERLY yet). The
+#   start-up check below is not added: support provides the SPI bean in the same application, so it
+#   could never fail.
+# - Not checked yet: `customer_unknown` and `staff_unknown` (no published customer or staff
+#   lookup). SOURCE_UNAVAILABLE is not produced: the provider and training modules are in the same
+#   process, and a failure there fails the request (fail closed).
+# - Schemas simplified so that the implemented API can be compared with them (ApiContractIntegrationTest):
+#   a requirement item is one object whose optional properties follow from its `kind`, not one
+#   schema per kind; the context of a meet-and-greet names exactly one record in words, not with
+#   `oneOf`; a status change's `reasonCode` is a code string, and its `noteRecorded` is dropped
+#   (the notes show their `kind`); a meet-and-greet's decision is APPROVE or REJECT only. A
+#   meet-and-greet's `validUntil` is not sent: no market sets `reverifyAfterMonths` on it (Q3).
 #
 # MODULE OWNERSHIP (proposed by P1.S0-C, for the owner to confirm in review)
 # - The support module owns: the market's SAFEGUARDING REQUIREMENTS (seeded configuration, below),
@@ -160,11 +198,13 @@
 #   `safeguardingNotRequiredRiskTierCodes`, is [standard] (MODULE DEPENDENCIES). Whether
 #   per-service sets should rather live in the provider module's requirement sets is for the owner
 #   (Follow-ups).
-#   OPEN-QUESTION (P1.S0-C, Q3): HOW OFTEN A CHECK EXPIRES is not settled (Design §7.3 step 10 and
-#   §12.4 say "expiry and re-verification" without a period). Placeholder: `reverifyAfterMonths`
-#   absent everywhere (ILLUSTRATIVE), so a check lasts as long as the provider module says (its
-#   document's `expiresOn`, provider Q6), a training completion never lapses (training Q6), and
-#   an approved meet-and-greet has no `validUntil`.
+#   OPEN-QUESTION (P1.S0-C, Q3): HOW OFTEN A CHECK EXPIRES (Design §7.3 step 10 and §12.4 say
+#   "expiry and re-verification" without a period). The owner accepted the register's
+#   recommendation on 2026-12-31: the police clearance and the health check are renewed every 12
+#   months (`reverifyAfterMonths: 12`, seeded ILLUSTRATIVE per market). The check also lapses when
+#   the provider module says so (its document's `expiresOn`, provider Q6), whichever is earlier. A
+#   training completion never lapses (training Q6), and an approved meet-and-greet has no
+#   `validUntil`.
 # RE-VERIFICATION LAPSES. When `reverifyAfterMonths` is set, an item lapses by date: the clearance
 # is computed from stored data, so every assignment step that asks it (search, offer, recorded or
 # provider acceptance) sees the lapse at once. For work already ACCEPTED, support schedules a timer
@@ -230,7 +270,14 @@
 #       shortlisting, or allow a supervised meet-and-greet before it.
 #   (c) After a REVOKED meet-and-greet, only staff with `support.approve-safeguarding` may schedule
 #       another for the same provider, household and category (403 otherwise).
-#   (d) Video and in-person count the same; the provider's time is not held for it (staff check the
+#   (d) Video and in-person count the same, except for a placement in a category of
+#       `inPersonFirstPlacementCategoryCodes` (seeded [childcare]): its FIRST meet-and-greet is in
+#       person (owner decision, 2026-12-31; 422 `in_person_required`), and only an APPROVED
+#       IN_PERSON one with the household in the category clears the provider for it (owner decision
+#       2027-01-01). An earlier in-person approval counts, even one held for a one-time visit; a
+#       video approval never clears a placement. The clearance endpoint answers for a visit (any
+#       mode); assignment applies the placement rule, and counts a request as a placement because
+#       its recorded target does not hold the model (fail closed). The provider's time is not held for it (staff check the
 #       provider's work schedule, assignment `getAdminProviderWorkSchedule`); the household's own
 #       agreement is part of what staff record as SUITABLE, not a separate consent.
 #   (e) Whether placements (P1.P0-C) use this record for their meet-and-greet step is for that task
@@ -305,8 +352,9 @@
 #   It NEVER contains the details themselves: no answer, note, name, phone number, address, age,
 #   health information or free text, and no query-string or body value. A response that WITHHOLDS
 #   the details (booking's `withheldQuestions`) is not an access and writes nothing.
-# - Written BEFORE the details leave the server, in its own transaction, by the recorder (MODULE
-#   DEPENDENCIES). If it cannot be written, nothing is shown: the operation answers 503
+# - Written BEFORE the details leave the server, by the recorder (MODULE DEPENDENCIES), in the
+#   reading operation's transaction when it has one (it joins it, so an entry and a write the
+#   operation makes commit together), otherwise in a transaction of its own. If it cannot be written, nothing is shown: the operation answers 503
 #   `urn:home-service:problem:access-log-unavailable` (AccessLogUnavailable, below; other modules'
 #   operations reference it, Follow-ups). Fail closed. The other way round is accepted: a GRANTED
 #   entry written for a response that then fails (a later error, a dropped connection) stays in
@@ -314,16 +362,12 @@
 # - Append-only: the database rejects UPDATE; DELETE is allowed only to the retention job (Q10).
 #   Reading it (`listAdminSensitiveDetailsAccessLog`) is itself recorded in the AuditLog
 #   (`support.access-log.viewed`, with the filters, which are IDs and codes only).
-# - BOOKING IS A PREREQUISITE OF P1.S1 BEING DONE. Booking already shows `child_or_elderly`
-#   answers in many staff responses (booking.yaml AdminAnsweredForm) and records those reads only
-#   in the AuditLog (`booking.safeguarding-details.viewed`). Until booking records them through
-#   `SensitiveDetailsAccessRecorder` instead, and answers 503 `access-log-unavailable` when it
-#   cannot, the access log is INCOMPLETE: it misses every booking read, so a household's history
-#   in it is partial and Plan P1.S1's done-when ("every read of a child's details writes an access
-#   log entry") is not met. P1.S1 is therefore not done until booking's move is merged
-#   (Follow-ups: the Plan adds it to P1.S1's paths and deliverables). Meanwhile booking's reads
-#   are only in the AuditLog, and the access log lists only entries written through the recorder;
-#   it never copies or merges AuditLog entries.
+# - BOOKING (P1.S1-1). Booking shows `child_or_elderly` answers in staff responses (booking.yaml
+#   AdminAnsweredForm). It now records those reads through `SensitiveDetailsAccessRecorder` (record
+#   types `booking.request` and `booking.offer`, section `form-answers`, purposes `request-review`
+#   and `offer-preparation`), no longer in the AuditLog, and it answers 503
+#   `access-log-unavailable` when it cannot record them. Entries written before P1.S1-1 stay in the
+#   AuditLog (`booking.safeguarding-details.viewed`); the access log never copies or merges them.
 #   OPEN-QUESTION (P1.S0-C, Q10): RETENTION OF THE ACCESS LOG is not settled (Design §15.5
 #   "retention periods enforced by scheduled jobs", §19 item 7). Placeholder: kept; nothing deletes
 #   entries (`accessLogRetentionMonths` absent, ILLUSTRATIVE), until the owner sets a period.
@@ -413,7 +457,8 @@
 #             (communications module) and the queue lists the review as overdue.
 #
 # Events (published after commit, MarketEvent, IDs and codes only, no personal data):
-#   `MeetAndGreetStatusChanged` (eventId, marketId, meetAndGreetId, providerId, from, to), for
+#   `MeetAndGreetStatusChanged` (eventId, marketId, meetAndGreetId, providerId, customerId,
+#     categoryCode, from, to), for assignment (a REVOCATION releases the provider, see above) and
 #     the communications module (notify the provider and the household);
 #   `FirstVisitReviewStatusChanged` (eventId, marketId, reviewId, occurrenceId, providerId, from,
 #     to), for the communications module (notify the safeguarding officer);
@@ -447,7 +492,8 @@
 #                                TRAINING_MODULE `safeguarding-basics`, MEET_AND_GREET,
 #                                FIRST_VISIT_REVIEW (Q2, Q4)
 #   standard tier                no requirements here (Q2)
-#   reverifyAfterMonths          absent on every item (Q3)
+#   reverifyAfterMonths          12 on POLICE_CLEARANCE and HEALTH_CHECK, absent elsewhere (Q3)
+#   inPersonFirstPlacementCategoryCodes  [childcare] (Q6)
 #   reviewedVisitCount           3  (Q7)
 #   reviewDueHoursAfterVisit     24 (Q7)
 #   accessLogRetentionMonths     absent: kept (Q10)
@@ -603,7 +649,6 @@ paths:
   /api/v1/admin/safeguarding/requirements:
     get:
       operationId: getAdminSafeguardingRequirements
-      x-implementation: planned
       tags: [support]
       summary: "The market's safeguarding requirements (staff)"
       description: >-
@@ -640,7 +685,6 @@ paths:
       - $ref: './provider.yaml#/components/parameters/ProviderId'
     get:
       operationId: getAdminProviderSafeguardingClearance
-      x-implementation: planned
       tags: [support]
       summary: "Check a provider's safeguarding clearance for a service (staff)"
       description: >-
@@ -738,7 +782,6 @@ paths:
   /api/v1/admin/safeguarding/meet-and-greets:
     get:
       operationId: listAdminMeetAndGreets
-      x-implementation: planned
       tags: [support]
       summary: List meet-and-greets (staff)
       description: >-
@@ -779,7 +822,6 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
     post:
       operationId: scheduleAdminMeetAndGreet
-      x-implementation: planned
       tags: [support]
       summary: Schedule a meet-and-greet for an enhanced-tier request or agreement (staff)
       description: >-
@@ -792,7 +834,9 @@ paths:
         `provider_not_cleared` (the provider fails the provider record's eligibility or a
         PROVIDER_CHECK or TRAINING_MODULE item of the service, so an unvetted or untrained
         provider never meets the household; the reasons are the clearance's, withheld as it
-        withholds them; an ILLUSTRATIVE placeholder, Q6(b)), `in_past`, `ends_before_start`. 409 `safeguarding-state-conflict` when the provider
+        withholds them; an ILLUSTRATIVE placeholder, Q6(b)), `in_past`, `ends_before_start`,
+        `in_person_required` (the first meet-and-greet for a placement in a category of
+        `inPersonFirstPlacementCategoryCodes`, Q6(d)). 409 `safeguarding-state-conflict` when the provider
         already has an open or an approved, in-date meet-and-greet with this household in this
         category. After a REVOKED one, needs `support.approve-safeguarding` (403 otherwise;
         ILLUSTRATIVE placeholder, Q6(c)). A
@@ -850,7 +894,6 @@ paths:
       - $ref: '#/components/parameters/MeetAndGreetId'
     get:
       operationId: getAdminMeetAndGreet
-      x-implementation: planned
       tags: [support]
       summary: Get a meet-and-greet (staff)
       description: >-
@@ -898,7 +941,6 @@ paths:
       - $ref: '#/components/parameters/MeetAndGreetId'
     post:
       operationId: rescheduleAdminMeetAndGreet
-      x-implementation: planned
       tags: [support]
       summary: Move a scheduled meet-and-greet (staff)
       description: >-
@@ -954,7 +996,6 @@ paths:
       - $ref: '#/components/parameters/MeetAndGreetId'
     post:
       operationId: recordAdminMeetAndGreetOutcome
-      x-implementation: planned
       tags: [support]
       summary: Record how a meet-and-greet went (staff)
       description: >-
@@ -1017,7 +1058,6 @@ paths:
       - $ref: '#/components/parameters/MeetAndGreetId'
     post:
       operationId: decideAdminMeetAndGreet
-      x-implementation: planned
       tags: [support]
       summary: Approve or reject a meet-and-greet as the safeguarding officer (staff)
       description: >-
@@ -1077,7 +1117,6 @@ paths:
       - $ref: '#/components/parameters/MeetAndGreetId'
     post:
       operationId: cancelAdminMeetAndGreet
-      x-implementation: planned
       tags: [support]
       summary: Cancel a scheduled meet-and-greet (staff)
       description: >-
@@ -1133,7 +1172,6 @@ paths:
       - $ref: '#/components/parameters/MeetAndGreetId'
     post:
       operationId: revokeAdminMeetAndGreet
-      x-implementation: planned
       tags: [support]
       summary: Revoke an approved meet-and-greet as the safeguarding officer (staff)
       description: >-
@@ -1402,7 +1440,6 @@ paths:
   /api/v1/admin/safeguarding/access-log:
     get:
       operationId: listAdminSensitiveDetailsAccessLog
-      x-implementation: planned
       tags: [support]
       summary: List accesses to sensitive household details (staff)
       description: >-
@@ -1414,11 +1451,9 @@ paths:
         (`recordType`, with `recordId` optional), the purpose and the outcome, between `from` and
         `to` (instants; default the last 31 days up to now; at most 366 days, 422 `range_too_long`
         otherwise; `to` before `from` is 422 `ends_before_start`). Each read is recorded in the
-        AuditLog (`support.access-log.viewed`, with the filters). INCOMPLETE UNTIL BOOKING MOVES
-        TO THE RECORDER (file header, ACCESS LOG): booking's reads of `child_or_elderly` answers
-        are recorded today only in the AuditLog (`booking.safeguarding-details.viewed`), not here,
-        so until booking records through `SensitiveDetailsAccessRecorder` this log does not show a
-        household's whole history; Admin says so beside the list. Staff, in the market named by
+        AuditLog (`support.access-log.viewed`, with the filters). Booking's reads from before
+        P1.S1-1 are only in the AuditLog (`booking.safeguarding-details.viewed`; file header,
+        ACCESS LOG). Staff, in the market named by
         `X-Market` (400 without the header): `support.view-access-log`.
       security:
         - bearerAuth: []
@@ -1945,7 +1980,7 @@ components:
         Seeded configuration (AGENTS.md, seed data), read-only. A service with an override uses
         the override's set instead of its tier's; a service whose tier has no set and no override
         is never cleared (fail closed).
-      required: [version, riskTiers, serviceOverrides, accessLogRetentionIllustrative]
+      required: [version, riskTiers, serviceOverrides, accessLogRetentionIllustrative, inPersonFirstPlacementCategoryCodes]
       additionalProperties: false
       properties:
         version:
@@ -1968,6 +2003,19 @@ components:
         accessLogRetentionIllustrative:
           type: boolean
           description: True while the retention is a placeholder, not confirmed for the market.
+        inPersonFirstPlacementCategoryCodes:
+          type: array
+          description: >-
+            The service categories whose FIRST meet-and-greet of a provider with a household for a
+            PLACEMENT must be in person (owner decision on Q6, 2026-12-31; ILLUSTRATIVE, seeded
+            [childcare]), and only an APPROVED in-person one clears a provider for such a placement
+            (owner decision 2027-01-01); video counts for every other category and for visits that
+            are not placements. "First" means the provider has no APPROVED or EXPIRED in-person
+            meet-and-greet with the household in the category, whatever visit it was held for, so
+            one after a revocation is in person too. Added by P1.S1.
+          uniqueItems: true
+          items:
+            $ref: './catalogue.yaml#/components/schemas/Code'
     RiskTierSafeguardingRequirements:
       type: object
       description: The safeguarding requirement set of one risk tier in the market (Q2).
@@ -2001,14 +2049,43 @@ components:
       items:
         $ref: '#/components/schemas/SafeguardingRequirement'
     SafeguardingRequirement:
+      type: object
       description: >-
         One requirement item (file header, SAFEGUARDING REQUIREMENTS). The kind is a mechanism the
-        module checks; what it checks (a stage, a training module) is configuration.
-      oneOf:
-        - $ref: '#/components/schemas/ProviderCheckRequirement'
-        - $ref: '#/components/schemas/TrainingModuleRequirement'
-        - $ref: '#/components/schemas/MeetAndGreetRequirement'
-        - $ref: '#/components/schemas/FirstVisitReviewRequirement'
+        module checks; what it checks (a stage, a training module) is configuration. Which of the
+        optional properties an item has follows from its kind: PROVIDER_CHECK has `providerStage`,
+        TRAINING_MODULE has `trainingModuleCode`, FIRST_VISIT_REVIEW has `reviewedVisitCount` and
+        `reviewDueHoursAfterVisit`; PROVIDER_CHECK, TRAINING_MODULE and MEET_AND_GREET may have
+        `reverifyAfterMonths`. (One schema rather than one per kind, so that the implemented API
+        can be compared with it; P1.S1-1.)
+      required: [code, kind, illustrative]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/SafeguardingRequirementCode'
+        kind:
+          $ref: '#/components/schemas/SafeguardingRequirementKind'
+        providerStage:
+          type: string
+          description: >-
+            PROVIDER_CHECK: the provider-module check that must be satisfied, a RecordableStage
+            (provider.yaml), for example POLICE_CLEARANCE or HEALTH_CHECK.
+          pattern: '^[A-Z][A-Z_]*$'
+          maxLength: 40
+        trainingModuleCode:
+          $ref: './training.yaml#/components/schemas/TrainingModuleCode'
+        reverifyAfterMonths:
+          $ref: '#/components/schemas/ReverifyAfterMonths'
+        reviewedVisitCount:
+          type: integer
+          minimum: 1
+          description: 'FIRST_VISIT_REVIEW: how many first visits of a provider with a household in the category get a review (Q7).'
+        reviewDueHoursAfterVisit:
+          type: integer
+          minimum: 1
+          description: 'FIRST_VISIT_REVIEW: hours after the visit''s end by which the review is due (Q7).'
+        illustrative:
+          type: boolean
     SafeguardingRequirementCode:
       type: string
       description: >-
@@ -2033,76 +2110,6 @@ components:
         Re-verification interval (Q3): the item is met only when what it rests on was recorded
         (the check's outcome, the completion, the approval) within this many months. Absent: no
         interval here (a check still lapses when the provider module says so).
-    ProviderCheckRequirement:
-      type: object
-      required: [code, kind, providerStage, illustrative]
-      additionalProperties: false
-      properties:
-        code:
-          $ref: '#/components/schemas/SafeguardingRequirementCode'
-        kind:
-          type: string
-          const: PROVIDER_CHECK
-        providerStage:
-          $ref: './provider.yaml#/components/schemas/RecordableStage'
-        reverifyAfterMonths:
-          $ref: '#/components/schemas/ReverifyAfterMonths'
-        illustrative:
-          type: boolean
-    TrainingModuleRequirement:
-      type: object
-      required: [code, kind, trainingModuleCode, illustrative]
-      additionalProperties: false
-      properties:
-        code:
-          $ref: '#/components/schemas/SafeguardingRequirementCode'
-        kind:
-          type: string
-          const: TRAINING_MODULE
-        trainingModuleCode:
-          description: >-
-            The training module that must be completed (training.yaml TrainingModuleCode). The
-            safeguarding module of Design §3.2 and §12.4 (Q4).
-          allOf:
-            - $ref: './training.yaml#/components/schemas/TrainingModuleCode'
-        reverifyAfterMonths:
-          $ref: '#/components/schemas/ReverifyAfterMonths'
-        illustrative:
-          type: boolean
-    MeetAndGreetRequirement:
-      type: object
-      required: [code, kind, illustrative]
-      additionalProperties: false
-      properties:
-        code:
-          $ref: '#/components/schemas/SafeguardingRequirementCode'
-        kind:
-          type: string
-          const: MEET_AND_GREET
-        reverifyAfterMonths:
-          $ref: '#/components/schemas/ReverifyAfterMonths'
-        illustrative:
-          type: boolean
-    FirstVisitReviewRequirement:
-      type: object
-      required: [code, kind, reviewedVisitCount, reviewDueHoursAfterVisit, illustrative]
-      additionalProperties: false
-      properties:
-        code:
-          $ref: '#/components/schemas/SafeguardingRequirementCode'
-        kind:
-          type: string
-          const: FIRST_VISIT_REVIEW
-        reviewedVisitCount:
-          type: integer
-          minimum: 1
-          description: How many first visits of a provider with a household in the category get a review (Q7).
-        reviewDueHoursAfterVisit:
-          type: integer
-          minimum: 1
-          description: Hours after the visit's end by which the review is due (Q7).
-        illustrative:
-          type: boolean
     SafeguardingClearance:
       type: object
       description: >-
@@ -2297,9 +2304,6 @@ components:
         agreementId:
           type: string
           format: uuid
-      oneOf:
-        - required: [requestId]
-        - required: [agreementId]
     SafeguardingNoteInput:
       type: string
       minLength: 1
@@ -2390,9 +2394,8 @@ components:
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
         reasonCode:
+          $ref: '#/components/schemas/MeetAndGreetCancellationReason'
           description: Any code but SYSTEM_CONTEXT_ENDED (422 `invalid` at `/reasonCode`).
-          allOf:
-            - $ref: '#/components/schemas/MeetAndGreetCancellationReason'
         note:
           $ref: '#/components/schemas/SafeguardingNoteInput'
     MeetAndGreetRevocationInput:
@@ -2475,14 +2478,11 @@ components:
             The transition's reason code, never free text: a MeetAndGreetCancellationReason or a
             MeetAndGreetRevocationReason (meet-and-greets), or a FirstVisitReviewCancellationReason
             (first-visit reviews). Absent on every other transition (creation, rescheduling,
-            outcomes, findings and decisions carry no reason code).
-          anyOf:
-            - $ref: '#/components/schemas/MeetAndGreetCancellationReason'
-            - $ref: '#/components/schemas/MeetAndGreetRevocationReason'
-            - $ref: '#/components/schemas/FirstVisitReviewCancellationReason'
-        noteRecorded:
-          type: boolean
-          description: Whether a staff note was given with it (the note itself is in `notes`).
+            outcomes, findings and decisions carry no reason code). Whether a staff note was given
+            with a change shows in `notes` (its `kind`), for callers who may see them.
+          type: string
+          pattern: '^[A-Z][A-Z_]*$'
+          maxLength: 40
         at:
           type: string
           format: date-time
@@ -2576,7 +2576,7 @@ components:
         outcome:
           $ref: '#/components/schemas/MeetAndGreetOutcome'
         decision:
-          $ref: '#/components/schemas/SafeguardingDecision'
+          $ref: '#/components/schemas/MeetAndGreetDecision'
         cancellation:
           $ref: '#/components/schemas/MeetAndGreetCancellation'
         revocation:
@@ -2621,6 +2621,17 @@ components:
           format: uuid
           description: The staff user who conducted it; never the officer who decides it.
         recorded:
+          $ref: '#/components/schemas/SafeguardingStaffAction'
+    MeetAndGreetDecision:
+      type: object
+      description: The safeguarding officer's decision on a meet-and-greet.
+      required: [decision, decided]
+      additionalProperties: false
+      properties:
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        decided:
           $ref: '#/components/schemas/SafeguardingStaffAction'
     SafeguardingDecision:
       type: object
@@ -3355,7 +3366,9 @@ components:
         (booking's InvalidInputProblem, with `errors`): for example `provider_not_cleared`,
         `meet_and_greet_not_required`, `context_unknown`, `provider_unknown`, `service_unknown`,
         `customer_unknown`, `in_past`, `in_future`, `too_early`, `before_visit`,
-        `ends_before_start`, `range_too_long` or `invalid`. Or
+        `ends_before_start`, `range_too_long`, `in_person_required` (at `/mode`: the first
+        meet-and-greet for a placement in a category of `inPersonFirstPlacementCategoryCodes` is in
+        person) or `invalid`. Or
         `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without
         `errors`).
       headers:
@@ -3479,10 +3492,12 @@ components:
               - code: police-clearance
                 kind: PROVIDER_CHECK
                 providerStage: POLICE_CLEARANCE
+                reverifyAfterMonths: 12
                 illustrative: true
               - code: health-check
                 kind: PROVIDER_CHECK
                 providerStage: HEALTH_CHECK
+                reverifyAfterMonths: 12
                 illustrative: true
               - code: safeguarding-training
                 kind: TRAINING_MODULE
@@ -3499,6 +3514,7 @@ components:
             illustrative: true
         serviceOverrides: []
         accessLogRetentionIllustrative: true
+        inPersonFirstPlacementCategoryCodes: [childcare]
     SafeguardingClearanceMet:
       summary: Every item met, for a caller who may see vetting checks
       value:
@@ -3654,7 +3670,6 @@ components:
           - to: SCHEDULED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: false
             at: '2027-01-10T08:00:00Z'
         createdAt: '2027-01-10T08:00:00Z'
         updatedAt: '2027-01-10T08:00:00Z'
@@ -3689,13 +3704,11 @@ components:
           - to: SCHEDULED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: false
             at: '2027-01-10T08:00:00Z'
           - from: SCHEDULED
             to: AWAITING_APPROVAL
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: true
             at: '2027-01-14T07:40:00Z'
         notes:
           - id: 01942a00-0000-7000-8000-000000007001
@@ -3736,13 +3749,11 @@ components:
           - to: SCHEDULED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: false
             at: '2027-01-10T08:00:00Z'
           - from: SCHEDULED
             to: AWAITING_APPROVAL
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: true
             at: '2027-01-14T07:40:00Z'
         withheld: [SAFEGUARDING_NOTES]
         createdAt: '2027-01-10T08:00:00Z'
@@ -3783,19 +3794,16 @@ components:
           - to: SCHEDULED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: false
             at: '2027-01-10T08:00:00Z'
           - from: SCHEDULED
             to: AWAITING_APPROVAL
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: true
             at: '2027-01-14T07:40:00Z'
           - from: AWAITING_APPROVAL
             to: APPROVED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005002
-            noteRecorded: false
             at: '2027-01-14T09:00:00Z'
         createdAt: '2027-01-10T08:00:00Z'
         updatedAt: '2027-01-14T09:00:00Z'
@@ -3825,14 +3833,12 @@ components:
           - to: SCHEDULED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: false
             at: '2027-01-10T08:00:00Z'
           - from: SCHEDULED
             to: CANCELLED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
             reasonCode: HOUSEHOLD_UNAVAILABLE
-            noteRecorded: false
             at: '2027-01-13T12:00:00Z'
         createdAt: '2027-01-10T08:00:00Z'
         updatedAt: '2027-01-13T12:00:00Z'
@@ -3876,26 +3882,22 @@ components:
           - to: SCHEDULED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: false
             at: '2027-01-03T08:00:00Z'
           - from: SCHEDULED
             to: AWAITING_APPROVAL
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: false
             at: '2027-01-05T11:00:00Z'
           - from: AWAITING_APPROVAL
             to: APPROVED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005002
-            noteRecorded: false
             at: '2027-01-05T13:00:00Z'
           - from: APPROVED
             to: REVOKED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005002
             reasonCode: SAFEGUARDING_CONCERN
-            noteRecorded: false
             at: '2027-01-20T10:00:00Z'
         createdAt: '2027-01-03T08:00:00Z'
         updatedAt: '2027-01-20T10:00:00Z'
@@ -3964,7 +3966,6 @@ components:
             to: AWAITING_APPROVAL
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005003
-            noteRecorded: true
             at: '2027-01-08T13:45:00Z'
         notes:
           - id: 01942a00-0000-7000-8000-000000007002
@@ -4007,7 +4008,6 @@ components:
             to: AWAITING_APPROVAL
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005003
-            noteRecorded: false
             at: '2027-01-08T13:45:00Z'
         createdAt: '2027-01-06T10:00:00Z'
         updatedAt: '2027-01-08T13:45:00Z'
@@ -4049,13 +4049,11 @@ components:
             to: AWAITING_APPROVAL
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005003
-            noteRecorded: false
             at: '2027-01-08T13:45:00Z'
           - from: AWAITING_APPROVAL
             to: APPROVED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005002
-            noteRecorded: false
             at: '2027-01-09T08:00:00Z'
         createdAt: '2027-01-06T10:00:00Z'
         updatedAt: '2027-01-09T08:00:00Z'

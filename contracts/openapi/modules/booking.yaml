@@ -1034,6 +1034,8 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
     patch:
       operationId: updateAdminRequest
       tags: [booking]
@@ -1128,6 +1130,8 @@ paths:
           $ref: '#/components/responses/BookingConflict'
         '422':
           $ref: '#/components/responses/InvalidInput'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   /api/v1/admin/requests/{requestId}/submission:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -1183,6 +1187,8 @@ paths:
           $ref: '#/components/responses/BookingConflict'
         '422':
           $ref: '#/components/responses/InvalidInput'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   /api/v1/admin/requests/{requestId}/review:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -1231,6 +1237,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/BookingConflict'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   /api/v1/admin/requests/{requestId}/clarification-request:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -1280,6 +1288,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/BookingConflict'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   /api/v1/admin/requests/{requestId}/decline:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -1334,6 +1344,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/BookingConflict'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   /api/v1/admin/requests/{requestId}/withdrawal:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -1389,6 +1401,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/BookingConflict'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   /api/v1/admin/requests/{requestId}/offers:
     parameters:
       - $ref: '#/components/parameters/RequestId'
@@ -1426,6 +1440,8 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
     post:
       operationId: createOffer
       tags: [booking]
@@ -1494,6 +1510,8 @@ paths:
           $ref: '#/components/responses/BookingConflict'
         '422':
           $ref: '#/components/responses/InvalidInput'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   /api/v1/admin/offers/{offerId}:
     parameters:
       - $ref: '#/components/parameters/OfferId'
@@ -1531,6 +1549,8 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   /api/v1/admin/offers/{offerId}/draft:
     parameters:
       - $ref: '#/components/parameters/OfferId'
@@ -1589,6 +1609,8 @@ paths:
           $ref: '#/components/responses/BookingConflict'
         '422':
           $ref: '#/components/responses/InvalidInput'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   /api/v1/admin/offers/{offerId}/revisions:
     parameters:
       - $ref: '#/components/parameters/OfferId'
@@ -1649,6 +1671,8 @@ paths:
           $ref: '#/components/responses/BookingConflict'
         '422':
           $ref: '#/components/responses/InvalidInput'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   /api/v1/admin/offers/{offerId}/sending:
     parameters:
       - $ref: '#/components/parameters/OfferId'
@@ -1720,6 +1744,8 @@ paths:
           $ref: '#/components/responses/OfferConflict'
         '422':
           $ref: '#/components/responses/InvalidInput'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   /api/v1/admin/offers/{offerId}/withdrawal:
     parameters:
       - $ref: '#/components/parameters/OfferId'
@@ -1780,6 +1806,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/BookingConflict'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   # --- Business requests and spending approvals (P1.X0-C; file header) ---
   /api/v1/business-accounts/{businessAccountId}/requests:
     parameters:

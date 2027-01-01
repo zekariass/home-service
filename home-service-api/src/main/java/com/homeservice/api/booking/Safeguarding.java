@@ -11,8 +11,6 @@ import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
-import com.homeservice.api.administration.AuditLog;
-import com.homeservice.api.administration.AuditRecord;
 import com.homeservice.api.catalogue.ServiceFormNotFoundException;
 import com.homeservice.api.catalogue.ServiceForms;
 import com.homeservice.api.catalogue.forms.DimensionSpec;
@@ -20,7 +18,9 @@ import com.homeservice.api.catalogue.forms.FormDefinition;
 import com.homeservice.api.catalogue.forms.Question;
 import com.homeservice.api.catalogue.forms.Sensitivity;
 import com.homeservice.api.pricing.PriceSnapshotView;
-import com.homeservice.api.shared.market.MarketScope;
+import com.homeservice.api.shared.access.AccessLogUnavailableException;
+import com.homeservice.api.shared.access.SensitiveDetailsAccess;
+import com.homeservice.api.shared.access.SensitiveDetailsAccessLog;
 
 import tools.jackson.databind.node.ObjectNode;
 
@@ -34,20 +34,29 @@ import tools.jackson.databind.node.ObjectNode;
  * OPEN-QUESTION (P1.A0-C, Q21, https://github.com/zekariass/home-service/issues/72): the pricing module does not say which line comes from which
  * dimension. Placeholder: every line of such a version is withheld; the total is shown.
  * <p>
- * Staff who may see them and are shown them leave an audit entry (Design §15.5, §14.4).
+ * Staff who may see them and are shown them leave an entry in the access log of sensitive household
+ * details (Design §12.2, §15.5, §14.4; support.yaml, ACCESS LOG), which the support module keeps.
  */
 @Component
 class Safeguarding {
 
-	static final String VIEWED_ACTION = "booking.safeguarding-details.viewed";
+	/** The permission that shows the answers (booking.yaml AdminAnsweredForm). */
+	static final String PERMISSION = "booking.view-safeguarding-details";
+
+	/** The access log's section for form answers, and its purposes (support.yaml Q11). */
+	static final String SECTION = "form-answers";
+
+	static final String REQUEST_PURPOSE = "request-review";
+
+	static final String OFFER_PURPOSE = "offer-preparation";
 
 	private final ServiceForms forms;
 
-	private final AuditLog audit;
+	private final SensitiveDetailsAccessLog accessLog;
 
-	Safeguarding(ServiceForms forms, AuditLog audit) {
+	Safeguarding(ServiceForms forms, SensitiveDetailsAccessLog accessLog) {
 		this.forms = forms;
-		this.audit = audit;
+		this.accessLog = accessLog;
 	}
 
 	/** The questions of a form version about children or elderly people. */
@@ -197,16 +206,21 @@ class Safeguarding {
 	}
 
 	/**
-	 * Records that staff with the permission were shown protected answers of a record.
+	 * Records that staff with the permission were shown protected answers of a record, in the access
+	 * log of sensitive household details (support.yaml, ACCESS LOG; section {@code form-answers}), in
+	 * the caller's read-write transaction and before the answers leave the server. If it cannot be
+	 * recorded, {@link AccessLogUnavailableException} (503) and nothing is shown.
+	 * @param customerId the request's customer, the household (support.yaml Q5)
 	 * @param shown the protected questions answered in what they were shown; nothing is recorded if
 	 * none
 	 */
-	void recordViewed(StaffAccess staff, String targetType, UUID targetId, Collection<String> shown) {
+	void recordViewed(StaffAccess staff, String targetType, UUID targetId, UUID customerId, Collection<String> shown) {
 		if (!staff.safeguarding() || shown.isEmpty()) {
 			return;
 		}
-		this.audit.append(new AuditRecord(staff.actor(), VIEWED_ACTION, targetType, targetId.toString(),
-				MarketScope.require(), Map.of("questions", shown.stream().sorted().toList())));
+		String purpose = targetType.equals(BookingRecords.OFFER) ? OFFER_PURPOSE : REQUEST_PURPOSE;
+		this.accessLog.record(SensitiveDetailsAccess.byStaff(staff.staffId(), PERMISSION, customerId, targetType,
+				targetId, List.of(SECTION), purpose, targetType + ".staff-view"));
 	}
 
 	private FormDefinition definition(String serviceCode, int formNumber) {

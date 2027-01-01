@@ -141,10 +141,18 @@ final class StaffingTestData {
 	 */
 	UUID occurrence(LocalDate date, LocalTime start, Duration length, boolean paid, @Nullable String recipientFirstName,
 			@Nullable String customerNotes) {
+		return occurrence("house-cleaning", UuidV7.next(), date, start, length, paid, recipientFirstName,
+				customerNotes);
+	}
+
+	/** As above, of another service, for the household (the recipient customer) given. */
+	UUID occurrence(String serviceCode, UUID recipientCustomerId, LocalDate date, LocalTime start, Duration length,
+			boolean paid, @Nullable String recipientFirstName, @Nullable String customerNotes) {
 		NewAgreement order = new NewAgreement(UuidV7.next(), 1, AgreementKind.ONE_TIME_ORDER, UuidV7.next(),
-				UuidV7.next(), null, "test-" + UuidV7.next(), ADDIS_ABABA, new ScheduleRule.OneTime(date, start, length),
-				Money.of("1250.00", "ETB"), null, new NewServiceLocation(fakeAddress(), AssignmentTestData.BOLE),
-				new NewJobDetails("house-cleaning", "deep", recipientFirstName, customerNotes));
+				recipientCustomerId, null, "test-" + UuidV7.next(), ADDIS_ABABA,
+				new ScheduleRule.OneTime(date, start, length), Money.of("1250.00", "ETB"), null,
+				new NewServiceLocation(fakeAddress(), AssignmentTestData.BOLE),
+				new NewJobDetails(serviceCode, "deep", recipientFirstName, customerNotes));
 		AgreementView agreement = MarketScope.call(ETHIOPIA,
 				() -> this.agreements.createFromAcceptedOffer(order, STAFF, "test"));
 		this.agreementIds.add(agreement.id());

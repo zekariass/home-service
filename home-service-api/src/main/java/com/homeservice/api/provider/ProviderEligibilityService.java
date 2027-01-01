@@ -2,6 +2,8 @@ package com.homeservice.api.provider;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -133,6 +135,31 @@ public class ProviderEligibilityService {
 		}
 		return evaluate(provider.get(), service.get().categoryCode(), set, ProviderAccess.BACKEND).reasons()
 			.isEmpty();
+	}
+
+	/**
+	 * The latest outcome of each of these checks of the provider, for backend callers (support's
+	 * safeguarding clearance, support.yaml PROVIDER_CHECK): satisfied now by the same rule as
+	 * eligibility, with the time it was recorded. A stage without an outcome is not satisfied. Empty
+	 * for a provider the market does not have. Records no access in the AuditLog; never send it to a
+	 * client as it is.
+	 */
+	@Transactional(readOnly = true)
+	public Map<PipelineStage, RecordedCheckView> recordedChecks(UUID providerId, Collection<PipelineStage> stages) {
+		if (this.records.findOptional(providerId).isEmpty()) {
+			return Map.of();
+		}
+		Map<PipelineStage, StageRecordEntity> recorded = this.records.stagesOf(providerId);
+		Map<UUID, ProviderDocumentStatus> documentStatuses = this.records.documentStatuses(recorded.values());
+		LocalDate today = this.records.today();
+		Map<PipelineStage, RecordedCheckView> checks = new EnumMap<>(PipelineStage.class);
+		for (PipelineStage stage : stages) {
+			StageRecordEntity record = recorded.get(stage);
+			checks.put(stage, (record == null) ? new RecordedCheckView(stage, false, null, null)
+					: new RecordedCheckView(stage, ProviderRecords.satisfied(record, documentStatuses, today),
+							record.getRecordedAt(), record.getValidUntil()));
+		}
+		return checks;
 	}
 
 	/** What a provider record lacks for a service of {@code categoryCode} under {@code set}. */

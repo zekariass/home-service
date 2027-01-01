@@ -76,6 +76,31 @@ public final class AssignmentTestAccess {
 		return this.data.requestTarget(AssignmentTestData.BOLE_PIN, AssignmentTestData.BOLE, "standard", null);
 	}
 
+	/**
+	 * An ACTIVE one-time order of the service (for example {@link #enhancedService}) for the household
+	 * given, at the Bole pin, with the fake first name of the person at home; its occurrence's ID.
+	 */
+	public UUID occurrence(String serviceCode, UUID recipientCustomerId, LocalDate date, LocalTime start,
+			Duration length, String recipientFirstName) {
+		return this.staffing.occurrence(serviceCode, recipientCustomerId, date, start, length, true,
+				recipientFirstName, null);
+	}
+
+	/** An active cleaning service in the catalogue's enhanced-safeguarding tier, removed with the rest. */
+	public String enhancedService(Instant now) {
+		return this.data.enhancedService(now);
+	}
+
+	/** As {@link #enhancedService(Instant)}, in the category with this code (a test one if not seeded). */
+	public String enhancedService(Instant now, String categoryCode) {
+		return this.data.enhancedService(now, categoryCode);
+	}
+
+	/** Records the enhanced tier's police clearance and health check as passed, recorded at {@code at}. */
+	public void passEnhancedChecks(java.util.List<UUID> providerIds, Instant at) {
+		this.data.passEnhancedChecks(providerIds, at);
+	}
+
 	public void deleteAll() {
 		this.staffing.deleteAll();
 		this.data.deleteAll();

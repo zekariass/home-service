@@ -8,7 +8,7 @@ import org.slf4j.LoggerFactory;
  * access event, on the logger {@code com.homeservice.api.shared.storage.FileAccess}. The line
  * holds IDs and codes only, never personal data or the URL.
  */
-final class LoggingFileAccessRecorder implements FileAccessRecorder {
+public final class LoggingFileAccessRecorder implements FileAccessRecorder {
 
 	static final String LOGGER_NAME = "com.homeservice.api.shared.storage.FileAccess";
 

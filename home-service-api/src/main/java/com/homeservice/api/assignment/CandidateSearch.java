@@ -76,7 +76,9 @@ import com.homeservice.api.provider.ProviderInvalidInputException;
 import com.homeservice.api.provider.ProviderRequirementsView.CertificationLevel;
 import com.homeservice.api.provider.ProviderRequirementsView.SkillDefinition;
 import com.homeservice.api.scheduling.agreement.AgreedServiceView;
+import com.homeservice.api.scheduling.agreement.AgreementKind;
 import com.homeservice.api.scheduling.agreement.AgreementService;
+import com.homeservice.api.scheduling.agreement.AgreementView;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 import com.homeservice.api.scheduling.agreement.OccurrenceView;
 import com.homeservice.api.scheduling.agreement.ServiceLocationView;
@@ -168,6 +170,8 @@ public class CandidateSearch {
 
 	private final ProviderChecks checks;
 
+	private final SafeguardingGate safeguarding;
+
 	private final SearchAdmission admission;
 
 	private final TransactionTemplate transaction;
@@ -185,7 +189,7 @@ public class CandidateSearch {
 			StaffingQueries staffing, AssignmentQueries assignments, AuditLog audit,
 			ObjectProvider<ProviderRatingSource> ratings, ObjectProvider<HouseholdBlockSource> householdBlocks,
 			ObjectProvider<PreferredProviderSource> preferences, ProviderChecks checks, SearchAdmission admission,
-			PlatformTransactionManager transactionManager, Clock clock) {
+			SafeguardingGate safeguarding, PlatformTransactionManager transactionManager, Clock clock) {
 		this.markets = markets;
 		this.versions = versions;
 		this.agreements = agreements;
@@ -206,6 +210,7 @@ public class CandidateSearch {
 		this.preferences = preferences;
 		this.checks = checks;
 		this.admission = admission;
+		this.safeguarding = safeguarding;
 		this.transaction = new TransactionTemplate(transactionManager);
 		this.ownTransaction = new TransactionTemplate(transactionManager);
 		this.ownTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -345,9 +350,33 @@ public class CandidateSearch {
 				}
 			}
 		}
+		boolean enhanced = this.markets.needsMeetAndGreet(resolved.summary().riskTierCode(),
+				resolved.service().riskTier().code());
 		return new SlotAssessment(providerId, true, mine.get().provider().reference(),
 				mine.get().provider().firstName(), List.copyOf(blockers), List.copyOf(mine.get().flags()),
-				recommended.contains(providerId), rank, mine.get().distance(), mine.get().skills(), resolved.summary());
+				recommended.contains(providerId), rank, mine.get().distance(), mine.get().skills(), resolved.summary(),
+				enhanced ? new SlotAssessment.Safeguarding(resolved.service().code(), resolved.summary().riskTierCode(),
+						resolved.customerId(), resolved.forPlacement()) : null);
+	}
+
+	/**
+	 * The provider's safeguarding blocker for the slot now, or null when cleared or not needed: what
+	 * an assignment step checks again inside its transaction, after its locks, so a revocation
+	 * committed after the assessment still refuses the step (support.yaml Q9). Fail-closed. The
+	 * meet-and-greet is read without a lock: a revocation committing in the same milliseconds can be
+	 * missed, and then the revocation's reaction ({@link AssignmentReactions#safeguardingRevoked})
+	 * may read the assignments before this step commits; such work stays flagged PROVIDER_NOT_ELIGIBLE
+	 * with its details withheld until staff act.
+	 */
+	@Nullable CandidateBlockerCode safeguardingNow(SlotAssessment assessment) {
+		SlotAssessment.Safeguarding needed = assessment.safeguarding();
+		if (!assessment.found() || needed == null) {
+			return null;
+		}
+		return SafeguardingGate.blocker(this.safeguarding
+			.verdicts(needed.serviceCode(), needed.recordedRiskTierCode(), needed.customerId(), needed.forPlacement(),
+					List.of(assessment.providerId()))
+			.get(assessment.providerId()));
 	}
 
 	/**
@@ -358,18 +387,24 @@ public class CandidateSearch {
 	record SlotAssessment(UUID providerId, boolean found, @Nullable String providerReference,
 			@Nullable String displayName, List<CandidateBlockerCode> blockers, List<CandidateFlagCode> flags,
 			boolean recommended, @Nullable Integer rank, @Nullable Integer distanceMeters,
-			List<CandidateSearchView.Skill> skills, TargetSummary target) {
+			List<CandidateSearchView.Skill> skills, TargetSummary target, @Nullable Safeguarding safeguarding) {
+
+		/** What the safeguarding clearance of an enhanced-tier slot is asked about. */
+		record Safeguarding(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId,
+				boolean forPlacement) {
+
+		}
 
 		static SlotAssessment notFound(UUID providerId, TargetSummary target) {
 			return new SlotAssessment(providerId, false, null, null, List.of(), List.of(), false, null, null, List.of(),
-					target);
+					target, null);
 		}
 
 		/** The same assessment with these blockers. */
 		SlotAssessment withBlockers(List<CandidateBlockerCode> newBlockers) {
 			return new SlotAssessment(this.providerId, this.found, this.providerReference, this.displayName,
 					List.copyOf(newBlockers), this.flags, this.recommended, this.rank, this.distanceMeters, this.skills,
-					this.target);
+					this.target, this.safeguarding);
 		}
 
 	}
@@ -505,8 +540,12 @@ public class CandidateSearch {
 	}
 
 	/** The target, the service and the address the search is for. */
+	/**
+	 * @param forPlacement whether the work is a placement: the agreement's kind; true for a request,
+	 * whose model the recorded target does not hold (fail closed, safeguarding only)
+	 */
 	private record Resolved(TargetSummary summary, ServiceView service, GeoPoint pin, @Nullable UUID customerId,
-			List<String> recordedLanguages, @Nullable UUID requestTargetId) {
+			List<String> recordedLanguages, @Nullable UUID requestTargetId, boolean forPlacement) {
 
 		Instant startsAt() {
 			return this.summary.startsAt();
@@ -545,7 +584,8 @@ public class CandidateSearch {
 					"/target/occurrenceId", "service_location_unknown");
 		}
 		ServiceView service = activeService(agreed.get().serviceCode(), "/target/occurrenceId");
-		UUID customerId = this.agreements.get(occurrence.agreementId()).recipientCustomerId();
+		AgreementView agreement = this.agreements.get(occurrence.agreementId());
+		UUID customerId = agreement.recipientCustomerId();
 		if (slot.skillCode() != null && relevantSkills(service, slot.skillCode()).isEmpty()) {
 			throw new InvalidAssignmentInputException("The slot's skill is not one of the service's category.",
 					"/target/slotId", "unknown_skill");
@@ -553,7 +593,8 @@ public class CandidateSearch {
 		TargetSummary summary = new TargetSummary(TargetType.OCCURRENCE, occurrence.id(), slot.id(), null,
 				AssignmentRole.valueOf(slot.role()), slot.skillCode(), service.code(), agreed.get().riskTierCode(),
 				occurrence.startsAt(), occurrence.endsAt(), occurrence.timeZone(), location.get().coverageZoneId());
-		return new Resolved(summary, service, location.get().pin(), customerId, List.of(), null);
+		return new Resolved(summary, service, location.get().pin(), customerId, List.of(), null,
+				agreement.kind() == AgreementKind.PLACEMENT);
 	}
 
 	/**
@@ -600,7 +641,7 @@ public class CandidateSearch {
 				target.endsAt(), market.timeZone(), recorded.coverageZoneId());
 		GeoPoint pin = new GeoPoint(Objects.requireNonNull(recorded.pinLatitude()),
 				Objects.requireNonNull(recorded.pinLongitude()));
-		return new Resolved(summary, service, pin, recorded.customerId(), recorded.languageCodes(), recorded.id());
+		return new Resolved(summary, service, pin, recorded.customerId(), recorded.languageCodes(), recorded.id(), true);
 	}
 
 	private ServiceView activeService(String code, String pointer) {
@@ -765,6 +806,11 @@ public class CandidateSearch {
 		}
 		boolean enhanced = this.markets.needsMeetAndGreet(target.summary().riskTierCode(),
 				target.service().riskTier().code());
+		// The safeguarding clearance of every provider, for the household (support.yaml CLEARANCE),
+		// fail-closed: asked in one call for the whole search.
+		Map<UUID, SafeguardingClearanceSource.Verdict> clearance = enhanced
+				? this.safeguarding.verdicts(target.service().code(), target.summary().riskTierCode(),
+						target.customerId(), target.forPlacement(), ids) : Map.of();
 		List<String> languages = query.languageCodes().isEmpty() ? target.recordedLanguages() : query.languageCodes();
 
 		List<Assessed> assessed = new ArrayList<>();
@@ -792,10 +838,12 @@ public class CandidateSearch {
 				blockers.add(new Blocker(CandidateBlockerCode.ALREADY_ON_OCCURRENCE, List.of(), null));
 			}
 			if (enhanced) {
-				// OPEN-QUESTION (P1.C0-C, Q5; https://github.com/zekariass/home-service/pull/50): no
-				// meet-and-greet record exists yet, so no provider can be assigned to an
-				// enhanced-tier visit (fail-closed, as the contract says).
-				blockers.add(new Blocker(CandidateBlockerCode.MEET_AND_GREET_NOT_RECORDED, List.of(), null));
+				// Fail-closed: a provider without a verdict is not cleared.
+				CandidateBlockerCode unmet = SafeguardingGate.blocker(clearance.getOrDefault(id,
+						SafeguardingClearanceSource.Verdict.REQUIREMENT_NOT_MET));
+				if (unmet != null) {
+					blockers.add(new Blocker(unmet, List.of(), null));
+				}
 			}
 
 			boolean inCoverage = target.summary().serviceZoneId() != null

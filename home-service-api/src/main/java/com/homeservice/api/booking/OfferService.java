@@ -608,7 +608,7 @@ public class OfferService {
 			viewed.addAll(this.safeguarding.answeredWithheld(version.getServiceCode(), version.getFormNumber(),
 					version.getAnswers()));
 		}
-		this.safeguarding.recordViewed(staff, BookingRecords.OFFER, offer.id(), viewed);
+		this.safeguarding.recordViewed(staff, BookingRecords.OFFER, offer.id(), request.getCustomerId(), viewed);
 		shown.sort(Comparator.comparingInt(OfferVersionView::number).reversed());
 		return new OfferView(offer.id(), offer.getReference(), offer.getRequestId(), request.getCustomerId(), shown,
 				created(offer), offer.getVersion(), this.clock.instant());

@@ -1,7 +1,9 @@
 package com.homeservice.api.assignment;
 
 import java.time.Instant;
+import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -11,7 +13,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import com.homeservice.api.catalogue.CatalogueService;
 import com.homeservice.api.provider.ProviderCandidateView;
 import com.homeservice.api.provider.ProviderEligibilityService;
 import com.homeservice.api.provider.ProviderStatus;
@@ -23,9 +24,9 @@ import com.homeservice.api.scheduling.agreement.OccurrenceView;
  * Whether an accepted provider is shown a job's details now (assignment.yaml CUSTOMER DATA IN
  * OFFERS AND JOBS, COMMITTED WORK WHEN THE PROVIDER OR THEIR TIME CHANGES; Design §7.2, §12.2): the
  * one place {@code getMyJob} and {@code listMyJobs} decide it, so every rule about releasing a
- * household's details is added here. The safeguarding clearance and the access log of
- * enhanced-tier details (support.yaml, P1.S1) extend {@link #mayReceive}, and the recording of each
- * read goes where {@link ProviderJobService} builds the details it released.
+ * household's details is added here. The safeguarding clearance of enhanced-tier details
+ * (support.yaml, P1.S1) is part of {@link #decide}, and {@link ProviderJobService} records each read
+ * of such details in the access log before it returns them.
  * <p>
  * The details are shown from {@code detailsAvailableFrom} ({@code startsAt} minus
  * {@code jobDetailsReleaseHoursBefore}) until the visit ends or {@code offlineRetainUntil}
@@ -45,14 +46,15 @@ class JobDetailsRelease {
 
 	private final ProviderEligibilityService eligibility;
 
-	private final CatalogueService catalogue;
-
 	private final MarketSettings markets;
 
-	JobDetailsRelease(ProviderEligibilityService eligibility, CatalogueService catalogue, MarketSettings markets) {
+	private final SafeguardingGate safeguarding;
+
+	JobDetailsRelease(ProviderEligibilityService eligibility, MarketSettings markets,
+			SafeguardingGate safeguarding) {
 		this.eligibility = eligibility;
-		this.catalogue = catalogue;
 		this.markets = markets;
+		this.safeguarding = safeguarding;
 	}
 
 	/** When a job's details are released, and when the app must delete them. */
@@ -65,30 +67,63 @@ class JobDetailsRelease {
 
 	}
 
+	/** What the provider may receive of a job's details now ({@link #decide}). */
+	enum Release {
+
+		/** Nothing: the details are withheld. */
+		WITHHELD,
+
+		/** The details, which are not sensitive household details (a standard-tier job). */
+		RELEASED,
+
+		/**
+		 * The details of an enhanced-tier job: the child's or elderly person's details (support.yaml
+		 * Q11), shown only after the access is recorded in the access log.
+		 */
+		RELEASED_LOGGED;
+
+		boolean released() {
+			return this != WITHHELD;
+		}
+
+	}
+
 	/**
-	 * Whether the provider may receive the details of this job now: ACTIVE (not SUSPENDED), eligible
-	 * for the service (Q7), and, for a visit whose recorded or current risk tier needs a meet-and-greet
-	 * (the enhanced-safeguarding tier, and any tier not configured as exempt), never until P1.S1
-	 * decides it with the provider's safeguarding clearance and records the read in the access log
-	 * (support.yaml). Fail-closed: a check that cannot be answered withholds them.
+	 * What the provider may receive of this job's details now: nothing unless ACTIVE (not SUSPENDED)
+	 * and eligible for the service (Q7); for a visit whose recorded or current risk tier needs a
+	 * meet-and-greet (the enhanced-safeguarding tier, and any tier not configured as exempt), only
+	 * while the provider is cleared for its safeguarding requirements with the household
+	 * ({@link SafeguardingGate}; support.yaml Q9: a lapse withholds them at once), and then each read
+	 * is recorded in the access log (RELEASED_LOGGED). Fail-closed: a check that cannot be answered
+	 * withholds them.
+	 * @param customerId the agreement's recipient customer, the household (support.yaml Q5)
+	 * @param forPlacement whether the agreement is a placement
 	 */
-	boolean mayReceive(ProviderCandidateView provider, AgreedServiceView service) {
+	Release decide(ProviderCandidateView provider, AgreedServiceView service, UUID customerId, boolean forPlacement) {
 		if (provider.status() != ProviderStatus.ACTIVE) {
-			return false;
+			return Release.WITHHELD;
 		}
 		try {
-			String currentTier = this.catalogue.getActiveService(service.serviceCode()).riskTier().code();
-			if (this.markets.needsMeetAndGreet(service.riskTierCode(), currentTier)) {
-				// Fail-closed until P1.S1: its safeguarding clearance (SafeguardingClearanceSource) and
-				// its access log of enhanced-tier details (SensitiveDetailsAccessRecorder) decide here.
-				return false;
+			// Read without a lookup that throws: a service no longer active withholds them.
+			Optional<String> current = this.safeguarding.currentTier(service.serviceCode());
+			if (current.isEmpty()) {
+				return Release.WITHHELD;
 			}
-			return this.eligibility.check(provider.id(), service.serviceCode()).eligible();
+			String currentTier = current.get();
+			if (!this.eligibility.check(provider.id(), service.serviceCode()).eligible()) {
+				return Release.WITHHELD;
+			}
+			if (!this.markets.needsMeetAndGreet(service.riskTierCode(), currentTier)) {
+				return Release.RELEASED;
+			}
+			return this.safeguarding.cleared(service.serviceCode(), service.riskTierCode(), customerId, forPlacement,
+					provider.id()) ? Release.RELEASED_LOGGED
+					: Release.WITHHELD;
 		}
 		catch (RuntimeException ex) {
 			log.warn("Withholding job details: the eligibility of provider {} could not be checked ({})", provider.id(),
 					ex.getClass().getName());
-			return false;
+			return Release.WITHHELD;
 		}
 	}
 

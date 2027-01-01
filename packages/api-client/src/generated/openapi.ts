@@ -7116,7 +7116,7 @@ export interface paths {
         put?: never;
         /**
          * Schedule a meet-and-greet for an enhanced-tier request or agreement (staff)
-         * @description Arranges a meet-and-greet of a provider with the household of a booking request or a scheduling agreement (exactly one; 400 with both or neither), in person or by video (Design §4.2 step 3, §12.4). The household, service and category come from that record, never from the body (Q5). Refused with 422: `context_unknown` (no such request or agreement in the market, or one that is closed), `meet_and_greet_not_required` (the service's requirement set has no MEET_AND_GREET), `provider_unknown`, `provider_not_cleared` (the provider fails the provider record's eligibility or a PROVIDER_CHECK or TRAINING_MODULE item of the service, so an unvetted or untrained provider never meets the household; the reasons are the clearance's, withheld as it withholds them; an ILLUSTRATIVE placeholder, Q6(b)), `in_past`, `ends_before_start`. 409 `safeguarding-state-conflict` when the provider already has an open or an approved, in-date meet-and-greet with this household in this category. After a REVOKED one, needs `support.approve-safeguarding` (403 otherwise; ILLUSTRATIVE placeholder, Q6(c)). A `note` is kept as an erasable safeguarding staff note (file header, STAFF NOTES). Idempotent with the `Idempotency-Key` header. Recorded in StatusHistory; the provider and the household are notified (communications module). Staff, in the market named by `X-Market` (400 without the header): `support.manage-meet-and-greets` and `support.view-safeguarding`.
+         * @description Arranges a meet-and-greet of a provider with the household of a booking request or a scheduling agreement (exactly one; 400 with both or neither), in person or by video (Design §4.2 step 3, §12.4). The household, service and category come from that record, never from the body (Q5). Refused with 422: `context_unknown` (no such request or agreement in the market, or one that is closed), `meet_and_greet_not_required` (the service's requirement set has no MEET_AND_GREET), `provider_unknown`, `provider_not_cleared` (the provider fails the provider record's eligibility or a PROVIDER_CHECK or TRAINING_MODULE item of the service, so an unvetted or untrained provider never meets the household; the reasons are the clearance's, withheld as it withholds them; an ILLUSTRATIVE placeholder, Q6(b)), `in_past`, `ends_before_start`, `in_person_required` (the first meet-and-greet for a placement in a category of `inPersonFirstPlacementCategoryCodes`, Q6(d)). 409 `safeguarding-state-conflict` when the provider already has an open or an approved, in-date meet-and-greet with this household in this category. After a REVOKED one, needs `support.approve-safeguarding` (403 otherwise; ILLUSTRATIVE placeholder, Q6(c)). A `note` is kept as an erasable safeguarding staff note (file header, STAFF NOTES). Idempotent with the `Idempotency-Key` header. Recorded in StatusHistory; the provider and the household are notified (communications module). Staff, in the market named by `X-Market` (400 without the header): `support.manage-meet-and-greets` and `support.view-safeguarding`.
          */
         post: operations["scheduleAdminMeetAndGreet"];
         delete?: never;
@@ -7352,7 +7352,7 @@ export interface paths {
         };
         /**
          * List accesses to sensitive household details (staff)
-         * @description The access log of sensitive household details (file header, ACCESS LOG; Design §12.2: "every access is logged"), newest first: who saw which household's child or elderly details, when, in which record and sections, and why (the purpose of the operation). It never holds the details themselves. Filters are IDs, codes and times only: the household (`customerId`), the accessor (`accessorId`, a staff user or a provider), a record (`recordType`, with `recordId` optional), the purpose and the outcome, between `from` and `to` (instants; default the last 31 days up to now; at most 366 days, 422 `range_too_long` otherwise; `to` before `from` is 422 `ends_before_start`). Each read is recorded in the AuditLog (`support.access-log.viewed`, with the filters). INCOMPLETE UNTIL BOOKING MOVES TO THE RECORDER (file header, ACCESS LOG): booking's reads of `child_or_elderly` answers are recorded today only in the AuditLog (`booking.safeguarding-details.viewed`), not here, so until booking records through `SensitiveDetailsAccessRecorder` this log does not show a household's whole history; Admin says so beside the list. Staff, in the market named by `X-Market` (400 without the header): `support.view-access-log`.
+         * @description The access log of sensitive household details (file header, ACCESS LOG; Design §12.2: "every access is logged"), newest first: who saw which household's child or elderly details, when, in which record and sections, and why (the purpose of the operation). It never holds the details themselves. Filters are IDs, codes and times only: the household (`customerId`), the accessor (`accessorId`, a staff user or a provider), a record (`recordType`, with `recordId` optional), the purpose and the outcome, between `from` and `to` (instants; default the last 31 days up to now; at most 366 days, 422 `range_too_long` otherwise; `to` before `from` is 422 `ends_before_start`). Each read is recorded in the AuditLog (`support.access-log.viewed`, with the filters). Booking's reads from before P1.S1-1 are only in the AuditLog (`booking.safeguarding-details.viewed`; file header, ACCESS LOG). Staff, in the market named by `X-Market` (400 without the header): `support.view-access-log`.
          */
         get: operations["listAdminSensitiveDetailsAccessLog"];
         put?: never;
@@ -14452,7 +14452,7 @@ export interface components {
             status: components["schemas"]["StaffingSlotStatus"];
         };
         /**
-         * @description Why a slot needs staff, derived from the current records and cleared when the condition ends or the slot is staffed again (file header, ESCALATION AND THE QUEUE). LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED: the slot is open after its last offer. PROVIDER_WITHDREW: open after the provider withdrew or was offboarded. PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE: the ACCEPTED provider's situation changed (Q7, Q16). HOLD_CONVERSION_FAILED: a booking hold could not become an offer (Q10). OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED: an enhanced-tier override. REPLACEMENT_DECLINED: a replacement offer was declined or expired; the current provider stays. OCCURRENCE_RETIMED: a plan change moved the visit and its pending offers were cancelled. AGREEMENT_NOT_ACTIVE: the agreement is unpaid or paused, so no offer can be made or accepted (Q18). AGREEMENT_ENDED: the agreement was cancelled or completed while a provider is still committed to a kept occurrence (Q18). EXTENSION_NOT_COVERED: an approved extension lengthened the visit, but an ACCEPTED provider's commitment could not be lengthened, because it would overlap their next block (file header, OCCURRENCE CHANGES, Q11). EXTENSION_OVER_WORK_LIMIT: the commitment was lengthened to the extended visit, and the provider is now over the day or week work limit (Q5, Q11). AUTOMATIC_RUN_HANDED_OVER: the occurrence's automatic run handed the job to staff and this slot is still not FILLED (file header, AUTOMATIC ASSIGNMENT).
+         * @description Why a slot needs staff, derived from the current records and cleared when the condition ends or the slot is staffed again (file header, ESCALATION AND THE QUEUE). LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED: the slot is open after its last offer. PROVIDER_WITHDREW: open after the provider withdrew or was offboarded. PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE: the ACCEPTED provider's situation changed (Q7, Q16); PROVIDER_NOT_ELIGIBLE also shows on a slot left open by a revoked meet-and-greet (end reason SAFEGUARDING_REVOKED). HOLD_CONVERSION_FAILED: a booking hold could not become an offer (Q10). OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED: an enhanced-tier override. REPLACEMENT_DECLINED: a replacement offer was declined or expired; the current provider stays. OCCURRENCE_RETIMED: a plan change moved the visit and its pending offers were cancelled. AGREEMENT_NOT_ACTIVE: the agreement is unpaid or paused, so no offer can be made or accepted (Q18). AGREEMENT_ENDED: the agreement was cancelled or completed while a provider is still committed to a kept occurrence (Q18). EXTENSION_NOT_COVERED: an approved extension lengthened the visit, but an ACCEPTED provider's commitment could not be lengthened, because it would overlap their next block (file header, OCCURRENCE CHANGES, Q11). EXTENSION_OVER_WORK_LIMIT: the commitment was lengthened to the extended visit, and the provider is now over the day or week work limit (Q5, Q11). AUTOMATIC_RUN_HANDED_OVER: the occurrence's automatic run handed the job to staff and this slot is still not FILLED (file header, AUTOMATIC ASSIGNMENT).
          * @enum {string}
          */
         StaffingAttention: "LAST_OFFER_DECLINED" | "LAST_OFFER_EXPIRED" | "PROVIDER_WITHDREW" | "PROVIDER_NOT_ELIGIBLE" | "PROVIDER_SUSPENDED" | "PROVIDER_ON_LEAVE" | "PROVIDER_UNAVAILABLE" | "HOLD_CONVERSION_FAILED" | "OVERRIDE_APPROVAL_PENDING" | "OVERRIDE_APPROVAL_REJECTED" | "REPLACEMENT_DECLINED" | "OCCURRENCE_RETIMED" | "AGREEMENT_NOT_ACTIVE" | "AGREEMENT_ENDED" | "EXTENSION_NOT_COVERED" | "EXTENSION_OVER_WORK_LIMIT" | "AUTOMATIC_RUN_HANDED_OVER";
@@ -14553,10 +14553,10 @@ export interface components {
          */
         AssignmentStatus: "CANDIDATE_IDENTIFIED" | "OFFERED" | "AWAITING_RESPONSE" | "ACCEPTED" | "DECLINED" | "EXPIRED" | "CANCELLED" | "RELEASED";
         /**
-         * @description Why an assignment reached a final status. DECLINED: PROVIDER_DECLINED. EXPIRED: RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED. CANCELLED: WITHDRAWN_BY_STAFF, OCCURRENCE_ENDED, OCCURRENCE_RETIMED (a plan change moved the visit), AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED, SLOT_REMOVED. RELEASED: RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, PROVIDER_OFFBOARDED.
+         * @description Why an assignment reached a final status. DECLINED: PROVIDER_DECLINED. EXPIRED: RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED. CANCELLED: WITHDRAWN_BY_STAFF, OCCURRENCE_ENDED, OCCURRENCE_RETIMED (a plan change moved the visit), AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED, SLOT_REMOVED, SAFEGUARDING_REVOKED. RELEASED: RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, PROVIDER_OFFBOARDED, SAFEGUARDING_REVOKED. SAFEGUARDING_REVOKED: the officer revoked the provider's meet-and-greet with the household, and the provider's pending work and accepted work of visits that have not begun with that household ended [system]; the visits stay, for staff to staff again (support.yaml Q9, P1.S1-1; OPEN-QUESTION).
          * @enum {string}
          */
-        AssignmentEndReason: "PROVIDER_DECLINED" | "RESPONSE_WINDOW_PASSED" | "CANDIDATE_HOLD_LAPSED" | "NO_RESPONSE_RECORDED" | "WITHDRAWN_BY_STAFF" | "RELEASED_BY_STAFF" | "PROVIDER_WITHDREW" | "REPLACED" | "OCCURRENCE_ENDED" | "OCCURRENCE_RETIMED" | "AGREEMENT_ENDED" | "PROVIDER_NOT_ELIGIBLE" | "PROVIDER_SUSPENDED" | "PROVIDER_OFFBOARDED" | "SLOT_REMOVED";
+        AssignmentEndReason: "PROVIDER_DECLINED" | "RESPONSE_WINDOW_PASSED" | "CANDIDATE_HOLD_LAPSED" | "NO_RESPONSE_RECORDED" | "WITHDRAWN_BY_STAFF" | "RELEASED_BY_STAFF" | "PROVIDER_WITHDREW" | "REPLACED" | "OCCURRENCE_ENDED" | "OCCURRENCE_RETIMED" | "AGREEMENT_ENDED" | "PROVIDER_NOT_ELIGIBLE" | "PROVIDER_SUSPENDED" | "PROVIDER_OFFBOARDED" | "SLOT_REMOVED" | "SAFEGUARDING_REVOKED";
         AdminAssignmentSummary: {
             /** Format: uuid */
             assignmentId: string;
@@ -15157,10 +15157,10 @@ export interface components {
             scoreComponents: components["schemas"]["CandidateScoreComponent"][];
         };
         /**
-         * @description A mandatory requirement the provider fails: never overridable (file header, CANDIDATE SEARCH; Q5, Q16). HOUSEHOLD_BLOCK covers both a customer's "do not send again" and an upheld unsafe-household flag, and never says which.
+         * @description A mandatory requirement the provider fails: never overridable (file header, CANDIDATE SEARCH; Q5, Q16). HOUSEHOLD_BLOCK covers both a customer's "do not send again" and an upheld unsafe-household flag, and never says which. MEET_AND_GREET_NOT_RECORDED: no approved meet-and-greet with the household in the service's category (support.yaml). SAFEGUARDING_REQUIREMENT_NOT_MET: another safeguarding requirement of the service is not met (a police clearance or health check not satisfied or due for re-verification, the safeguarding training module not completed, or the clearance could not be checked), never which (support.yaml CLEARANCE; P1.S1).
          * @enum {string}
          */
-        CandidateBlockerCode: "PROVIDER_NOT_ELIGIBLE" | "TIME_CONFLICT" | "ON_LEAVE" | "WORK_LIMIT" | "HOUSEHOLD_BLOCK" | "MEET_AND_GREET_NOT_RECORDED" | "ALREADY_ON_OCCURRENCE";
+        CandidateBlockerCode: "PROVIDER_NOT_ELIGIBLE" | "TIME_CONFLICT" | "ON_LEAVE" | "WORK_LIMIT" | "HOUSEHOLD_BLOCK" | "MEET_AND_GREET_NOT_RECORDED" | "ALREADY_ON_OCCURRENCE" | "SAFEGUARDING_REQUIREMENT_NOT_MET";
         AdminCandidateBlocker: {
             code: components["schemas"]["CandidateBlockerCode"];
             /** @description For PROVIDER_NOT_ELIGIBLE, the provider module's reasons (withheld as provider Q25 says). */
@@ -18523,44 +18523,27 @@ export interface components {
          * @example police-clearance
          */
         SafeguardingRequirementCode: string;
+        /**
+         * @description PROVIDER_CHECK: a provider-module check (`providerStage`) satisfied, optionally recorded within `reverifyAfterMonths`. TRAINING_MODULE: a COMPLETED completion of `trainingModuleCode`, optionally within `reverifyAfterMonths`. MEET_AND_GREET: an APPROVED, in-date meet-and-greet with the household in the service's category. FIRST_VISIT_REVIEW: the first visits get a supervisor review (not a condition for assignment).
+         * @enum {string}
+         */
+        SafeguardingRequirementKind: "PROVIDER_CHECK" | "TRAINING_MODULE" | "MEET_AND_GREET" | "FIRST_VISIT_REVIEW";
         /** @description Re-verification interval (Q3): the item is met only when what it rests on was recorded (the check's outcome, the completion, the approval) within this many months. Absent: no interval here (a check still lapses when the provider module says so). */
         ReverifyAfterMonths: number;
-        ProviderCheckRequirement: {
+        /** @description One requirement item (file header, SAFEGUARDING REQUIREMENTS). The kind is a mechanism the module checks; what it checks (a stage, a training module) is configuration. Which of the optional properties an item has follows from its kind: PROVIDER_CHECK has `providerStage`, TRAINING_MODULE has `trainingModuleCode`, FIRST_VISIT_REVIEW has `reviewedVisitCount` and `reviewDueHoursAfterVisit`; PROVIDER_CHECK, TRAINING_MODULE and MEET_AND_GREET may have `reverifyAfterMonths`. (One schema rather than one per kind, so that the implemented API can be compared with it; P1.S1-1.) */
+        SafeguardingRequirement: {
             code: components["schemas"]["SafeguardingRequirementCode"];
-            /** @constant */
-            kind: "PROVIDER_CHECK";
-            providerStage: components["schemas"]["RecordableStage"];
+            kind: components["schemas"]["SafeguardingRequirementKind"];
+            /** @description PROVIDER_CHECK: the provider-module check that must be satisfied, a RecordableStage (provider.yaml), for example POLICE_CLEARANCE or HEALTH_CHECK. */
+            providerStage?: string;
+            trainingModuleCode?: components["schemas"]["TrainingModuleCode"];
             reverifyAfterMonths?: components["schemas"]["ReverifyAfterMonths"];
+            /** @description FIRST_VISIT_REVIEW: how many first visits of a provider with a household in the category get a review (Q7). */
+            reviewedVisitCount?: number;
+            /** @description FIRST_VISIT_REVIEW: hours after the visit's end by which the review is due (Q7). */
+            reviewDueHoursAfterVisit?: number;
             illustrative: boolean;
         };
-        TrainingModuleRequirement: {
-            code: components["schemas"]["SafeguardingRequirementCode"];
-            /** @constant */
-            kind: "TRAINING_MODULE";
-            /** @description The training module that must be completed (training.yaml TrainingModuleCode). The safeguarding module of Design §3.2 and §12.4 (Q4). */
-            trainingModuleCode: components["schemas"]["TrainingModuleCode"];
-            reverifyAfterMonths?: components["schemas"]["ReverifyAfterMonths"];
-            illustrative: boolean;
-        };
-        MeetAndGreetRequirement: {
-            code: components["schemas"]["SafeguardingRequirementCode"];
-            /** @constant */
-            kind: "MEET_AND_GREET";
-            reverifyAfterMonths?: components["schemas"]["ReverifyAfterMonths"];
-            illustrative: boolean;
-        };
-        FirstVisitReviewRequirement: {
-            code: components["schemas"]["SafeguardingRequirementCode"];
-            /** @constant */
-            kind: "FIRST_VISIT_REVIEW";
-            /** @description How many first visits of a provider with a household in the category get a review (Q7). */
-            reviewedVisitCount: number;
-            /** @description Hours after the visit's end by which the review is due (Q7). */
-            reviewDueHoursAfterVisit: number;
-            illustrative: boolean;
-        };
-        /** @description One requirement item (file header, SAFEGUARDING REQUIREMENTS). The kind is a mechanism the module checks; what it checks (a stage, a training module) is configuration. */
-        SafeguardingRequirement: components["schemas"]["ProviderCheckRequirement"] | components["schemas"]["TrainingModuleRequirement"] | components["schemas"]["MeetAndGreetRequirement"] | components["schemas"]["FirstVisitReviewRequirement"];
         /** @description The requirement items of a set; each `code` once. */
         SafeguardingRequirementList: components["schemas"]["SafeguardingRequirement"][];
         /** @description The safeguarding requirement set of one risk tier in the market (Q2). */
@@ -18586,12 +18569,9 @@ export interface components {
             accessLogRetentionMonths?: number;
             /** @description True while the retention is a placeholder, not confirmed for the market. */
             accessLogRetentionIllustrative: boolean;
+            /** @description The service categories whose FIRST meet-and-greet of a provider with a household for a PLACEMENT must be in person (owner decision on Q6, 2026-12-31; ILLUSTRATIVE, seeded [childcare]), and only an APPROVED in-person one clears a provider for such a placement (owner decision 2027-01-01); video counts for every other category and for visits that are not placements. "First" means the provider has no APPROVED or EXPIRED in-person meet-and-greet with the household in the category, whatever visit it was held for, so one after a revocation is in person too. Added by P1.S1. */
+            inPersonFirstPlacementCategoryCodes: components["schemas"]["Code"][];
         };
-        /**
-         * @description PROVIDER_CHECK: a provider-module check (`providerStage`) satisfied, optionally recorded within `reverifyAfterMonths`. TRAINING_MODULE: a COMPLETED completion of `trainingModuleCode`, optionally within `reverifyAfterMonths`. MEET_AND_GREET: an APPROVED, in-date meet-and-greet with the household in the service's category. FIRST_VISIT_REVIEW: the first visits get a supervisor review (not a condition for assignment).
-         * @enum {string}
-         */
-        SafeguardingRequirementKind: "PROVIDER_CHECK" | "TRAINING_MODULE" | "MEET_AND_GREET" | "FIRST_VISIT_REVIEW";
         /**
          * @description MET; NOT_MET (with `reason`); NOT_EVALUATED: a MEET_AND_GREET item without a household given (HOUSEHOLD_NOT_GIVEN), which never counts as met.
          * @enum {string}
@@ -18736,7 +18716,7 @@ export interface components {
             requestId?: string;
             /** Format: uuid */
             agreementId?: string;
-        } & (unknown | unknown);
+        };
         /** @description Internal, never shown to the provider or the household. Kept as an erasable safeguarding staff note of the record, never in its history, the AuditLog or the access log, which record only that a note was given. Never logged. Never health details, ID numbers or contact details; keep it to what the record needs. */
         SafeguardingNoteInput: string;
         MeetAndGreetScheduleInput: {
@@ -18774,10 +18754,10 @@ export interface components {
             conductedBy: string;
             recorded: components["schemas"]["SafeguardingStaffAction"];
         };
-        /** @description The safeguarding officer's latest decision on the record. */
-        SafeguardingDecision: {
+        /** @description The safeguarding officer's decision on a meet-and-greet. */
+        MeetAndGreetDecision: {
             /** @enum {string} */
-            decision: "APPROVE" | "REJECT" | "RETURN" | "ESCALATE";
+            decision: "APPROVE" | "REJECT";
             decided: components["schemas"]["SafeguardingStaffAction"];
         };
         /**
@@ -18806,11 +18786,6 @@ export interface components {
             reasonCode: components["schemas"]["MeetAndGreetRevocationReason"];
             revoked: components["schemas"]["SafeguardingStaffAction"];
         };
-        /**
-         * @description Why the system cancelled a PENDING review. OCCURRENCE_ENDED: the occurrence ended without the visit (CANCELLED, SKIPPED, RESCHEDULED, MISSED, NO_ACCESS). ASSIGNMENT_ENDED: the provider's assignment was cancelled or released before the visit started.
-         * @enum {string}
-         */
-        FirstVisitReviewCancellationReason: "OCCURRENCE_ENDED" | "ASSIGNMENT_ENDED";
         /** @description One row of the record's StatusHistory, as staff see it (codes only, never free text). */
         SafeguardingStatusChange: {
             /** @description The previous status (a MeetAndGreetStatus or FirstVisitReviewStatus); absent for the creation. */
@@ -18821,10 +18796,8 @@ export interface components {
             actorType: "STAFF" | "SYSTEM";
             /** Format: uuid */
             staffId?: string;
-            /** @description The transition's reason code, never free text: a MeetAndGreetCancellationReason or a MeetAndGreetRevocationReason (meet-and-greets), or a FirstVisitReviewCancellationReason (first-visit reviews). Absent on every other transition (creation, rescheduling, outcomes, findings and decisions carry no reason code). */
-            reasonCode?: components["schemas"]["MeetAndGreetCancellationReason"] | components["schemas"]["MeetAndGreetRevocationReason"] | components["schemas"]["FirstVisitReviewCancellationReason"];
-            /** @description Whether a staff note was given with it (the note itself is in `notes`). */
-            noteRecorded?: boolean;
+            /** @description The transition's reason code, never free text: a MeetAndGreetCancellationReason or a MeetAndGreetRevocationReason (meet-and-greets), or a FirstVisitReviewCancellationReason (first-visit reviews). Absent on every other transition (creation, rescheduling, outcomes, findings and decisions carry no reason code). Whether a staff note was given with a change shows in `notes` (its `kind`), for callers who may see them. */
+            reasonCode?: string;
             /** Format: date-time */
             at: string;
         };
@@ -18866,7 +18839,7 @@ export interface components {
             scheduledEnd: string;
             scheduled: components["schemas"]["SafeguardingStaffAction"];
             outcome?: components["schemas"]["MeetAndGreetOutcome"];
-            decision?: components["schemas"]["SafeguardingDecision"];
+            decision?: components["schemas"]["MeetAndGreetDecision"];
             cancellation?: components["schemas"]["MeetAndGreetCancellation"];
             revocation?: components["schemas"]["MeetAndGreetRevocation"];
             /**
@@ -18988,6 +18961,12 @@ export interface components {
              */
             performedBy: string;
             recorded: components["schemas"]["SafeguardingStaffAction"];
+        };
+        /** @description The safeguarding officer's latest decision on the record. */
+        SafeguardingDecision: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT" | "RETURN" | "ESCALATE";
+            decided: components["schemas"]["SafeguardingStaffAction"];
         };
         /** @description A first-visit review as staff see it. `notes` only from `getAdminFirstVisitReview`, for staff with `support.view-safeguarding-notes` (each such response is in the access log); other responses leave it out, and `getAdminFirstVisitReview` then lists SAFEGUARDING_NOTES in `withheld`. `finding` is the latest one; a returned review keeps earlier findings in its history. */
         AdminFirstVisitReview: {
@@ -22373,6 +22352,25 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description 503, problem type `urn:home-service:problem:access-log-unavailable`: the response would show sensitive household details, and the access could not be recorded, so nothing is shown (fail closed; file header, ACCESS LOG). Nothing was changed; retry later. Other modules' operations that show such details reference this response (Follow-ups). */
+        AccessLogUnavailable: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "urn:home-service:problem:access-log-unavailable",
+                 *       "title": "Access log unavailable",
+                 *       "status": 503,
+                 *       "detail": "The access could not be recorded, so the details are not shown. Retry later.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description 409, as the BookingConflict response, or `urn:home-service:problem:provider-hold-conflict`: the provisionally allocated provider's time is already held for other work (Design §8.6); choose another provider or TO_BE_ASSIGNED. */
         OfferConflict: {
             headers: {
@@ -22669,23 +22667,14 @@ export interface components {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
             };
         };
-        /** @description 503, problem type `urn:home-service:problem:candidate-search-busy`: the step re-checks the provider for the slot on the server (blockers, flags, rank and time), which takes a turn among the candidate searches the server runs at once, and it did not get one within a short wait. Nothing was changed, and nothing was counted against the search rate limit. An Idempotency-Key does not keep this answer: retry with the same key after `Retry-After` seconds. */
-        AssignmentStepBusy: {
+        /** @description 503, with one of two problem types. `urn:home-service:problem:candidate-search-busy` (as AssignmentStepBusy): the re-check of the provider got no turn; nothing was changed, and the Idempotency-Key does not keep this answer; retry with the same key after `Retry-After` seconds. `urn:home-service:problem:access-log-unavailable` (support.yaml AccessLogUnavailable): the offer WAS accepted, but the job it answers with holds the released details of an enhanced-tier visit, whose read could not be recorded in the access log, so nothing is shown (fail closed). The acceptance is kept: retry with the same Idempotency-Key, which answers with the job once the read can be recorded. */
+        JobAcceptanceUnavailable: {
             headers: {
                 "X-Correlation-Id": components["headers"]["CorrelationId"];
                 "Retry-After": components["headers"]["RetryAfter"];
                 [name: string]: unknown;
             };
             content: {
-                /**
-                 * @example {
-                 *       "type": "urn:home-service:problem:candidate-search-busy",
-                 *       "title": "Service Unavailable",
-                 *       "status": 503,
-                 *       "detail": "Too many candidate searches are running. Try again shortly.",
-                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
-                 *     }
-                 */
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
@@ -22717,6 +22706,26 @@ export interface components {
             };
             content: {
                 "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+            };
+        };
+        /** @description 503, problem type `urn:home-service:problem:candidate-search-busy`: the step re-checks the provider for the slot on the server (blockers, flags, rank and time), which takes a turn among the candidate searches the server runs at once, and it did not get one within a short wait. Nothing was changed, and nothing was counted against the search rate limit. An Idempotency-Key does not keep this answer: retry with the same key after `Retry-After` seconds. */
+        AssignmentStepBusy: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                "Retry-After": components["headers"]["RetryAfter"];
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "type": "urn:home-service:problem:candidate-search-busy",
+                 *       "title": "Service Unavailable",
+                 *       "status": 503,
+                 *       "detail": "Too many candidate searches are running. Try again shortly.",
+                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
+                 *     }
+                 */
+                "application/problem+json": components["schemas"]["Problem"];
             };
         };
         /** @description 429: this staff user ran more than `candidateSearchesPerStaffPerHour` candidate searches (Q12). Try again after `Retry-After` seconds. */
@@ -23388,7 +23397,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["QuizAttemptOpenProblem"] | components["schemas"]["QuizRetakeNotAllowedProblem"] | components["schemas"]["Problem"];
             };
         };
-        /** @description 422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors`): for example `provider_not_cleared`, `meet_and_greet_not_required`, `context_unknown`, `provider_unknown`, `service_unknown`, `customer_unknown`, `in_past`, `in_future`, `too_early`, `before_visit`, `ends_before_start`, `range_too_long` or `invalid`. Or `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without `errors`). */
+        /** @description 422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors`): for example `provider_not_cleared`, `meet_and_greet_not_required`, `context_unknown`, `provider_unknown`, `service_unknown`, `customer_unknown`, `in_past`, `in_future`, `too_early`, `before_visit`, `ends_before_start`, `range_too_long`, `in_person_required` (at `/mode`: the first meet-and-greet for a placement in a category of `inPersonFirstPlacementCategoryCodes` is in person) or `invalid`. Or `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without `errors`). */
         SafeguardingInvalidInput: {
             headers: {
                 "X-Correlation-Id": components["headers"]["CorrelationId"];
@@ -23405,25 +23414,6 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
-                "application/problem+json": components["schemas"]["Problem"];
-            };
-        };
-        /** @description 503, problem type `urn:home-service:problem:access-log-unavailable`: the response would show sensitive household details, and the access could not be recorded, so nothing is shown (fail closed; file header, ACCESS LOG). Nothing was changed; retry later. Other modules' operations that show such details reference this response (Follow-ups). */
-        AccessLogUnavailable: {
-            headers: {
-                "X-Correlation-Id": components["headers"]["CorrelationId"];
-                [name: string]: unknown;
-            };
-            content: {
-                /**
-                 * @example {
-                 *       "type": "urn:home-service:problem:access-log-unavailable",
-                 *       "title": "Access log unavailable",
-                 *       "status": 503,
-                 *       "detail": "The access could not be recorded, so the details are not shown. Retry later.",
-                 *       "correlationId": "0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e"
-                 *     }
-                 */
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
@@ -28247,6 +28237,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     updateAdminRequest: {
@@ -28285,6 +28276,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["BookingConflict"];
             422: components["responses"]["InvalidInput"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     submitRequestOnBehalf: {
@@ -28328,6 +28320,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["BookingConflict"];
             422: components["responses"]["InvalidInput"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     startRequestReview: {
@@ -28370,6 +28363,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["BookingConflict"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     requestClarification: {
@@ -28413,6 +28407,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["BookingConflict"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     declineRequest: {
@@ -28456,6 +28451,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["BookingConflict"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     withdrawRequestOnBehalf: {
@@ -28499,6 +28495,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["BookingConflict"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     listAdminRequestOffers: {
@@ -28531,6 +28528,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     createOffer: {
@@ -28569,6 +28567,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["BookingConflict"];
             422: components["responses"]["InvalidInput"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     getAdminOffer: {
@@ -28601,6 +28600,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     updateOfferDraft: {
@@ -28639,6 +28639,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["BookingConflict"];
             422: components["responses"]["InvalidInput"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     reviseOffer: {
@@ -28683,6 +28684,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["BookingConflict"];
             422: components["responses"]["InvalidInput"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     sendOffer: {
@@ -28727,6 +28729,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["OfferConflict"];
             422: components["responses"]["InvalidInput"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     withdrawOffer: {
@@ -28772,6 +28775,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["BookingConflict"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     listMyBusinessRequests: {
@@ -33476,7 +33480,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["JobOfferConflict"];
             422: components["responses"]["ProviderActionInvalidInput"];
-            503: components["responses"]["AssignmentStepBusy"];
+            503: components["responses"]["JobAcceptanceUnavailable"];
         };
     };
     declineMyJobOffer: {
@@ -33567,6 +33571,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     getMyJob: {
@@ -33600,6 +33605,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["AccessLogUnavailable"];
         };
     };
     withdrawFromMyJob: {

@@ -30,7 +30,9 @@ import com.homeservice.api.assignment.persistence.StaffingQueries;
 import com.homeservice.api.assignment.persistence.TimeBlockQueries;
 import com.homeservice.api.assignment.persistence.TimeBlockQueries.BlockRow;
 import com.homeservice.api.scheduling.agreement.AgreedServiceView;
+import com.homeservice.api.scheduling.agreement.AgreementKind;
 import com.homeservice.api.scheduling.agreement.AgreementService;
+import com.homeservice.api.scheduling.agreement.AgreementView;
 import com.homeservice.api.scheduling.agreement.AgreementStatus;
 import com.homeservice.api.scheduling.agreement.OccurrenceView;
 import com.homeservice.api.shared.id.UuidV7;
@@ -97,12 +99,14 @@ class AssignmentReactions {
 
 	private final LeadStatus lead;
 
+	private final SafeguardingGate safeguarding;
+
 	private final TransactionTemplate transaction;
 
 	AssignmentReactions(AssignmentService service, AssignmentQueries assignments, StaffingQueries staffing,
 			TimeBlockQueries blocks, ProviderTime time, ProviderStandings standings, AgreementService agreements,
 			Timers timers, LockWaits lockWaits, ApplicationEventPublisher events, LeadStatus lead,
-			PlatformTransactionManager transactionManager) {
+			SafeguardingGate safeguarding, PlatformTransactionManager transactionManager) {
 		this.service = service;
 		this.assignments = assignments;
 		this.staffing = staffing;
@@ -114,6 +118,7 @@ class AssignmentReactions {
 		this.lockWaits = lockWaits;
 		this.events = events;
 		this.lead = lead;
+		this.safeguarding = safeguarding;
 		this.transaction = new TransactionTemplate(transactionManager);
 	}
 
@@ -177,6 +182,68 @@ class AssignmentReactions {
 			}
 		}
 		end(endings, now);
+	}
+
+	// ---- Safeguarding ----
+
+	/**
+	 * A meet-and-greet of the provider with the household was revoked (support.yaml Q9): every piece of
+	 * the provider's work with that household whose visit still needs the safeguarding clearance and
+	 * for which the provider is no longer cleared ({@link SafeguardingGate}) ends. Pending work is
+	 * CANCELLED and ACCEPTED work of occurrences that have not begun is RELEASED [system,
+	 * SAFEGUARDING_REVOKED]; the visits stay, unstaffed, for staff to staff again. Work of occurrences
+	 * that have begun stays, flagged PROVIDER_NOT_ELIGIBLE with its details withheld. Decided on the
+	 * records as they are now, so a later approval with the household leaves new work alone, and work
+	 * with the household in another category that is covered by its own approval stays. Work with the
+	 * household that was already uncleared for another reason (another category's approval lapsed)
+	 * ends here too, with the reason SAFEGUARDING_REVOKED.
+	 * <p>
+	 * A step's in-transaction recheck ({@link CandidateSearch#safeguardingNow}) reads the
+	 * meet-and-greet without a lock, so a step that read it just before the revocation committed can
+	 * still accept in the milliseconds before this reaction reads the assignments; the staffing flag
+	 * (PROVIDER_NOT_ELIGIBLE) and the withheld details still apply to such work until staff act.
+	 * <p>
+	 * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/122): ACCEPTED work of a visit
+	 * already EN_ROUTE (begun) is not released; the provider stays, flagged. Should it be released
+	 * too?
+	 * <p>
+	 * Owner decisions 2027-01-01 (support.yaml Q9; https://github.com/zekariass/home-service/pull/122):
+	 * a revocation releases accepted work (built here); a lapse by time is treated like a revocation,
+	 * decided 2027-01-01: yes, built in P1.S1-2 with the lapse timers.
+	 */
+	void safeguardingRevoked(UUID providerId, UUID customerId) {
+		inBoundedTransaction(() -> {
+			Instant now = this.time.now();
+			List<String> held = Stream.of(AssignmentStatus.values())
+				.filter(AssignmentStatus::holdsSlot)
+				.map(AssignmentStatus::name)
+				.toList();
+			Map<UUID, OccurrenceView> occurrences = new HashMap<>();
+			Map<String, String> currentTiers = this.safeguarding.currentTiers();
+			List<Ending> endings = new ArrayList<>();
+			for (AssignmentRow row : this.assignments.forProvider(providerId, held)) {
+				OccurrenceView occurrence = occurrences.computeIfAbsent(row.occurrenceId(), this.agreements::occurrence);
+				AgreementView agreement = this.agreements.get(occurrence.agreementId());
+				if (!occurrence.status().isOpen() || !customerId.equals(agreement.recipientCustomerId())) {
+					continue;
+				}
+				Optional<AgreedServiceView> service = this.agreements.agreedService(occurrence.agreementId());
+				if (service.isPresent() && (!this.safeguarding.applies(service.get().serviceCode(),
+						service.get().riskTierCode(), currentTiers)
+						|| this.safeguarding.cleared(service.get().serviceCode(), service.get().riskTierCode(),
+								customerId, agreement.kind() == AgreementKind.PLACEMENT, providerId))) {
+					continue;
+				}
+				AssignmentStatus current = AssignmentStatus.valueOf(row.status());
+				if (current.pending()) {
+					endings.add(new Ending(row, AssignmentEvent.CANCEL, AssignmentEndReason.SAFEGUARDING_REVOKED));
+				}
+				else if (current == AssignmentStatus.ACCEPTED && AssignmentService.withdrawable(occurrence, now)) {
+					endings.add(new Ending(row, AssignmentEvent.RELEASE, AssignmentEndReason.SAFEGUARDING_REVOKED));
+				}
+			}
+			end(endings, now);
+		});
 	}
 
 	// ---- Occurrence and agreement changes ----
