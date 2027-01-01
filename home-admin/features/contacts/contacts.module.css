@@ -1,0 +1,219 @@
+/* The contact panel, timeline and communication log (P1.G1-2), after "Admin / Booking record /
+ * Contact panel and timeline / 1440": the Timeline item (node 12:356) and Contact log entry
+ * (node 17:1002) components. Every value is a design token (packages/design-tokens). */
+
+/* Status timeline (300 px) | communication log | contact panel (300 px), 20 px apart. */
+.panelRow {
+  display: flex;
+  gap: var(--space-20);
+  align-items: flex-start;
+}
+
+.timelineCard,
+.contactCard {
+  flex-shrink: 0;
+  width: 300px;
+  padding: var(--space-20);
+}
+
+.logColumn {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-width: 0;
+}
+
+/* Timeline item: a 24 px rail (marker and line) beside the event. */
+.timeline {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.timelineItem {
+  display: flex;
+  gap: var(--space-12);
+  align-items: stretch;
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  align-items: center;
+  width: var(--size-icon-lg);
+}
+
+.marker {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-icon-lg);
+  height: var(--size-icon-lg);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-brand);
+}
+
+.line {
+  flex: 1 1 0;
+  width: 2px;
+  background: var(--color-border-brand);
+}
+
+.timelineItem:last-child .line {
+  background: var(--color-border-default);
+}
+
+.event {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-bottom: var(--space-20);
+  overflow-wrap: anywhere;
+}
+
+.reasonGiven {
+  display: inline-flex;
+  gap: var(--space-4);
+  align-items: center;
+  color: var(--color-text-secondary);
+}
+
+/* Contact log entry: a 36 px channel circle beside the entry's body. */
+.entries {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry {
+  display: flex;
+  gap: var(--space-12);
+  align-items: flex-start;
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+}
+
+.channel {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--space-32) + var(--space-4));
+  height: calc(var(--space-32) + var(--space-4));
+  border-radius: var(--radius-full);
+  background: var(--color-bg-brand-subtle);
+}
+
+.entryBody {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.entryTop {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.summary {
+  color: var(--color-text-primary);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.nextAction {
+  color: var(--color-text-brand);
+}
+
+/* "Log a contact": the design's text button with the plus icon, opening the form. */
+.logDetails {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.logSummary {
+  display: flex;
+  gap: var(--space-8);
+  align-items: center;
+  justify-content: center;
+  min-height: var(--size-touch-min);
+  color: var(--color-text-brand);
+  cursor: pointer;
+  list-style: none;
+}
+
+.logSummary::-webkit-details-marker {
+  display: none;
+}
+
+.logDetails[open] > .logSummary {
+  justify-content: flex-start;
+}
+
+.choiceGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice {
+  display: flex;
+  gap: var(--space-8);
+  align-items: center;
+  min-height: var(--space-32);
+}
+
+/* My follow-up tasks: one card per task. */
+.tasks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.taskHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.taskOverdue {
+  border-color: var(--color-border-danger);
+}
+
+@media (max-width: 1200px) {
+  .panelRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .timelineCard,
+  .contactCard {
+    width: 100%;
+  }
+}

@@ -2,3 +2,4 @@
 {"id":"catalogue","href":"/catalogue","permission":"catalogue.view-services"}
 {"id":"requests","href":"/requests","permission":"booking.view-requests"}
 {"id":"market-setup","href":"/market-setup","permission":null}
+{"id":"follow-up-tasks","href":"/follow-up-tasks","permission":"communications.view-contacts"}
