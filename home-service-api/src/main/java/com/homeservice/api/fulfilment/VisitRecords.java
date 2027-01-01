@@ -60,18 +60,25 @@ class VisitRecords {
 
 	private final VisitAlerts alerts;
 
+	private final NoAccessReports noAccess;
+
+	private final VisitTeams teams;
+
 	private final VisitSettings settings;
 
 	private final Timers timers;
 
 	VisitRecords(VisitRepository visits, CheckInRepository checkIns, AgreementService agreements, CheckInCodes codes,
-			VisitSteps steps, VisitAlerts alerts, VisitSettings settings, Timers timers) {
+			VisitSteps steps, VisitAlerts alerts, NoAccessReports noAccess, VisitTeams teams, VisitSettings settings,
+			Timers timers) {
 		this.visits = visits;
 		this.checkIns = checkIns;
 		this.agreements = agreements;
 		this.codes = codes;
 		this.steps = steps;
 		this.alerts = alerts;
+		this.noAccess = noAccess;
+		this.teams = teams;
 		this.settings = settings;
 		this.timers = timers;
 	}
@@ -105,14 +112,31 @@ class VisitRecords {
 		this.timers.cancel(TimerTarget.of(FulfilmentRecords.VISIT, occurrenceId), LATE_CHECK_IN_ACTION);
 		this.visits.lockByOccurrenceId(occurrenceId).ifPresent(visit -> {
 			this.steps.bump(visit);
-			this.alerts.resolveAllBySystem(visit, VisitAlertOutcome.OCCURRENCE_CLOSED, SOURCE, this.steps.now());
+			Instant now = this.steps.now();
+			// A PENDING no-access report is withdrawn first, so its alert says why it ended.
+			this.noAccess.withdrawLater(visit, SOURCE, now).run();
+			this.alerts.resolveAllBySystem(visit, VisitAlertOutcome.OCCURRENCE_CLOSED, SOURCE, now);
 		});
 	}
 
-	/** The occurrence or its team changed outside fulfilment: a cached visit is stale. */
+	/**
+	 * The occurrence or its team changed outside fulfilment: a cached visit is stale, and a PENDING
+	 * no-access report of a provider who is no longer the lead (released or replaced) is withdrawn.
+	 */
 	@Transactional(propagation = Propagation.MANDATORY)
 	void touch(UUID occurrenceId) {
-		this.visits.lockByOccurrenceId(occurrenceId).ifPresent(this.steps::bump);
+		this.visits.lockByOccurrenceId(occurrenceId).ifPresent(visit -> {
+			this.steps.bump(visit);
+			this.noAccess.pending(visit).ifPresent(report -> {
+				boolean stillLead = this.teams.team(occurrenceId)
+					.lead()
+					.filter(lead -> lead.providerId().equals(report.getProviderId()))
+					.isPresent();
+				if (!stillLead) {
+					this.noAccess.withdrawLater(visit, SOURCE, this.steps.now()).run();
+				}
+			});
+		});
 	}
 
 	/**

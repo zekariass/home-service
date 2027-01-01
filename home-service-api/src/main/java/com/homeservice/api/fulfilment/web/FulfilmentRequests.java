@@ -13,12 +13,18 @@ import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.homeservice.api.fulfilment.CheckInMethod;
 import com.homeservice.api.fulfilment.GpsFallbackReason;
+import com.homeservice.api.fulfilment.NoAccessDecision;
+import com.homeservice.api.fulfilment.NoAccessReason;
 import com.homeservice.api.fulfilment.ProviderCheckIn;
+import com.homeservice.api.fulfilment.RatingAspect;
+import com.homeservice.api.fulfilment.RatingModeration;
+import com.homeservice.api.fulfilment.RatingModerationReason;
 import com.homeservice.api.fulfilment.StaffConfirmationChannel;
 import com.homeservice.api.fulfilment.StaffProgressEvent;
 import com.homeservice.api.fulfilment.VisitAlertOutcome;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -232,6 +238,105 @@ final class FulfilmentRequests {
 	/** Contract schema {@code AdminVisitProgressInput}. */
 	record AdminVisitProgressInput(@NotNull @Min(0) Long lockVersion, @NotNull StaffProgressEvent event,
 			@NotNull Instant occurredAt, @NotNull @Size(min = 1, max = 500) String note) {
+
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
+	}
+
+	/** Contract schema {@code MyNoAccessReportInput}. The fix and the note are never shown. */
+	record NoAccessReportInput(@NotNull NoAccessReason reason, @Nullable @Valid GpsFixInput location,
+			@Nullable @Size(max = 500) String note, @Nullable Instant recordedAt) {
+
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
+		ProviderCheckIn.@Nullable GpsFix fix() {
+			return (this.location != null) ? this.location.toFix() : null;
+		}
+
+		@Override
+		public String toString() {
+			return "NoAccessReportInput[reason=" + this.reason + ", <hidden>]";
+		}
+
+	}
+
+	/** Contract schema {@code AdminNoAccessDecisionInput}. The note is never shown. */
+	record AdminNoAccessDecisionInput(@NotNull @Min(0) Long lockVersion, @NotNull NoAccessDecision decision,
+			@NotNull @Size(min = 1, max = 500) String note) {
+
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
+		@Override
+		public String toString() {
+			return "AdminNoAccessDecisionInput[decision=" + this.decision + ", <hidden>]";
+		}
+
+	}
+
+	/** Contract schema {@code CustomerRatingInput}. The feedback is never shown. */
+	record CustomerRatingInput(@NotNull @Min(1) @Max(5) Integer overall,
+			@Nullable @Size(max = 10) List<@NotNull @Valid AspectScoreInput> aspects,
+			@Nullable @Size(max = 1000) String feedback) {
+
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
+		/** The aspect scores; identical items are a 400 (uniqueItems), a repeated code a 422. */
+		List<RatingAspect> scores() {
+			List<AspectScoreInput> listed = (this.aspects != null) ? this.aspects : List.of();
+			if (new HashSet<>(listed).size() != listed.size()) {
+				throw new InvalidFulfilmentRequestException();
+			}
+			return listed.stream().map(aspect -> new RatingAspect(aspect.code(), aspect.score())).toList();
+		}
+
+		@Override
+		public String toString() {
+			return "CustomerRatingInput[<hidden>]";
+		}
+
+	}
+
+	/** Contract schema {@code RatingAspectScore}. */
+	record AspectScoreInput(@NotNull @Pattern(regexp = "^[a-z][a-z0-9_-]{0,39}$") String code,
+			@NotNull @Min(1) @Max(5) Integer score) {
+
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
+	}
+
+	/** Contract schema {@code AdminRatingModerationInput}. The note is never shown. */
+	record AdminRatingModerationInput(@NotNull @Min(0) Long lockVersion, @NotNull RatingModeration action,
+			@NotNull RatingModerationReason reason, @Nullable @Size(max = 500) String note) {
+
+		@JsonAnySetter
+		void unknown(String name, @Nullable Object value) {
+			refuseUnknown();
+		}
+
+		@Override
+		public String toString() {
+			return "AdminRatingModerationInput[action=" + this.action + ", reason=" + this.reason + ", <hidden>]";
+		}
+
+	}
+
+	/** Contract schema {@code CompletionPhotoConsentInput}. */
+	record PhotoConsentInput(@NotNull Boolean granted) {
 
 		@JsonAnySetter
 		void unknown(String name, @Nullable Object value) {

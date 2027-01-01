@@ -39,6 +39,8 @@ class FulfilmentCallers {
 
 	static final Permission VIEW_RATINGS = Permission.of("fulfilment.view-ratings");
 
+	static final Permission MODERATE_RATINGS = Permission.of("fulfilment.moderate-ratings");
+
 	/** The contract's Idempotency-Key pattern. */
 	private static final Pattern IDEMPOTENCY_KEY = Pattern.compile("^[A-Za-z0-9-]{16,64}$");
 

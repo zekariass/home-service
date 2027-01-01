@@ -31,6 +31,7 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * | IN_PROGRESS                   | COMPLETE        | completion-evidence-accepted| COMPLETED          | PROVIDER, STAFF |
  * | PROVIDER_CONFIRMED, EN_ROUTE  | MARK_MISSED     | missed-window-open          | MISSED             | STAFF           |
  * | ARRIVED, IN_PROGRESS          | REJECT_CHECK_IN |                             | MISSED             | STAFF           |
+ * | PROVIDER_CONFIRMED, EN_ROUTE  | CONFIRM_NO_ACCESS | no-access-report-pending  | NO_ACCESS          | STAFF           |
  * </pre>
  * OPEN-QUESTION (P1.E0-C, Q2; https://github.com/zekariass/home-service/pull/46): these rows are the
  * contract's proposals (a check-in straight from PROVIDER_CONFIRMED, MISSED only by staff, a rejected
@@ -58,6 +59,10 @@ final class OccurrenceLifecycle {
 
 	static final Guard<Context> MISSED_WINDOW_OPEN = Guard.of("missed-window-open",
 			context -> context.facts().windowOpen());
+
+	/** Fulfilment holds the lead's PENDING no-access report (P1.E1b; fulfilment's fact). */
+	static final Guard<Context> NO_ACCESS_REPORT_PENDING = Guard.of("no-access-report-pending",
+			context -> context.facts().noAccessReportPending());
 
 	static final TransitionTable<OccurrenceStatus, OccurrenceEvent, Context> TABLE = TransitionTable
 		.builder("scheduling.occurrence", OccurrenceStatus.class, OccurrenceEvent.class, Context.class)
@@ -115,6 +120,14 @@ final class OccurrenceLifecycle {
 		.add()
 		.transition(OccurrenceStatus.IN_PROGRESS, OccurrenceEvent.REJECT_CHECK_IN, OccurrenceStatus.MISSED)
 		.allowedActors(STAFF)
+		.add()
+		.transition(OccurrenceStatus.PROVIDER_CONFIRMED, OccurrenceEvent.CONFIRM_NO_ACCESS, OccurrenceStatus.NO_ACCESS)
+		.allowedActors(STAFF)
+		.guard(NO_ACCESS_REPORT_PENDING)
+		.add()
+		.transition(OccurrenceStatus.EN_ROUTE, OccurrenceEvent.CONFIRM_NO_ACCESS, OccurrenceStatus.NO_ACCESS)
+		.allowedActors(STAFF)
+		.guard(NO_ACCESS_REPORT_PENDING)
 		.add()
 		.build();
 

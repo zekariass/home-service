@@ -69,6 +69,9 @@ public class VisitEntity extends MarketScopedEntity {
 	@Column(name = "note_for_customer", length = 500)
 	private @Nullable String noteForCustomer;
 
+	@Column(name = "customer_confirmed_at")
+	private @Nullable Instant customerConfirmedAt;
+
 	/** For JPA. */
 	protected VisitEntity() {
 		this.occurrenceId = new UUID(0, 0);
@@ -191,6 +194,17 @@ public class VisitEntity extends MarketScopedEntity {
 		this.completedRecordedAt = recordedAt;
 		this.completedByStaffId = staffId;
 		this.noteForCustomer = noteForCustomer;
+	}
+
+	public @Nullable Instant getCustomerConfirmedAt() {
+		return this.customerConfirmedAt;
+	}
+
+	/** Records the recipient's completion confirmation, once (Q10); it changes no status. */
+	public void confirmByCustomer(Instant at) {
+		if (this.customerConfirmedAt == null) {
+			this.customerConfirmedAt = Objects.requireNonNull(at, "at");
+		}
 	}
 
 	@Override

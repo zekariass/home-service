@@ -4,6 +4,9 @@ import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
 
 import com.homeservice.api.assignment.OccurrenceTeamChanged;
+import com.homeservice.api.scheduling.agreement.ChangeRequestKind;
+import com.homeservice.api.scheduling.agreement.ChangeRequestStatus;
+import com.homeservice.api.scheduling.agreement.ChangeRequestStatusChanged;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatusChanged;
 import com.homeservice.api.shared.events.ProcessedEvents;
@@ -21,13 +24,18 @@ class VisitListeners {
 
 	static final String TEAM_CONSUMER = "fulfilment.occurrence-team";
 
+	static final String LATE_CANCELLATION_CONSUMER = "fulfilment.late-cancellation";
+
 	private final ProcessedEvents processed;
 
 	private final VisitRecords records;
 
-	VisitListeners(ProcessedEvents processed, VisitRecords records) {
+	private final LateCancellations lateCancellations;
+
+	VisitListeners(ProcessedEvents processed, VisitRecords records, LateCancellations lateCancellations) {
 		this.processed = processed;
 		this.records = records;
+		this.lateCancellations = lateCancellations;
 	}
 
 	@ApplicationModuleListener
@@ -51,6 +59,20 @@ class VisitListeners {
 	@ApplicationModuleListener
 	void on(OccurrenceTeamChanged event) {
 		this.processed.processOnce(TEAM_CONSUMER, event, () -> this.records.touch(event.occurrenceId()));
+	}
+
+	/**
+	 * An applied skip or reschedule: its fee invoice and the provider's share ({@link LateCancellations}).
+	 * Every other change request is ignored before anything is read.
+	 */
+	@ApplicationModuleListener
+	void on(ChangeRequestStatusChanged event) {
+		if (event.to() != ChangeRequestStatus.APPLIED
+				|| (event.kind() != ChangeRequestKind.SKIP && event.kind() != ChangeRequestKind.RESCHEDULE)) {
+			return;
+		}
+		this.processed.processOnce(LATE_CANCELLATION_CONSUMER, event,
+				() -> this.lateCancellations.record(event.changeRequestId()));
 	}
 
 }

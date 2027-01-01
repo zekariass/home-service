@@ -32,7 +32,13 @@ public enum VisitDayEvent {
 	MARK_MISSED(OccurrenceEvent.MARK_MISSED),
 
 	/** ARRIVED or IN_PROGRESS to MISSED [staff]: a GPS check-in rejected by operations. */
-	REJECT_CHECK_IN(OccurrenceEvent.REJECT_CHECK_IN);
+	REJECT_CHECK_IN(OccurrenceEvent.REJECT_CHECK_IN),
+
+	/**
+	 * PROVIDER_CONFIRMED or EN_ROUTE to NO_ACCESS [staff]: confirming the lead's PENDING no-access
+	 * report; guard: the report is pending ({@link VisitDayFacts#noAccessReportPending()}).
+	 */
+	CONFIRM_NO_ACCESS(OccurrenceEvent.CONFIRM_NO_ACCESS);
 
 	private final OccurrenceEvent event;
 

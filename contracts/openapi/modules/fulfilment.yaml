@@ -6,11 +6,19 @@
 # getMyProviderVisit, departForMyVisit, checkInToMyVisit, startMyVisit, completeMyVisit,
 # getAdminVisit, recordAdminVisitCheckIn, decideAdminCheckInVerification, listAdminVisitGpsFixes,
 # recordAdminVisitProgress, markAdminVisitMissed, acknowledgeAdminVisitAlert and
-# resolveAdminVisitAlert. Every other operation is `x-implementation: planned` until the task that
-# owns it implements it and removes the marker: P1.E1b (ratings, no-access reports, completion
-# photos and consent, the customer's and provider's visit lists), P1.E2 (the live board), P1.V1
-# (extensions, tips, guarantee claims) or P1.X1 (family updates). P1.E2 (live board in Admin) and
-# P1.K2 (visit day in the provider app) build against the mock server meanwhile.
+# resolveAdminVisitAlert. P1.E1b implemented the no-access reports (reportMyVisitNoAccess,
+# decideAdminNoAccessReport), ratings and feedback (createMyVisitRating, getMyVisitRating,
+# listAdminRatings, moderateAdminRating, getMyProviderRatingSummary), the customer's visit, photo
+# consent and completion confirmation (getMyVisit, setMyCompletionPhotoConsent,
+# getMyVisitCompletion, confirmMyVisitCompletion), the provider's day (listMyProviderVisits), and
+# the late-cancellation fee and share (LATE CANCELLATION below). Every other operation is
+# `x-implementation: planned` until the task that owns it implements it and removes the marker:
+# listMyVisits (it needs scheduling's published read of a customer's occurrences, CUSTOMER VISIT
+# LIST), createMyCompletionPhotoUpload and listAdminCompletionPhotos (they need a P0.16 access
+# policy that lets the recipient and staff download a COMPLETION_PHOTO; P0.16's policy is
+# owner-only), P1.E2 (the live board), P1.V1 (extensions, tips, guarantee claims) or P1.X1 (family
+# updates). P1.E2 (live board in Admin) and P1.K2 (visit day in the provider app) build against the
+# mock server meanwhile.
 # Written against main before P0.29 merged, as P1.A0-C and P1.B0-C were.
 #
 # MODULE OWNERSHIP (decision proposed by P1.E0-C, for the owner to confirm in review)
@@ -344,18 +352,35 @@
 #
 # LATE CANCELLATION, LATE SKIP AND NO ACCESS (Design §7.5: "when a customer cancels or denies
 # access late, the provider receives a configured share of their pay"; §10.7; Plan P1.E1).
-# - A late cancellation or late skip is NOT fulfilment's. On main, the customer's skip or
-#   reschedule is a scheduling change request (ChangeRequestKind SKIP, RESCHEDULE; there is no
-#   CANCEL kind). Scheduling evaluates the agreement's CANCELLATION policy version once, when the
-#   change is requested, and stores the charge and the tier (P0.22: "evaluate once"); billing
-#   invoices the stored charge from scheduling's event (P0.26). Posting the provider's
-#   late-cancellation share when the stored tier is `providerCompensated` is future work of the
-#   ledger and payouts tasks (the pay book of P0.24, earnings in P1.F); no task on main does it
-#   yet. Cancelling a one-time order ends its agreement, and on main no charge is evaluated for
-#   that: only SKIP and RESCHEDULE change requests are priced (ChangeRequestService), so a late
+# - A late skip or late reschedule: the customer's skip or reschedule is a scheduling change
+#   request (ChangeRequestKind SKIP, RESCHEDULE; there is no CANCEL kind). Scheduling evaluates the
+#   agreement's CANCELLATION policy version once, when the change is requested, and stores the
+#   charge, its outcome (FREE, FEE) and whether the provider is compensated (P0.22: "evaluate
+#   once"). Fulfilment (P1.E1b) listens for the request's APPLIED status change and, exactly once
+#   per change request (a row keyed by it, in the transaction that does the work):
+#   - for a FEE outcome with a positive stored charge, issues the customer's fee invoice through
+#     billing's published InvoiceService (one LATE_CANCELLATION_FEE line, the stored amount);
+#   - when the stored tier is `providerCompensated`, records each owed provider's share through the
+#     pay rules: the assignment's pay-book version evaluated with outcome LATE_CANCELLED, posted as
+#     an earning with the pay result's source key (the ledger's own idempotency). Owed are the
+#     assignments ACCEPTED, or released because the occurrence ended or was retimed, lead first.
+#     A pay book without a share rule, a zero share, a skill or certification level that cannot be
+#     worked out, or an unusable pay-book version pays nothing and records why; the fee invoice
+#     still issues. Fulfilment never computes or guesses an amount. Owed are the assignments
+#     ACCEPTED, and those released because the occurrence ended or was retimed at or after the
+#     change request was decided (a release by staff, a replacement or an earlier change is not).
+#   - When billing refuses the fee (for example a market without an invoice number series) or the
+#     ledger refuses a share (for example a net pay after withholding that is not positive), the
+#     refusal is recorded with its reason, the rest is settled, and operations are alerted once
+#     (the counter `homeservice.fulfilment.late-cancellations.unsettled` and an error log with IDs
+#     only); it is never retried. A staff-visible finance alert for it needs a new VisitAlertKind,
+#     a breaking change to this contract (Follow-ups).
+#   OPEN-QUESTION (P1.E1b, Q8): whether helpers of a team are owed a share, whether the share waits
+#   until the fee is paid, and the skill and level the pay used (assignment does not store them).
+#   Cancelling a one-time order ends its agreement, and on main no charge is evaluated for that:
+#   only SKIP and RESCHEDULE change requests are priced (ChangeRequestService), so a late
 #   cancellation of a one-time order has no fee or share path yet. That is scheduling's open
-#   question, not P1.E1's (Follow-ups). Fulfilment evaluates no policy, issues no invoice and
-#   posts no share for any of these, and this contract shows none of those charges.
+#   question (Follow-ups). This contract shows none of those charges.
 # - A customer who denies access or is absent is NO_ACCESS, a visit-day exception that is
 #   fulfilment's, and explicitly "not a cancellation under this policy" (scheduling's PolicyKind
 #   CANCELLATION). No policy kind or pay rule for it exists yet.
@@ -1105,7 +1130,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     get:
       operationId: getMyVisit
-      x-implementation: planned
       tags: [fulfilment]
       summary: "Get a visit's progress (customer)"
       description: >-
@@ -1202,7 +1226,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     put:
       operationId: setMyCompletionPhotoConsent
-      x-implementation: planned
       tags: [fulfilment]
       summary: Allow or refuse completion photos for a visit (customer)
       description: >-
@@ -1259,7 +1282,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     get:
       operationId: getMyVisitCompletion
-      x-implementation: planned
       tags: [fulfilment]
       summary: "Get a completed visit's completion report (customer)"
       description: >-
@@ -1305,7 +1327,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     post:
       operationId: confirmMyVisitCompletion
-      x-implementation: planned
       tags: [fulfilment]
       summary: Confirm that a visit was completed (customer)
       description: >-
@@ -1350,7 +1371,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     get:
       operationId: getMyVisitRating
-      x-implementation: planned
       tags: [fulfilment]
       summary: "Get the customer's own rating of a visit"
       description: >-
@@ -1385,7 +1405,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     post:
       operationId: createMyVisitRating
-      x-implementation: planned
       tags: [fulfilment]
       summary: Rate a completed visit (customer)
       description: >-
@@ -1441,7 +1460,6 @@ paths:
   /api/v1/provider/visits:
     get:
       operationId: listMyProviderVisits
-      x-implementation: planned
       tags: [fulfilment]
       summary: "List the signed-in provider's visits on a day"
       description: >-
@@ -1816,7 +1834,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     post:
       operationId: reportMyVisitNoAccess
-      x-implementation: planned
       tags: [fulfilment]
       summary: Report that the provider cannot get in
       description: >-
@@ -1878,7 +1895,6 @@ paths:
   /api/v1/provider/rating-summary:
     get:
       operationId: getMyProviderRatingSummary
-      x-implementation: planned
       tags: [fulfilment]
       summary: "Get the signed-in provider's rating summary (aggregate only)"
       description: >-
@@ -2265,9 +2281,10 @@ paths:
       description: >-
         PROVIDER_CONFIRMED or EN_ROUTE to MISSED (Design §8.5: provider no-show), once
         `lateCheckInAlertMinutes` after `startsAt` have passed and there is no check-in (409
-        `check-in-window` before; 409 `fulfilment-state-conflict` in any other state; Q2).
-        Resolves the visit's open LATE_CHECK_IN alert with outcome MARKED_MISSED and deletes any
-        uploads. MISSED is final: a replacement is a new occurrence with its own link to this one
+        `check-in-window` before; 409 `fulfilment-state-conflict` in any other state, and while
+        the lead's no-access report is PENDING, which staff decide first with
+        `decideAdminNoAccessReport`; Q2, Q8). Resolves the visit's open LATE_CHECK_IN alert with
+        outcome MARKED_MISSED and deletes any uploads. MISSED is final: a replacement is a new occurrence with its own link to this one
         (proposed `replacementForOccurrenceId`, not scheduling's `replacesOccurrenceId`, which
         means a reschedule; Q2), created by scheduling and assigned by assignment, not a
         transition here. Recorded in the AuditLog. Staff:
@@ -2313,7 +2330,6 @@ paths:
       - $ref: '#/components/parameters/OccurrenceId'
     post:
       operationId: decideAdminNoAccessReport
-      x-implementation: planned
       tags: [fulfilment]
       summary: "Confirm or reject a provider's no-access report (staff)"
       description: >-
@@ -2508,7 +2524,6 @@ paths:
   /api/v1/admin/ratings:
     get:
       operationId: listAdminRatings
-      x-implementation: planned
       tags: [fulfilment]
       summary: List ratings, for moderation and quality follow-up (staff)
       description: >-
@@ -2565,7 +2580,6 @@ paths:
       - $ref: '#/components/parameters/RatingId'
     post:
       operationId: moderateAdminRating
-      x-implementation: planned
       tags: [fulfilment]
       summary: Hide or restore a rating (staff)
       description: >-

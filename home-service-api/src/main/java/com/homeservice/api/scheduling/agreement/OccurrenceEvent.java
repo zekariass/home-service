@@ -35,6 +35,9 @@ enum OccurrenceEvent {
 	MARK_MISSED,
 
 	/** Visit day: staff rejected a GPS check-in of a visit under way (fulfilment). */
-	REJECT_CHECK_IN
+	REJECT_CHECK_IN,
+
+	/** Visit day: staff confirmed the lead's no-access report (fulfilment, P1.E1b). */
+	CONFIRM_NO_ACCESS
 
 }

@@ -57,6 +57,9 @@ public final class FulfilmentTestData {
 
 	public static final ZoneId ADDIS_ABABA = ZoneId.of("Africa/Addis_Ababa");
 
+	/** Assignment's status-history record type (its AssignmentLifecycle.RECORD_TYPE). */
+	private static final String ASSIGNMENT = "assignment.assignment";
+
 	static final Actor STAFF = Actor.staff("01a2b000-0000-7000-8000-0000000e1a01");
 
 	private static final AtomicInteger SEQUENCE = new AtomicInteger((int) (System.nanoTime() % 1_000_000));
@@ -115,13 +118,39 @@ public final class FulfilmentTestData {
 	/** As above, with the booking request's recipient as stored JSON (null: the payer). */
 	public UUID occurrence(UUID payerCustomerId, UUID recipientCustomerId, @Nullable String requestRecipient,
 			Instant startsAt, Duration length) {
-		UUID offerId = UuidV7.next();
-		bookingRequest(offerId, payerCustomerId, requestRecipient);
+		return occurrence(payerCustomerId, recipientCustomerId, requestRecipient, startsAt, length,
+				"test-" + UuidV7.next());
+	}
+
+	/** As above, with the agreement's policies taken from {@code policyKey} (published by the test). */
+	public UUID occurrence(UUID payerCustomerId, UUID recipientCustomerId, @Nullable String requestRecipient,
+			Instant startsAt, Duration length, String policyKey) {
 		LocalDate date = startsAt.atZone(ADDIS_ABABA).toLocalDate();
 		LocalTime start = startsAt.atZone(ADDIS_ABABA).toLocalTime();
-		NewAgreement order = new NewAgreement(offerId, 1, AgreementKind.ONE_TIME_ORDER, payerCustomerId,
-				recipientCustomerId, null, "test-" + UuidV7.next(), ADDIS_ABABA,
-				new ScheduleRule.OneTime(date, start, length), Money.of("1250.00", "ETB"), null,
+		return occurrence(payerCustomerId, recipientCustomerId, requestRecipient, AgreementKind.ONE_TIME_ORDER,
+				new ScheduleRule.OneTime(date, start, length), policyKey);
+	}
+
+	/**
+	 * The first occurrence of an ACTIVE weekly plan for one week from {@code startsAt}'s date (one
+	 * visit), whose visits a customer can skip, with the agreement's policies from {@code policyKey}.
+	 */
+	public UUID planOccurrence(UUID payerCustomerId, Instant startsAt, Duration length, String policyKey) {
+		LocalDate date = startsAt.atZone(ADDIS_ABABA).toLocalDate();
+		LocalTime start = startsAt.atZone(ADDIS_ABABA).toLocalTime();
+		return occurrence(payerCustomerId, payerCustomerId, null, AgreementKind.RECURRING_PLAN,
+				new ScheduleRule.Weekly(date, date.plusDays(6), java.util.EnumSet.of(date.getDayOfWeek()), start, length,
+						1),
+				policyKey);
+	}
+
+	private UUID occurrence(UUID payerCustomerId, UUID recipientCustomerId, @Nullable String requestRecipient,
+			AgreementKind kind, ScheduleRule schedule, String policyKey) {
+		UUID offerId = UuidV7.next();
+		bookingRequest(offerId, payerCustomerId, requestRecipient);
+		NewAgreement order = new NewAgreement(offerId, 1, kind, payerCustomerId,
+				recipientCustomerId, null, policyKey, ADDIS_ABABA,
+				schedule, Money.of("1250.00", "ETB"), null,
 				new NewServiceLocation(fakeAddress(), BOLE), new NewJobDetails("house-cleaning", "deep", null, null));
 		AgreementView agreement = MarketScope.call(ETHIOPIA,
 				() -> this.agreements.createFromAcceptedOffer(order, STAFF, "test"));
@@ -160,6 +189,15 @@ public final class FulfilmentTestData {
 
 	/** Writes the occurrence's staffing: an ACCEPTED LEAD and an ACCEPTED HELPER per helper provider. */
 	public Team team(UUID occurrenceId, UUID leadProviderId, UUID... helperProviderIds) {
+		return team(occurrenceId, "ledger.pay-book/test/1", "0".repeat(64), null, leadProviderId, helperProviderIds);
+	}
+
+	/**
+	 * As {@link #team(UUID, UUID, UUID...)}, with the pay-book version every assignment stored (as
+	 * assignment does when it makes one) and the slots' skill.
+	 */
+	public Team team(UUID occurrenceId, String payBookRef, String payBookHash, @Nullable String skillCode,
+			UUID leadProviderId, UUID... helperProviderIds) {
 		Timestamp now = Timestamp.from(this.clock.instant());
 		UUID agreementId = MarketScope.call(ETHIOPIA, () -> this.agreements.occurrence(occurrenceId)).agreementId();
 		this.jdbc.sql("""
@@ -170,23 +208,27 @@ public final class FulfilmentTestData {
 			.param("agreement", agreementId)
 			.param("now", now)
 			.update();
-		UUID lead = assignment(occurrenceId, leadProviderId, "LEAD", 0, now);
+		UUID lead = assignment(occurrenceId, leadProviderId, "LEAD", 0, now, payBookRef, payBookHash, skillCode);
 		List<UUID> helpers = new ArrayList<>();
 		for (int i = 0; i < helperProviderIds.length; i++) {
-			helpers.add(assignment(occurrenceId, helperProviderIds[i], "HELPER", i + 1, now));
+			helpers.add(assignment(occurrenceId, helperProviderIds[i], "HELPER", i + 1, now, payBookRef, payBookHash,
+					skillCode));
 		}
 		return new Team(occurrenceId, lead, leadProviderId, helpers, List.of(helperProviderIds));
 	}
 
-	private UUID assignment(UUID occurrenceId, UUID providerId, String role, int position, Timestamp now) {
+	private UUID assignment(UUID occurrenceId, UUID providerId, String role, int position, Timestamp now,
+			String payBookRef, String payBookHash, @Nullable String skillCode) {
 		UUID slot = UuidV7.next();
 		this.jdbc.sql("""
-				insert into assignment_staffing_slots (id, market_id, occurrence_id, role, position, created_at, updated_at)
-				values (:id, :market, :occurrence, :role, :position, :now, :now)""")
+				insert into assignment_staffing_slots (id, market_id, occurrence_id, role, skill_code, position, created_at,
+				    updated_at)
+				values (:id, :market, :occurrence, :role, :skill, :position, :now, :now)""")
 			.param("id", slot)
 			.param("market", ETHIOPIA)
 			.param("occurrence", occurrenceId)
 			.param("role", role)
+			.param("skill", skillCode)
 			.param("position", position)
 			.param("now", now)
 			.update();
@@ -196,17 +238,29 @@ public final class FulfilmentTestData {
 				    sms_requested, pay_total_amount, pay_total_currency, pay_public_holiday, pay_book_ref, pay_book_hash,
 				    pay_evaluated_at, version, created_at, updated_at)
 				values (:id, :market, :occurrence, :slot, :provider, :role, 'ACCEPTED', 'RECORD_ACCEPTANCE', false,
-				    200, 'ETB', false, 'ledger.pay-book/test/1', :hash, :now, 0, :now, :now)""")
+				    200, 'ETB', false, :payBookRef, :hash, :now, 0, :now, :now)""")
 			.param("id", id)
 			.param("market", ETHIOPIA)
 			.param("occurrence", occurrenceId)
 			.param("slot", slot)
 			.param("provider", providerId)
 			.param("role", role)
-			.param("hash", "0".repeat(64))
+			.param("payBookRef", payBookRef)
+			.param("hash", payBookHash)
 			.param("now", now)
 			.update();
+		assignmentHistory(id, null, "ACCEPTED", now.toInstant());
 		return id;
+	}
+
+	/**
+	 * Records an assignment's status change in its history (test setup only), as assignment's own
+	 * service does, so that assignment's listeners can continue the history of these rows.
+	 */
+	private void assignmentHistory(UUID assignmentId, @Nullable String from, String to, Instant at) {
+		MarketScope.run(ETHIOPIA,
+				() -> this.transactions.executeWithoutResult(tx -> this.history.recordTransition(new StatusChange(
+						ASSIGNMENT, assignmentId, ETHIOPIA, from, to, "TEST_SETUP", STAFF, "test", "test setup", at))));
 	}
 
 	/**
@@ -216,6 +270,68 @@ public final class FulfilmentTestData {
 	public void confirm(UUID occurrenceId) {
 		status(occurrenceId, OccurrenceStatus.PROVIDER_CONFIRMED);
 		MarketScope.run(ETHIOPIA, () -> this.transactions.executeWithoutResult(tx -> this.records.open(occurrenceId)));
+	}
+
+	/**
+	 * Completes a confirmed occurrence at {@code at} (test setup only): COMPLETED, its history
+	 * continued, and the visit's completion time.
+	 */
+	public void complete(UUID occurrenceId, Instant at) {
+		status(occurrenceId, OccurrenceStatus.COMPLETED);
+		this.jdbc.sql("UPDATE fulfilment_visits SET completed_at = :at, started_at = :at WHERE occurrence_id = :id")
+			.param("at", Timestamp.from(at))
+			.param("id", occurrenceId)
+			.update();
+	}
+
+	/**
+	 * Ends the assignment as RELEASED for {@code endReason} at {@code endedAt}, and puts another
+	 * provider in its slot, ACCEPTED, with the same pay book version (as assignment's replacement does).
+	 */
+	public UUID replace(UUID assignmentId, UUID providerId, String endReason, Instant endedAt) {
+		this.jdbc.sql("""
+				UPDATE assignments SET status = 'RELEASED', end_reason = :reason, ended_at = :endedAt
+				WHERE id = :id AND status = 'ACCEPTED'""")
+			.param("reason", endReason)
+			.param("endedAt", Timestamp.from(endedAt))
+			.param("id", assignmentId)
+			.update();
+		UUID id = UuidV7.next();
+		int inserted = this.jdbc.sql("""
+				insert into assignments (id, market_id, occurrence_id, slot_id, provider_id, role, status, mode,
+				    sms_requested, pay_total_amount, pay_total_currency, pay_public_holiday, pay_book_ref, pay_book_hash,
+				    pay_evaluated_at, replaces_assignment_id, version, created_at, updated_at)
+				select :id, market_id, occurrence_id, slot_id, :provider, role, 'ACCEPTED', 'RECORD_ACCEPTANCE', false,
+				    pay_total_amount, pay_total_currency, pay_public_holiday, pay_book_ref, pay_book_hash, :now, a.id, 0,
+				    :now, :now
+				from assignments a where a.id = :old""")
+			.param("id", id)
+			.param("provider", providerId)
+			.param("now", Timestamp.from(endedAt))
+			.param("old", assignmentId)
+			.update();
+		if (inserted != 1) {
+			throw new IllegalStateException("no assignment " + assignmentId);
+		}
+		assignmentHistory(assignmentId, "ACCEPTED", "RELEASED", endedAt);
+		assignmentHistory(id, null, "ACCEPTED", endedAt);
+		return id;
+	}
+
+	/** Records the assignments as present at the visit (as a check-in listing them does). */
+	public void present(UUID occurrenceId, UUID... assignmentIds) {
+		for (UUID assignmentId : assignmentIds) {
+			this.jdbc.sql("""
+					insert into fulfilment_attendance (id, market_id, visit_id, assignment_id, recorded_at, created_at)
+					select :id, :market, v.id, :assignment, :now, :now from fulfilment_visits v
+					where v.occurrence_id = :occurrence""")
+				.param("id", UuidV7.next())
+				.param("market", ETHIOPIA)
+				.param("assignment", assignmentId)
+				.param("occurrence", occurrenceId)
+				.param("now", Timestamp.from(this.clock.instant()))
+				.update();
+		}
 	}
 
 	/** Puts an occurrence in another status, continuing its history (test setup only). */
@@ -302,7 +418,19 @@ public final class FulfilmentTestData {
 			String visits = "(SELECT id FROM fulfilment_visits WHERE occurrence_id IN (:ids))";
 			this.jdbc.sql("DELETE FROM shared_timer WHERE target_id IN (:ids) OR target_id IN "
 					+ "(SELECT id FROM fulfilment_gps_fixes WHERE visit_id IN " + visits + ")").params(ids).update();
-			for (String table : List.of("fulfilment_attendance", "fulfilment_check_in_attempts", "fulfilment_check_ins",
+			this.jdbc.sql("DELETE FROM shared_timer WHERE target_id IN (SELECT id FROM invoices WHERE agreement_id IN "
+					+ "(SELECT agreement_id FROM occurrences WHERE id IN (:ids)))").params(ids).update();
+			this.jdbc.sql("DELETE FROM fulfilment_late_cancellation_shares WHERE late_cancellation_id IN "
+					+ "(SELECT id FROM fulfilment_late_cancellations WHERE occurrence_id IN (:ids))").params(ids).update();
+			this.jdbc.sql("DELETE FROM fulfilment_late_cancellations WHERE occurrence_id IN (:ids)").params(ids).update();
+			String ratings = "(SELECT id FROM fulfilment_ratings WHERE occurrence_id IN (:ids))";
+			for (String table : List.of("fulfilment_rating_summary_contributors", "fulfilment_rating_aspects",
+					"fulfilment_rating_providers")) {
+				this.jdbc.sql("DELETE FROM " + table + " WHERE rating_id IN " + ratings).params(ids).update();
+			}
+			this.jdbc.sql("DELETE FROM fulfilment_ratings WHERE occurrence_id IN (:ids)").params(ids).update();
+			for (String table : List.of("fulfilment_no_access_reports", "fulfilment_attendance",
+					"fulfilment_check_in_attempts", "fulfilment_check_ins",
 					"fulfilment_gps_fixes", "fulfilment_visit_alerts", "fulfilment_visit_notes")) {
 				this.jdbc.sql("DELETE FROM " + table + " WHERE visit_id IN " + visits).params(ids).update();
 			}
@@ -336,6 +464,16 @@ public final class FulfilmentTestData {
 			this.offerIds.clear();
 		}
 		if (!this.providerIds.isEmpty()) {
+			this.jdbc.sql("DELETE FROM fulfilment_rating_summary_contributors WHERE provider_id IN (:ids)")
+				.param("ids", this.providerIds)
+				.update();
+			this.jdbc.sql("DELETE FROM fulfilment_rating_summaries WHERE provider_id IN (:ids)")
+				.param("ids", this.providerIds)
+				.update();
+			this.jdbc.sql("DELETE FROM shared_timer WHERE action = :action AND target_id IN (:ids)")
+				.param("action", RatingSummaries.ACTION)
+				.param("ids", this.providerIds)
+				.update();
 			this.jdbc.sql("DELETE FROM providers WHERE id IN (:ids)").param("ids", this.providerIds).update();
 		}
 		this.agreementIds.clear();
