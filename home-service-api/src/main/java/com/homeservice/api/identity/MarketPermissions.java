@@ -1,6 +1,7 @@
 package com.homeservice.api.identity;
 
 import java.util.List;
+import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,6 +38,17 @@ public class MarketPermissions {
 			.filter(AuthenticatedUser::isStaff)
 			.map(user -> assignments.holds(user.id(), permission.code()))
 			.orElse(false);
+	}
+
+	/**
+	 * Whether another staff user, named by ID, is active and holds the permission in the current
+	 * market: for example whether a follow-up task may be given to them. False for an unknown ID.
+	 * @throws com.homeservice.api.shared.market.MarketScopeRequiredException if there is no current market
+	 */
+	@Transactional(readOnly = true)
+	public boolean staffUserHas(UUID staffUserId, Permission permission) {
+		MarketScope.require();
+		return this.assignments.holds(staffUserId, permission.code());
 	}
 
 	/** Whether the signed-in user is an active staff user holding some role in the current market. */

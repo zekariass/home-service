@@ -1,9 +1,10 @@
 # Contract of the notifications and communications module: the signed-in customer's notification
 # preferences, and push-device registration for the customer app and the provider app (Design
 # §6.3, §8.4, §11, §15.2, §15.6, §15.8, §16; Plan P1.W0-C, P1.M5). Owned by the communications
-# module. Not implemented yet: every operation is `x-implementation: planned` until P1.M5 (push
-# devices and the Expo push adapter) and the backend task for notification preferences implement
-# them and remove the marker. P1.W1 and P1.M1 to M5 build against the mock server meanwhile.
+# module. The notification-preference and push-device operations are `x-implementation: planned`
+# until P1.M5 (push devices and the Expo push adapter) and the backend task for notification
+# preferences implement them and remove the marker. P1.W1 and P1.M1 to M5 build against the mock
+# server meanwhile. The contact log, follow-up task and timeline operations are implemented (P1.G1-1).
 #
 # WHAT MAIN ALREADY HAS (P0.14). The module exists on main: `NotificationService` (dispatch),
 # `NotificationPreferenceService` and `ChannelPolicy` (preferences and the critical-notice policy),
@@ -151,10 +152,12 @@
 #
 # ==================================================================================================
 # CONTACT LOG, FOLLOW-UP TASKS AND RECORD TIMELINES (Plan P1.G0-C, for P1.G1; Design §8.3, §8.4,
-# §8.5, §9.1, §9.2, §12.2, §15.2, §15.5). P1.G1 implements these operations, and Admin builds
-# against the mock server meanwhile. Every operation here is `x-implementation: planned`, and every
-# call and SPI named below is planned work of P1.G1 unless it says it exists on main. In-app
-# messaging (P1.G6) joins this module later with the same record references (below).
+# §8.5, §9.1, §9.2, §12.2, §15.2, §15.5). P1.G1-1 implements these operations and the
+# `TimelineSource` SPI (communications' base package), with sources in booking, scheduling, billing
+# and assignment, and communications' own check of `provider.provider`. Support's source comes with
+# its cases (P1.G3), and `customer.customer` with the customer module's records: until then those
+# record types have no source and are answered with 404 (fail closed). In-app messaging (P1.G6)
+# joins this module later with the same record references (below).
 #
 # MODULE (proposed by P1.G0-C, for the owner to confirm in review). Design §15.2 gives "contact
 # logging, follow-up tasks" to this module, so the contact log and the tasks are its records. The
@@ -169,7 +172,9 @@
 #     `canView(staffUser, record)`, for the record types the module owns: whether the staff user may
 #     see the record, and, when the record holds sensitive household details (a SAFEGUARDING case,
 #     support.yaml), the household's customer ID, so communications records its reads of that
-#     record's contacts and tasks through the shared `SensitiveDetailsAccessRecorder` (on main);
+#     record's contacts and tasks through the shared `SensitiveDetailsAccessRecorder` (on main;
+#     P1.G1-1's `canView` answers only yes or no, since no source on main holds such details, and
+#     P1.G3 adds the household answer with support's source);
 #     and `relatedRecords(record, limit)`, for any record type: the related records whose status
 #     changes belong on its timeline (an invoice's payments for billing, an occurrence's assignments
 #     for assignment, the cases that name a record for support), newest first, at most `limit`.
@@ -200,9 +205,9 @@
 # rule (for example `booking.view-requests` for a request, `assignment.view-assignments` for an
 # assignment, `billing.view-invoices` for an invoice, `provider.view-providers`,
 # `customer.view-customers`, support's case permissions for a case), is answered with 404, never
-# 403, so its existence is not revealed. Scheduling has no staff view permission for agreements and
-# occurrences yet: this contract proposes `scheduling.view-agreements` for both (Follow-ups:
-# scheduling adds it; until then its source refuses them, fail closed). Other record types may be
+# 403, so its existence is not revealed. Scheduling's agreements, occurrences and change requests
+# need `scheduling.view-agreements`, which P1.G1-1 adds (granted by roles, like every permission; no
+# migration grants it). Other record types may be
 # added; clients tolerate a `recordType` they do not know. SOS alerts are on no timeline
 # (support.yaml, PROVIDER SOS).
 #
@@ -314,6 +319,10 @@
 #
 # RETRIES. `logAdminContact` and `createAdminFollowUpTask` create a record without a natural key, so
 # they carry fulfilment's `Idempotency-Key` header (fulfilment.yaml IdempotencyKey and its rules).
+# The key is kept on the contact or task it created, for the caller and the operation, and a retry
+# is compared with that record's own fields (no fingerprint is needed: nothing is kept that the
+# record does not hold already). A refused request creates nothing and keeps nothing, so its retry is
+# decided afresh; either way a key creates at most one record.
 # Completing and reassigning a task send the `lockVersion` read; a stale one is 409
 # `concurrent-change`. Contacts and tasks publish no event yet.
 #
@@ -543,7 +552,6 @@ paths:
   /api/v1/admin/contacts:
     get:
       operationId: listAdminContacts
-      x-implementation: planned
       tags: [communications]
       summary: "List the contacts logged on a record (staff)"
       description: >-
@@ -583,7 +591,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     post:
       operationId: logAdminContact
-      x-implementation: planned
       tags: [communications]
       summary: "Log a call, message, visit or note on a record (staff)"
       description: >-
@@ -642,7 +649,6 @@ paths:
   /api/v1/admin/follow-up-tasks:
     get:
       operationId: listAdminFollowUpTasks
-      x-implementation: planned
       tags: [communications]
       summary: "List follow-up tasks: mine, a record's, or overdue (staff)"
       description: >-
@@ -689,7 +695,6 @@ paths:
           $ref: '#/components/responses/ContactLogInvalidInput'
     post:
       operationId: createAdminFollowUpTask
-      x-implementation: planned
       tags: [communications]
       summary: "Create a follow-up task on a record (staff)"
       description: >-
@@ -744,7 +749,6 @@ paths:
       - $ref: '#/components/parameters/FollowUpTaskId'
     post:
       operationId: completeAdminFollowUpTask
-      x-implementation: planned
       tags: [communications]
       summary: "Complete a follow-up task (staff)"
       description: >-
@@ -798,7 +802,6 @@ paths:
       - $ref: '#/components/parameters/FollowUpTaskId'
     post:
       operationId: reassignAdminFollowUpTask
-      x-implementation: planned
       tags: [communications]
       summary: "Give an open follow-up task to another owner (staff)"
       description: >-
@@ -850,7 +853,6 @@ paths:
       - $ref: '#/components/parameters/RecordIdPath'
     get:
       operationId: getAdminRecordTimeline
-      x-implementation: planned
       tags: [communications]
       summary: "Get one record's timeline: status, payment, assignment, contact and task events (staff)"
       description: >-
