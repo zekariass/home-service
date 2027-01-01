@@ -260,7 +260,11 @@ final class TrainingFixtures {
 	}
 
 	List<Timer> expiryTimersOf(UUID awardId) {
-		return inEthiopia(() -> this.timers.findByTarget(CertificationExpiry.target(awardId)));
+		// The award's grace timers (Q14) have the same target.
+		return inEthiopia(() -> this.timers.findByTarget(CertificationExpiry.target(awardId)))
+			.stream()
+			.filter(timer -> timer.action().equals(CertificationExpiry.ACTION))
+			.toList();
 	}
 
 	/** Waits up to 30 seconds for an asynchronous listener's effect. */
