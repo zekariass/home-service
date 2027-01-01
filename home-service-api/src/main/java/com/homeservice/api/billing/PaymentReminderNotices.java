@@ -29,7 +29,7 @@ import com.homeservice.api.shared.money.Money;
  * Nothing is sent for an invoice that was settled, voided or written off in the meantime. The texts
  * are each market's notification templates (seeded by billing's market migrations).
  * <p>
- * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/125, open question
+ * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/128, open question
  * 4): the design's "direct link to checkout" is not in the reminder yet. A payment link's URL carries
  * its token ({@code PaymentLinkService.createReminderLink}), and dispatch stores the rendered text
  * until it is sent, so the link waits for a way to pass the URL to the channel at send time only.

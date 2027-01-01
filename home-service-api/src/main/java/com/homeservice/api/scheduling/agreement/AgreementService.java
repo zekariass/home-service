@@ -439,7 +439,7 @@ public class AgreementService {
 	 * schedule, agreement, occurrences). Setting the hold it already has changes nothing. An ended
 	 * agreement is left as it is.
 	 * <p>
-	 * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/125, open questions
+	 * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/128, open questions
 	 * 1 and 2): which visits pause and what happens to the paid visits lost while a plan was on hold
 	 * are business rules the design leaves to "policy". Placeholder: every visit from the overdue
 	 * cycle's first day on pauses; the visits whose time passed stay skipped, with no credit (a

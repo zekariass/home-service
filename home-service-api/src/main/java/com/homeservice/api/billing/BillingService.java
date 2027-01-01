@@ -284,7 +284,7 @@ public class BillingService {
 	 * read, as committed by then; then scheduling locks the agreement and changes its occurrences. The
 	 * issue timer ({@link #issuePeriod}) takes the schedule first too.
 	 * <p>
-	 * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/125, open question
+	 * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/128, open question
 	 * 3): an invoice written off or voided by credit stops holding the plan's visits, like a paid one.
 	 */
 	@Transactional
