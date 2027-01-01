@@ -151,8 +151,7 @@
 # changes; an OPEN period's grows until the period ends. A reversal or tip refund of an earlier
 # period's item appears in the period it is recorded in, with a negative amount. One currency per
 # statement: the market's. P1.F2 adds the period's payouts to it (a line `kind` PAYOUT, PAYOUTS
-# below; not counted in `totals.net`), so clients must tolerate, and skip, a line `kind` they do
-# not know.
+# below, PAY STATEMENT), so clients must tolerate, and skip, a line `kind` they do not know.
 # STABLE PERIODS. `{periodStart}` names a period for good. A change to `payStatementPeriod` applies
 # only to periods that start after the change takes effect; periods already started (OPEN or
 # CLOSED) keep their boundaries, so a CLOSED statement never changes and its `periodStart` always
@@ -241,8 +240,8 @@
 # §8.5, §9.1, §9.2, §10.2, §10.8, §10.10, §13.1, §15.2, §15.5, §15.8, §15.10, §19 items 3 and 4;
 # decisions D1, D6). P1.F2 implements these operations, and Admin and the provider app (P1.K3)
 # build against the mock server meanwhile. Every operation of this section is
-# `x-implementation: planned`. It keeps the earnings part above unchanged, except that the pay
-# statement gains PAYOUT lines.
+# `x-implementation: planned`. It leaves the earnings part above unchanged; the pay statement's
+# PAYOUT lines are specified below and added to its schema by P1.F2 (PAY STATEMENT).
 #
 # WORDS. A PAYOUT METHOD is where a provider wants to be paid: an account (a mobile-money wallet or
 # a bank account) on one of the market's PAYOUT CHANNELS. The channels are the market's `payouts`
@@ -442,12 +441,18 @@
 # records only; customer and staff tokens get 403): the market's payout channels, their payout
 # methods, adding one, and their payouts (their payout items, CANCELLED ones included, newest
 # first). A provider never sees the batch, its maker or checker, or another provider. A FAILED item
-# shows its `failureCode`, never the channel's own message. The pay statement lists each PAID item
-# as a PAYOUT line in the period it was confirmed in (`recordedAt` is `paidAt`), with the amount
-# paid, positive. PAYOUT lines are not part of `totals.net`: a statement's net is what was earned in
-# the period, and a payout pays what was earned before. BALANCES: `inPayout` is the net of the
+# shows its `failureCode`, never the channel's own message. BALANCES: `inPayout` is the net of the
 # earnings in PENDING and SENT items; their tips stay in `tips` until the item is PAID; `paid` adds
 # each PAID item's earnings and tips.
+# PAY STATEMENT. The statement lists each PAID item as a line `kind` PAYOUT in the period it was
+# confirmed in (`recordedAt` is `paidAt`), with `amount` the amount paid, positive, and a new
+# optional `payoutItemId` (the item, as `listMyPayouts` returns it). PAYOUT lines are not part of
+# `totals.net`, whose description becomes "the sum of every line's `amount` except PAYOUT lines": a
+# statement's net is what was earned in the period, and a payout pays what was earned before. The
+# pay-statement operations are implemented, and ApiContractIntegrationTest requires an implemented
+# response to match its code, so P1.F2 adds PAYOUT to `PayStatementLine.kind`, `payoutItemId` and
+# that description in the same pull request as the code (oasdiff counts both additions as breaking
+# under `additionalProperties: false`, so that pull request raises `info.version`).
 #
 # STAFF (Admin, /api/v1/admin/..., `X-Market` required, 400 without it). Proposed permissions, in
 # that market:
@@ -2012,8 +2017,7 @@ components:
       type: object
       description: >-
         The statement's totals, in its currency. `net = gross - withheld + reversed + tips`, and it
-        is the sum of every line's `amount` except PAYOUT lines: a payout pays what was earned, it
-        is not earned (file header, PAYOUTS, PROVIDERS).
+        is the sum of every line's `amount`.
       required: [gross, withheld, reversed, tips, net]
       additionalProperties: false
       properties:
@@ -2072,15 +2076,13 @@ components:
         STATEMENTS). EARNING: an earning recorded, with its breakdown; `amount` is its net.
         EARNING_REVERSED: an earning reversed, possibly from an earlier period; `amount` is minus
         its net. TIP: a tip share received; TIP_REFUNDED: a tip share refunded before payout, a
-        negative amount. PAYOUT (P1.F2): a payout item confirmed PAID, recorded when it was
-        confirmed; `amount` is what was paid, positive, and is not counted in `totals.net`. Clients
-        skip a `kind` they do not know.
+        negative amount. P1.F2 adds PAYOUT: clients skip a `kind` they do not know.
       required: [kind, recordedAt, amount]
       additionalProperties: false
       properties:
         kind:
           type: string
-          enum: [EARNING, EARNING_REVERSED, TIP, TIP_REFUNDED, PAYOUT]
+          enum: [EARNING, EARNING_REVERSED, TIP, TIP_REFUNDED]
         recordedAt:
           type: string
           format: date-time
@@ -2118,10 +2120,6 @@ components:
           type: string
           format: uuid
           description: For TIP and TIP_REFUNDED.
-        payoutItemId:
-          type: string
-          format: uuid
-          description: For PAYOUT, the payout item (`listMyPayouts`).
     PayStatement:
       type: object
       description: A pay statement with every line, in the order recorded, and its totals.
@@ -3112,7 +3110,7 @@ components:
                 amount: '300.00'
                 currency: XTS
     PayStatement:
-      summary: A closed period with a payout, two earnings, a reversal and a tip (illustrative amounts)
+      summary: A closed period with two earnings, a reversal and a tip (illustrative amounts)
       value:
         periodStart: '2026-11-01'
         periodEnd: '2026-11-30'
@@ -3135,12 +3133,6 @@ components:
             amount: '300.00'
             currency: XTS
         lines:
-          - kind: PAYOUT
-            recordedAt: '2026-11-05T09:00:10Z'
-            amount:
-              amount: '180.00'
-              currency: XTS
-            payoutItemId: 0194a1b2-0000-7c00-8d00-00000000bb08
           - kind: EARNING
             recordedAt: '2026-11-10T12:00:01Z'
             amount:
