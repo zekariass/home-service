@@ -112,11 +112,12 @@ final class TrainingResponses {
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record MyTrainingProgressResponse(UUID moduleId, com.homeservice.api.training.TrainingProgressStatus status,
 			List<String> viewedLessonIds, MyTrainingProgressView.@Nullable QuizProgress quiz,
-			MyTrainingProgressView.@Nullable SignOffSummary latestSignOff, @Nullable Instant completedAt) {
+			MyTrainingProgressView.@Nullable SignOffSummary latestSignOff, @Nullable Instant completedAt,
+			@Nullable Boolean refresherDue) {
 
 		static MyTrainingProgressResponse from(MyTrainingProgressView view) {
 			return new MyTrainingProgressResponse(view.moduleId(), view.status(), view.viewedLessonIds(), view.quiz(),
-					view.latestSignOff(), view.completedAt());
+					view.latestSignOff(), view.completedAt(), view.refresherDue());
 		}
 
 	}

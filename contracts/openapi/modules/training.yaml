@@ -217,10 +217,9 @@
 #   are refused (422). What it cannot prevent: a provider being helped while answering, online
 #   or offline, for which the practical sign-off by a trainer, in person, is the control; and a
 #   provider learning the answer key over many retakes, by changing answers between attempts and
-#   watching the outcome. Q9's placeholder tells the provider only PASSED or FAILED, never how
-#   many answers were correct, which makes this slow; the retake limit and wait (Q3) are what
-#   bound it, and their placeholders (no limit, no wait) do not, which the owner should weigh
-#   when deciding Q3.
+#   watching the outcome. The provider is told the outcome and the lessons of the questions they
+#   missed, never how many answers were correct nor which (Q9), and the retake limit and wait
+#   (Q3) bound how often they can try.
 # - Device times (`startedAt`, `completedAt`) and `takenOffline` are claims, shown to staff.
 #   Expiry, retake waits and every rule use the server's clock: an attempt submitted after its
 #   `expiresAt` is refused with 409 `quiz-attempt-closed`, even if the timer has not run yet.
@@ -245,25 +244,25 @@
 #   draft may override (`passMarkPercent`), fixed into a version when it is published and stored
 #   with every attempt; every question weighs the same; and a MULTIPLE_CHOICE question is scored
 #   all-or-nothing (correct only when exactly its correct options are chosen, no partial credit).
-#   OPEN-QUESTION (P1.T0-C, Q3): RETAKE LIMITS are not settled. Placeholder: market settings
-#   `quizRetakeLimit` (ILLUSTRATIVE: absent, no limit) and `quizRetakeWaitHours` (ILLUSTRATIVE 0),
-#   counted over the provider's SUBMITTED, not VOIDED attempts of the module, all versions
-#   together; once the provider has a counted, not VOIDED, PASSED attempt of the module (as
-#   `MyQuizProgress.passed`), no further attempt is issued (409 `training-state-conflict`). A
-#   PASSED attempt that does not count (Q4, `countsTowardCompletion` false) blocks nothing, so a
+#   RETAKES (Q3, DECIDED by the owner on 2026-12-31: "3 retakes, then a 24-hour wait"). Market
+#   settings `quizRetakeLimit` and `quizRetakeWaitHours` (seeded as 3 and 24, ILLUSTRATIVE, per
+#   market): after the first attempt and `quizRetakeLimit` retakes have all FAILED, the next
+#   attempt is issued only `quizRetakeWaitHours` after the last of them was received; then the
+#   count starts again. Counted over the provider's SUBMITTED, not VOIDED, FAILED attempts of the
+#   module since its latest counted PASSED one, all versions together. Without a limit (absent)
+#   or with no wait (0) nothing is refused. Once the provider has a counted, not VOIDED, PASSED
+#   attempt of the module (as `MyQuizProgress.passed`), no further attempt is issued (409
+#   `training-state-conflict`) unless the module is due for a refresher (Q6, below). A PASSED
+#   attempt that does not count (Q4, `countsTowardCompletion` false) blocks nothing, so a
 #   provider whose pass arrived too late can take the quiz again. A refused attempt answers 409
-#   `quiz-retake-not-allowed`, with
-#   `availableAt` when waiting helps. Not settled either: what happens when the limit is reached
-#   (placeholder: nothing more for the provider; staff can only void attempts, which is not a
-#   reset tool), and whether a new version resets the count (placeholder: no).
-#   OPEN-QUESTION (P1.T0-C, Q9): what a provider is told about a graded attempt. Placeholder (the
-#   safer of the options): the OUTCOME only, PASSED or FAILED, with the question count and the
-#   pass mark; never how many answers were correct, nor which. A count of correct answers would
-#   let a provider who changes one answer per retake work the key out within a few attempts while
-#   Q3 has no limit and no wait; the outcome alone still leaks a little per retake (see "What it
-#   cannot prevent" above). Staff see each answer's correctness. Options for the owner: show the
-#   count (better feedback for learning) together with a retake limit or a non-zero wait (Q3), or
-#   show which topics were missed without saying which answers.
+#   `quiz-retake-not-allowed`, with `availableAt`, when the wait ends.
+#   WHAT THE PROVIDER IS TOLD (Q9, DECIDED by the owner on 2026-12-31: "show the topics they
+#   missed, not the score", combined with Q3's limit). The outcome, PASSED or FAILED, with the
+#   question count and the pass mark, and `missedLessonIds`: the lessons of the questions
+#   answered wrongly, for a question that names its lesson (`QuizQuestion.lessonId`), each once,
+#   in question order. Never how many answers were correct, nor which, nor the answer key: a
+#   lesson covers several questions, and a question without a lesson adds nothing. Staff see each
+#   answer's correctness.
 #
 # PRACTICAL SIGN-OFF (Design §7.3 step 3 and 8, §7.4: "practical sign-off by a trainer, recorded
 # in Admin"). A module's draft says whether it needs one (`practicalSignOffRequired`). A trainer
@@ -333,13 +332,19 @@
 #   category is activated, provider.yaml "Activation and eligibility"); awards need no staff
 #   approval. Options for the owner: staff confirm each award (maker-checker, as a pay change), or
 #   levels are set only by training once it is live.
-#   OPEN-QUESTION (P1.T0-C, Q6): CERTIFICATION EXPIRY and refresher training are not settled
-#   (Design §7.3 step 10 has re-verification and expiry for documents, not for training; §12.4
-#   "re-verification" for the enhanced tier). Placeholder: a path level may set
-#   `validForMonths` (ILLUSTRATIVE: absent, no expiry), copied to each award as `expiresOn`; a
-#   completion never expires, and a new module version does not ask for retraining. When set,
-#   the timer `training.certification-expiry:<awardId>` (Timers, scheduled with the award, due at
-#   the start of the day after `expiresOn` in the market's time zone) makes the award EXPIRED.
+#   CERTIFICATION EXPIRY AND REFRESHERS (Q6, DECIDED by the owner on 2026-12-31: "annual refresher
+#   for childcare and elderly care, none for cleaning", with a retake path). Which skills expire
+#   is configuration, never code: a path level sets `validForMonths` (12 for an annual
+#   refresher; absent, no expiry), copied to each award as `expiresOn`. The timer
+#   `training.certification-expiry:<awardId>` (Timers, scheduled with the award, due at the start
+#   of the day after `expiresOn` in the market's time zone) makes the award EXPIRED. A completion
+#   is DUE FOR A REFRESHER when an EXPIRED award rests on it and no ACTIVE or REVOKED award does
+#   (a revoked level stays ended, Q7). Then the provider may take the module's quiz again
+#   (`MyTrainingProgress.refresherDue`), and a trainer may record a new sign-off; newer evidence
+#   (the latest counted pass and the latest COMPETENT sign-off the module needs, at least one of
+#   them newer than the completion) WITHDRAWS the completion and records a new one, whose time is
+#   the new evidence's, so it is newer than the expiry and earns the level again. A new module
+#   version does not ask for retraining.
 #
 # Status domains. Design §8.5 lists no training status domain; these are proposed, the input to
 # P1.T1's transition tables (event and actor in brackets; "system" is the training module reacting
@@ -358,7 +363,8 @@
 #   Quiz attempt (QuizAttemptStatus):
 #             (create) -> ISSUED [provider, `issueMyQuizAttempt`; guards: the module is PUBLISHED
 #               and has a quiz, the version is its current one, no ISSUED attempt of the module,
-#               no counted, not VOIDED, PASSED one, the retake rules (Q3)];
+#               no counted, not VOIDED, PASSED one unless the module is due for a refresher (Q6),
+#               the retake rules (Q3)];
 #             ISSUED -submit-> SUBMITTED [provider; guards: received before `expiresAt`, valid
 #               answers]; the outcome (PASSED or FAILED) is a fact of the submission;
 #             ISSUED -expire-> EXPIRED [system, timer `training.quiz-attempt-expiry:<attemptId>`
@@ -370,7 +376,8 @@
 #               the same guard].
 #   Module completion (TrainingCompletionStatus):
 #             (create) -> COMPLETED [system]; COMPLETED -withdraw-> WITHDRAWN [system, when its
-#               attempt or sign-off is voided]. A later completion of the module is a new record.
+#               attempt or sign-off is voided, or when newer evidence refreshes it (Q6)]. A later
+#               completion of the module is a new record.
 #   Certification award (CertificationAwardStatus):
 #             (create) -> ACTIVE [system]; ACTIVE -revoke-> REVOKED [staff; reason];
 #             ACTIVE -expire-> EXPIRED [system, the expiry timer, only when the award has an
@@ -632,12 +639,13 @@ paths:
         Issues an attempt of the module's quiz to the provider, ISSUED and bound to `version`,
         which must be the module's current version (409 `training-state-conflict` otherwise, and
         for a module without a quiz, a RETIRED module, or a provider who already has a counted,
-        not VOIDED, PASSED attempt of it; a PASSED attempt that does not count, Q4, blocks nothing).
+        not VOIDED, PASSED attempt of it, unless the module is due for a refresher, Q6; a PASSED
+        attempt that does not count, Q4, blocks nothing).
         The app calls it while online, for example together with the download, and can then take
         the quiz offline and submit it later with `submitMyQuizAttempt`, until `expiresAt` (Q4).
         At most one ISSUED attempt per module: another is answered with 409 `quiz-attempt-open`,
-        whose `openAttemptId` names it. The retake rules (Q3) answer 409
-        `quiz-retake-not-allowed`, with `availableAt` when waiting helps. A retry with the same
+        whose `openAttemptId` names it. The retake rules (Q3: the limit, then the wait) answer 409
+        `quiz-retake-not-allowed`, with `availableAt`, when the wait ends. A retry with the same
         Idempotency-Key returns the same attempt. Providers only (403 for customer and staff
         tokens); 404 without an open provider record, or for a module that was never published.
       security:
@@ -975,8 +983,9 @@ paths:
         incomplete, so staff can save as they go; `publishAdminTrainingModule` checks completeness.
         Checked here (422 at the pointer): languages and categories are the market's
         (`unknown_language`, `unknown_category`), every `fileId` is one of the module's content
-        files that is not REJECTED (`unknown_file`), and lesson, question and option IDs are
-        unique where they must be (`duplicate_id`). Not allowed for a RETIRED module (409
+        files that is not REJECTED (`unknown_file`), lesson, question and option IDs are unique
+        where they must be (`duplicate_id`), and a question's `lessonId` names a lesson of the draft
+        (`unknown_lesson`). Not allowed for a RETIRED module (409
         `training-state-conflict`); `lockVersion` must be the module's current one (409
         `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header):
         `training.manage-modules` and `training.view-modules`.
@@ -2041,6 +2050,11 @@ components:
           maxItems: 8
           items:
             $ref: '#/components/schemas/QuizOption'
+        lessonId:
+          $ref: '#/components/schemas/TrainingItemId'
+          description: >-
+            The lesson the question is about. When it is answered wrongly, the provider is told to
+            review that lesson (`MyQuizResult.missedLessonIds`, Q9). Optional.
     TrainingQuiz:
       type: object
       description: >-
@@ -2457,11 +2471,13 @@ components:
         attemptsRemaining:
           type: integer
           minimum: 0
-          description: Attempts the retake limit still allows (Q3). Absent while there is no limit.
+          description: >-
+            Attempts left before the retake wait (Q3): 0 while waiting. Absent while there is no
+            limit.
         nextAttemptAvailableAt:
           type: string
           format: date-time
-          description: When a new attempt can be issued, while the retake wait applies (Q3).
+          description: When the retake wait ends, while it applies (Q3).
     MySignOffSummary:
       type: object
       required: [outcome, assessedOn]
@@ -2496,6 +2512,12 @@ components:
           type: string
           format: date-time
           description: When the module was completed. Absent unless COMPLETED.
+        refresherDue:
+          type: boolean
+          description: >-
+            True when a level this completion earned has EXPIRED and the module can be taken again
+            to earn it back (Q6, file header "CERTIFICATION EXPIRY AND REFRESHERS"). Absent
+            otherwise.
     MyTrainingDownloadSize:
       type: object
       required: [language, sizeBytes]
@@ -2787,10 +2809,10 @@ components:
     MyQuizResult:
       type: object
       description: >-
-        The server's grade, as the provider is told it: the outcome only, never how many answers
-        were correct nor which (Q9). `countsTowardCompletion` is false only for an attempt the
-        market's offline rule does not count (Q4).
-      required: [receivedAt, language, outcome, questionCount, passMarkPercent, countsTowardCompletion]
+        The server's grade, as the provider is told it: the outcome and the lessons to review, never
+        how many answers were correct nor which (Q9). `countsTowardCompletion` is false only for an
+        attempt the market's offline rule does not count (Q4).
+      required: [receivedAt, language, outcome, questionCount, passMarkPercent, countsTowardCompletion, missedLessonIds]
       additionalProperties: false
       properties:
         receivedAt:
@@ -2810,6 +2832,14 @@ components:
           maximum: 100
         countsTowardCompletion:
           type: boolean
+        missedLessonIds:
+          type: array
+          description: >-
+            The lessons of the questions answered wrongly, each once, in question order; only
+            questions that name a lesson count (Q9). Empty when there is none.
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/TrainingItemId'
     MyQuizAttempt:
       type: object
       description: One of the provider's quiz attempts. `result` once SUBMITTED.
@@ -3052,8 +3082,9 @@ components:
     TrainingSettings:
       type: object
       description: >-
-        The market's quiz settings, seeded by migration (AGENTS.md, seed data). Every value is an
-        ILLUSTRATIVE placeholder until the owner decides (Q2, Q3, Q4).
+        The market's quiz settings, seeded by migration per market (AGENTS.md, seed data). Every
+        value is ILLUSTRATIVE (Design §5.2): Q3's follow the owner's decision (3 retakes, then a
+        24-hour wait), Q2's and Q4's are placeholders until the owner decides.
       required: [quizPassMarkPercent, quizRetakeWaitHours, quizAttemptExpiryHours, offlineAttemptsCount, onlineSubmissionWindowMinutes, illustrative]
       additionalProperties: false
       properties:
@@ -3065,11 +3096,15 @@ components:
         quizRetakeLimit:
           type: integer
           minimum: 0
-          description: 'Retakes allowed after the first submitted attempt of a module (Q3). Absent: no limit.'
+          description: >-
+            Retakes after the first attempt before the wait applies, counted in FAILED attempts since
+            the latest pass (Q3). Absent: no limit.
         quizRetakeWaitHours:
           type: integer
           minimum: 0
-          description: Hours after a FAILED attempt before the next can be issued (Q3).
+          description: >-
+            Hours to wait, after the last FAILED attempt of a used-up limit, before the next attempt
+            can be issued; then the count starts again (Q3). 0: no wait.
         quizAttemptExpiryHours:
           type: integer
           minimum: 1
@@ -3906,8 +3941,9 @@ components:
           questionCount: 2
           passMarkPercent: 80
           countsTowardCompletion: true
+          missedLessonIds: []
     MyQuizAttemptFailed:
-      summary: Graded by the server, FAILED; how many and which answers were wrong is not said (Q9)
+      summary: Graded by the server, FAILED; the lesson to review, never how many or which answers were wrong (Q9)
       value:
         attemptId: 0195d000-0000-7a00-8b00-000000000202
         moduleId: 0195d000-0000-7a00-8b00-000000000001
@@ -3922,6 +3958,7 @@ components:
           questionCount: 2
           passMarkPercent: 80
           countsTowardCompletion: true
+          missedLessonIds: [lesson-2]
     MyCertificationList:
       summary: Level 1 earned, level 2 in progress (illustrative levels and path; Amharic needs review)
       value:
@@ -4062,6 +4099,7 @@ components:
             questions:
               - id: q-1
                 type: SINGLE_CHOICE
+                lessonId: lesson-1
                 prompts:
                   - language: en
                     text: Where do you start cleaning a room?
@@ -4376,10 +4414,11 @@ components:
             requiredModuleIds: [0195d000-0000-7a00-8b00-000000000003]
         note: Deep cleaning module published.
     TrainingSettings:
-      summary: Illustrative settings, not decisions (Q2, Q3, Q4)
+      summary: Illustrative settings (Q3 as the owner decided; Q2 and Q4 placeholders)
       value:
         quizPassMarkPercent: 80
-        quizRetakeWaitHours: 0
+        quizRetakeLimit: 3
+        quizRetakeWaitHours: 24
         quizAttemptExpiryHours: 336
         offlineAttemptsCount: true
         onlineSubmissionWindowMinutes: 60

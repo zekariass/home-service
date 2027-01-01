@@ -2,9 +2,12 @@ package com.homeservice.api.training;
 
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -13,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.TransitionResult;
+import com.homeservice.api.training.persistence.CertificationAwardEntity;
 import com.homeservice.api.training.persistence.CertificationAwardRepository;
 import com.homeservice.api.training.persistence.PracticalSignOffEntity;
 import com.homeservice.api.training.persistence.PracticalSignOffRepository;
@@ -64,14 +68,22 @@ class TrainingCompletionRecorder {
 	 * Records the provider's completion of the module if it is now due, and publishes
 	 * {@link TrainingModuleCompleted} after commit; then awards every certification level the
 	 * provider's completions now meet, in the same transaction ({@link CertificationAwards}).
+	 * A COMPLETED completion that is due for a refresher (Q6, {@link #refresherDue}) is replaced
+	 * when newer evidence exists: it is WITHDRAWN, and the new completion rests on the latest
+	 * evidence instead of the earliest.
 	 * @param current the module's current content, which says what a completion needs
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
 	Optional<TrainingCompletionEntity> evaluate(UUID providerId, UUID moduleId, TrainingModuleContent current) {
-		if (this.completions.findByProviderIdAndModuleIdAndStatus(providerId, moduleId,
-				TrainingCompletionStatus.COMPLETED).isPresent()) {
+		Optional<TrainingCompletionEntity> existing = this.completions.findByProviderIdAndModuleIdAndStatus(providerId,
+				moduleId, TrainingCompletionStatus.COMPLETED);
+		boolean refresh = existing.isPresent() && refresherDue(existing.get(),
+				this.storedAwards.findByProviderIdOrderByAwardedAtDescIdDesc(providerId));
+		if (existing.isPresent() && !refresh) {
 			return Optional.empty();
 		}
+		// The earliest evidence for a first completion; the latest for a refresher.
+		Comparator<Instant> pick = refresh ? Comparator.reverseOrder() : Comparator.naturalOrder();
 		UUID attemptId = null;
 		Instant evidenceAt = Instant.MIN;
 		if (current.quiz() != null) {
@@ -79,7 +91,7 @@ class TrainingCompletionRecorder {
 				.findByProviderIdAndModuleIdOrderByIssuedAtDesc(providerId, moduleId)
 				.stream()
 				.filter(QuizAttemptEntity::isCountedPass)
-				.min(Comparator.comparing(attempt -> Objects.requireNonNull(attempt.getReceivedAt())));
+				.min(Comparator.comparing(attempt -> Objects.requireNonNull(attempt.getReceivedAt()), pick));
 			if (pass.isEmpty()) {
 				return Optional.empty();
 			}
@@ -91,7 +103,7 @@ class TrainingCompletionRecorder {
 			Optional<PracticalSignOffEntity> competent = this.signOffs.findByProviderIdOrderByRecordedAtDescIdDesc(providerId)
 				.stream()
 				.filter(signOff -> signOff.getModuleId().equals(moduleId) && signOff.isRecordedCompetent())
-				.min(Comparator.comparing(PracticalSignOffEntity::getRecordedAt));
+				.min(Comparator.comparing(PracticalSignOffEntity::getRecordedAt, pick));
 			if (competent.isEmpty()) {
 				return Optional.empty();
 			}
@@ -100,6 +112,12 @@ class TrainingCompletionRecorder {
 		}
 		if (attemptId == null && signOffId == null) {
 			return Optional.empty();
+		}
+		if (refresh) {
+			if (!evidenceAt.isAfter(existing.get().getCompletedAt())) {
+				return Optional.empty();
+			}
+			withdrawOnly(existing.get());
 		}
 		// Completed when its evidence was, not when this row is written: a completion recreated after a
 		// withdrawal rests on older evidence, and CertificationAwards compares this time with the end of
@@ -116,6 +134,36 @@ class TrainingCompletionRecorder {
 
 	private static Instant latest(Instant first, Instant second) {
 		return first.isAfter(second) ? first : second;
+	}
+
+	/**
+	 * Whether the completion is due for a refresher (Q6, training.yaml "CERTIFICATION EXPIRY AND
+	 * REFRESHERS"): an EXPIRED award rests on it, and no ACTIVE or REVOKED award does, so newer
+	 * evidence may replace it and earn the expired level again, and a revoked level stays ended.
+	 * @param providerAwards the provider's awards
+	 */
+	static boolean refresherDue(TrainingCompletionEntity completion, List<CertificationAwardEntity> providerAwards) {
+		boolean expired = false;
+		for (CertificationAwardEntity award : providerAwards) {
+			if (!CertificationAwards.completionIds(award).contains(completion.id())) {
+				continue;
+			}
+			if (award.getStatus() != CertificationAwardStatus.EXPIRED) {
+				return false;
+			}
+			expired = true;
+		}
+		return expired;
+	}
+
+	/** The modules of the COMPLETED completions that are due for a refresher ({@link #refresherDue}). */
+	static Set<UUID> refresherDueModules(List<TrainingCompletionEntity> completed,
+			List<CertificationAwardEntity> providerAwards) {
+		return completed.stream()
+			.filter(completion -> completion.getStatus() == TrainingCompletionStatus.COMPLETED
+					&& refresherDue(completion, providerAwards))
+			.map(TrainingCompletionEntity::getModuleId)
+			.collect(Collectors.toSet());
 	}
 
 	/** Whether an ACTIVE certification award rests on the completion (the void guard). */
@@ -135,6 +183,12 @@ class TrainingCompletionRecorder {
 	 */
 	@Transactional(propagation = Propagation.MANDATORY)
 	void withdraw(TrainingCompletionEntity completion, TrainingModuleContent current) {
+		withdrawOnly(completion);
+		evaluate(completion.getProviderId(), completion.getModuleId(), current);
+	}
+
+	/** Withdraws the completion and publishes {@link TrainingCompletionWithdrawn} after commit. */
+	private void withdrawOnly(TrainingCompletionEntity completion) {
 		TransitionResult<TrainingCompletionStatus, TrainingCompletionLifecycle.Event> result = TrainingRecords.apply(
 				TrainingCompletionLifecycle.TABLE, completion.getStatus(), TrainingCompletionLifecycle.Event.WITHDRAW,
 				TrainingRecords.system(), TrainingCompletionLifecycle.Context.NONE);
@@ -144,7 +198,6 @@ class TrainingCompletionRecorder {
 		this.records.recordTransition(RECORD_TYPE, completion.id(), result, TrainingRecords.system());
 		this.records.publish(new TrainingCompletionWithdrawn(UuidV7.next(), MarketScope.require(),
 				completion.getProviderId(), completion.getModuleId(), completion.id()));
-		evaluate(completion.getProviderId(), completion.getModuleId(), current);
 	}
 
 }

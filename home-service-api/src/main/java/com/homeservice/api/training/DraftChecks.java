@@ -84,6 +84,9 @@ final class DraftChecks {
 				if (!questionIds.add(question.id())) {
 					errors.add(new InputError(pointer + "/id", "duplicate_id"));
 				}
+				if (question.lessonId() != null && !lessonIds.contains(question.lessonId())) {
+					errors.add(new InputError(pointer + "/lessonId", "unknown_lesson"));
+				}
 				texts(question.prompts(), pointer + "/prompts", marketLanguages, errors);
 				if (question.media() != null) {
 					media(question.media(), pointer + "/media", marketLanguages, usableFiles, errors);

@@ -176,9 +176,10 @@ class CertificationAwards {
 	private CertificationAwardEntity insert(UUID providerId, Path path, Level level, Set<UUID> evidence) {
 		Instant now = this.records.now();
 		ZoneId zone = this.records.timeZone();
-		// OPEN-QUESTION (P1.T0-C, Q6; https://github.com/zekariass/home-service/pull/94): certification
-		// expiry is not settled. ILLUSTRATIVE placeholder: the path level's validForMonths (absent, no
-		// expiry); the award is valid to the day before the same day of the month that many months on.
+		// Q6, decided: which skills need a refresher is configuration, the path level's validForMonths
+		// (12 for an annual refresher; absent, no expiry). The award is valid to the day before the same
+		// day of the month that many months on; an expired level is earned again by a refresher
+		// (TrainingCompletionRecorder.refresherDue).
 		LocalDate expiresOn = (level.validForMonths() == null) ? null
 				: LocalDate.ofInstant(now, zone).plusMonths(level.validForMonths()).minusDays(1);
 		return this.awards.saveAndFlush(new CertificationAwardEntity(providerId, path.skill().code(),

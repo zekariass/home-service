@@ -366,6 +366,106 @@ class CertificationIntegrationTest {
 		assertThat(evaluate(provider.id())).isEmpty();
 	}
 
+	/** Q6, decided: an expired level is earned back by a refresher, a newer pass. */
+	@Test
+	void aRefresherPassAfterTheExpiryEarnsTheLevelAgain() {
+		TrainingModuleView module = this.fixtures.published(true, false);
+		this.fixtures.path(SKILL, level("level-1", 12, module.id()));
+		Provider provider = this.fixtures.provider();
+		// Three failures first (Q3's seeded limit leaves one more attempt): the pass ends the count.
+		for (int attempt = 0; attempt < 3; attempt++) {
+			this.fixtures.submit(provider, this.fixtures.issue(provider, module.id(), 1).attemptId(),
+					TrainingFixtures.FAILING);
+		}
+		this.fixtures.pass(provider, module.id());
+		CertificationAwardView first = award(provider, "level-1");
+		UUID firstCompletion = completionOf(provider, module.id());
+		assertThat(progress(provider, module.id()).refresherDue()).isNull();
+		// Before the expiry the passed quiz is not issued again.
+		assertThatThrownBy(() -> this.fixtures.issue(provider, module.id(), 1))
+			.isInstanceOf(TrainingStateConflictException.class);
+
+		Timer timer = this.fixtures.expiryTimersOf(first.id()).getFirst();
+		this.clock.fixAt(timer.dueAt());
+		this.fixtures.fire(timer);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
+		assertThat(progress(provider, module.id()).refresherDue()).isTrue();
+
+		// The refresher: a failed try changes nothing, a pass replaces the completion and awards again.
+		Instant refresherAt = timer.dueAt().plusSeconds(3600);
+		this.clock.fixAt(refresherAt);
+		this.fixtures.submit(provider, this.fixtures.issue(provider, module.id(), 1).attemptId(),
+				TrainingFixtures.FAILING);
+		assertThat(this.fixtures.statusOf("training_completions", firstCompletion)).isEqualTo("COMPLETED");
+		this.fixtures.pass(provider, module.id());
+
+		assertThat(this.fixtures.statusOf("training_completions", firstCompletion)).isEqualTo("WITHDRAWN");
+		UUID refreshed = completionOf(provider, module.id());
+		assertThat(refreshed).isNotEqualTo(firstCompletion);
+		assertThat(this.fixtures.jdbc.sql("select completed_at from training_completions where id = :id")
+			.param("id", refreshed)
+			.query(Instant.class)
+			.single()).isEqualTo(refresherAt);
+		assertThat(this.fixtures.awardsOf(provider.id()))
+			.anyMatch(award -> award.status() == CertificationAwardStatus.ACTIVE && !award.id().equals(first.id()));
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isEqualTo("level-1");
+		assertThat(progress(provider, module.id()).refresherDue()).isNull();
+	}
+
+	/** Q6 with Q7: a revoked level is not a refresher; the quiz stays closed and a new sign-off earns nothing. */
+	@Test
+	void aRevokedLevelIsNotDueForARefresher() {
+		TrainingModuleView module = this.fixtures.published(true, true);
+		this.fixtures.path(SKILL, level("level-1", 12, module.id()));
+		Provider provider = this.fixtures.provider();
+		this.fixtures.pass(provider, module.id());
+		this.fixtures.signOff(provider, module.id(), SignOffOutcome.COMPETENT);
+		CertificationAwardView award = award(provider, "level-1");
+		this.clock.fixAt(NOW.plusSeconds(3600));
+		inEthiopia(() -> this.fixtures.awards.revoke(award.id(), "Test reason", STAFF));
+
+		this.clock.fixAt(NOW.plusSeconds(7200));
+		assertThat(progress(provider, module.id()).refresherDue()).isNull();
+		assertThatThrownBy(() -> this.fixtures.issue(provider, module.id(), 1))
+			.isInstanceOf(TrainingStateConflictException.class);
+		this.fixtures.signOff(provider, module.id(), SignOffOutcome.COMPETENT);
+		assertThat(this.fixtures.awardsOf(provider.id()))
+			.noneMatch(found -> found.status() == CertificationAwardStatus.ACTIVE);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
+	}
+
+	/** Q6: a module without a quiz is refreshed by a trainer's new COMPETENT sign-off. */
+	@Test
+	void aNewSignOffAfterTheExpiryRefreshesAModuleWithoutAQuiz() {
+		TrainingModuleView module = this.fixtures.published(false, true);
+		this.fixtures.path(SKILL, level("level-1", 12, module.id()));
+		Provider provider = this.fixtures.provider();
+		this.fixtures.signOff(provider, module.id(), SignOffOutcome.COMPETENT);
+		Timer timer = this.fixtures.expiryTimersOf(award(provider, "level-1").id()).getFirst();
+		this.clock.fixAt(timer.dueAt());
+		this.fixtures.fire(timer);
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isNull();
+
+		this.clock.fixAt(timer.dueAt().plusSeconds(60));
+		this.fixtures.signOff(provider, module.id(), SignOffOutcome.COMPETENT);
+
+		assertThat(this.fixtures.levelOf(provider.id(), SKILL)).isEqualTo("level-1");
+	}
+
+	private UUID completionOf(Provider provider, UUID moduleId) {
+		return this.fixtures.jdbc
+			.sql("select id from training_completions where provider_id = :provider and module_id = :module "
+					+ "and status = 'COMPLETED'")
+			.param("provider", provider.id())
+			.param("module", moduleId)
+			.query(UUID.class)
+			.single();
+	}
+
+	private MyTrainingProgressView progress(Provider provider, UUID moduleId) {
+		return inEthiopia(() -> this.fixtures.my.module(provider.account(), moduleId, null)).progress();
+	}
+
 	@Test
 	void theExpiryTimerGivesWayToARequestHoldingTheProviderAndRetriesLater() throws Exception {
 		TrainingModuleView module = this.fixtures.published(true, false);

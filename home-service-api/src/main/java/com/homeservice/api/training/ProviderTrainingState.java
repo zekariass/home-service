@@ -7,6 +7,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -33,14 +34,21 @@ final class ProviderTrainingState {
 
 	private final Map<UUID, List<PracticalSignOffEntity>> signOffs;
 
+	private final Set<UUID> refresherDue;
+
 	private final TrainingSettingsEntity settings;
 
 	private final Instant now;
 
-	/** @param signOffsNewestFirst the provider's practical sign-offs, newest first */
+	/**
+	 * @param signOffsNewestFirst the provider's practical sign-offs, newest first
+	 * @param refresherDue the modules whose completion is due for a refresher (Q6,
+	 * {@link TrainingCompletionRecorder#refresherDueModules})
+	 */
 	ProviderTrainingState(List<LessonViewEntity> views, List<QuizAttemptEntity> attempts,
 			List<TrainingCompletionEntity> completions, List<PracticalSignOffEntity> signOffsNewestFirst,
-			TrainingSettingsEntity settings, Instant now) {
+			Set<UUID> refresherDue, TrainingSettingsEntity settings, Instant now) {
+		this.refresherDue = Set.copyOf(refresherDue);
 		this.views = views.stream().collect(Collectors.groupingBy(LessonViewEntity::getModuleId));
 		this.attempts = attempts.stream().collect(Collectors.groupingBy(QuizAttemptEntity::getModuleId));
 		this.completions = completions.stream()
@@ -83,6 +91,11 @@ final class ProviderTrainingState {
 		return issued(moduleId).filter(attempt -> this.now.isBefore(attempt.getExpiresAt()));
 	}
 
+	/** Whether the module's completion is due for a refresher, so its quiz may be taken again (Q6). */
+	boolean refresherDue(UUID moduleId) {
+		return this.refresherDue.contains(moduleId);
+	}
+
 	/** Whether a counted, not voided attempt of the module has PASSED. */
 	boolean passed(UUID moduleId) {
 		return attempts(moduleId).stream().anyMatch(QuizAttemptEntity::isCountedPass);
@@ -98,28 +111,55 @@ final class ProviderTrainingState {
 	}
 
 	/**
-	 * Attempts the retake limit still allows (Q3): the first submitted attempt plus
-	 * {@code quizRetakeLimit} retakes. Null while there is no limit.
+	 * The FAILED attempts since the latest counted pass, oldest first: what the retake rules count
+	 * (Q3).
 	 */
-	@Nullable Integer attemptsRemaining(UUID moduleId) {
-		Integer limit = this.settings.getQuizRetakeLimit();
-		return (limit == null) ? null : Math.max(0, limit + 1 - submitted(moduleId).size());
+	private List<QuizAttemptEntity> failuresSinceLastPass(UUID moduleId) {
+		List<QuizAttemptEntity> failures = new ArrayList<>();
+		for (QuizAttemptEntity attempt : submitted(moduleId)) {
+			if (attempt.isCountedPass()) {
+				failures.clear();
+			}
+			else if (attempt.getOutcome() == QuizOutcome.FAILED) {
+				failures.add(attempt);
+			}
+		}
+		return failures;
 	}
 
 	/**
-	 * When a new attempt can be issued while the retake wait applies (Q3): {@code quizRetakeWaitHours}
-	 * after the latest submitted attempt, when it FAILED. Null when no wait applies now.
+	 * Attempts left before the retake wait (Q3, decided: "3 retakes, then a 24-hour wait"): the first
+	 * attempt and {@code quizRetakeLimit} retakes make a round; 0 while the wait after a round that
+	 * all FAILED runs. Null while there is no limit.
+	 */
+	@Nullable Integer attemptsRemaining(UUID moduleId) {
+		Integer limit = this.settings.getQuizRetakeLimit();
+		if (limit == null) {
+			return null;
+		}
+		int round = limit + 1;
+		int failed = failuresSinceLastPass(moduleId).size();
+		if (failed > 0 && failed % round == 0) {
+			return (waitUntil(moduleId) == null) ? round : 0;
+		}
+		return round - failed % round;
+	}
+
+	/**
+	 * When the retake wait ends, while it runs (Q3): {@code quizRetakeWaitHours} after the last
+	 * FAILED attempt of a round that all FAILED; then a new round starts. Null when no wait applies
+	 * now, and always without a limit or with no wait.
 	 */
 	@Nullable Instant waitUntil(UUID moduleId) {
-		List<QuizAttemptEntity> submitted = submitted(moduleId);
-		if (submitted.isEmpty() || this.settings.getQuizRetakeWaitHours() == 0) {
+		Integer limit = this.settings.getQuizRetakeLimit();
+		if (limit == null || this.settings.getQuizRetakeWaitHours() == 0) {
 			return null;
 		}
-		QuizAttemptEntity latest = submitted.getLast();
-		if (latest.getOutcome() != QuizOutcome.FAILED) {
+		List<QuizAttemptEntity> failures = failuresSinceLastPass(moduleId);
+		if (failures.isEmpty() || failures.size() % (limit + 1) != 0) {
 			return null;
 		}
-		Instant until = java.util.Objects.requireNonNull(latest.getReceivedAt())
+		Instant until = java.util.Objects.requireNonNull(failures.getLast().getReceivedAt())
 			.plus(Duration.ofHours(this.settings.getQuizRetakeWaitHours()));
 		return until.isAfter(this.now) ? until : null;
 	}
@@ -165,7 +205,8 @@ final class ProviderTrainingState {
 			.map(latest -> new MyTrainingProgressView.SignOffSummary(latest.getOutcome(), latest.getAssessedOn()))
 			.orElse(null);
 		return new MyTrainingProgressView(moduleId, status, viewed, quiz, signOff,
-				completion.map(TrainingCompletionEntity::getCompletedAt).orElse(null));
+				completion.map(TrainingCompletionEntity::getCompletedAt).orElse(null),
+				refresherDue(moduleId) ? Boolean.TRUE : null);
 	}
 
 }

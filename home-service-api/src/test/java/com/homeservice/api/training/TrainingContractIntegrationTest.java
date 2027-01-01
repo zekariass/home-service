@@ -182,7 +182,8 @@ class TrainingContractIntegrationTest {
 		Map<String, Object> seeded = call(HttpMethod.GET, settings, settings, null, this.admin, 200).json();
 
 		assertThat(seeded.get("illustrative")).isEqualTo(true);
-		assertThat(seeded).doesNotContainKey("quizRetakeLimit");
+		// Q3 as the owner decided, seeded per market: 3 retakes, then a 24-hour wait.
+		assertThat(seeded).containsEntry("quizRetakeLimit", 3).containsEntry("quizRetakeWaitHours", 24);
 		call(HttpMethod.GET, settings, settings, null, this.viewer, 403);
 		call(HttpMethod.GET, settings, settings, null, null, this.admin, 400);
 	}
