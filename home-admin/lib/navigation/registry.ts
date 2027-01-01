@@ -26,4 +26,5 @@ export const navigationRegistry: readonly NavigationEntry[] = [
   // go-live (D16), holds no permission at all. The entry therefore needs none; the API lists only
   // the markets the caller may see, and every action checks its own permission.
   navigationEntry({ id: "market-setup", href: "/market-setup", namespace: "adminMarketSetup", labelKey: "navigation.label", permission: null, icon: "globe" }),
+  navigationEntry({ id: "follow-up-tasks", href: "/follow-up-tasks", namespace: "adminContacts", labelKey: "navigation.label", permission: "communications.view-contacts", icon: "chat" }),
 ];
