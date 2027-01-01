@@ -7,6 +7,11 @@
 ALTER TABLE training_settings
     ADD COLUMN certification_grace_days integer CHECK (certification_grace_days >= 0);
 
+-- Q14: an award also expires when a path change's grace period ends with an added module not
+-- completed, whether or not the award has a validity of its own (expires_on stays what it was; the
+-- end is ended_at, which training_certification_awards_ended_complete requires).
+ALTER TABLE training_certification_awards DROP CONSTRAINT training_certification_awards_expiry_has_date;
+
 -- Q12: the languages of a published version a native speaker reviewed (a JSON array of language
 -- codes), recorded when it is published. A module counts for certification only when its current
 -- version has every language of the market here. Versions published before this have none.

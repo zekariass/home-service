@@ -37,8 +37,8 @@
 #   §7.3 step 8) stays a stage outcome of the provider module, with this module's record
 #   (`getAdminProviderTrainingRecord`) as the evidence.
 #   Q8, DECIDED by the owner on 2026-12-31 (docs/DECISION_REGISTER.md "Training"): "automatic once
-#   the required modules and sign-offs are complete". After each award (`CertificationAwarded`,
-#   once per event), the system records TRAINING as PASSED through the provider module's
+#   the required modules and sign-offs are complete". With each award, in the same transaction,
+#   the system records TRAINING as PASSED through the provider module's
 #   published service (provider.yaml, TRAINING) when the provider holds an ACTIVE award for every
 #   skill on their record whose certification path awards a level, and for at least one. An award
 #   rests on COMPLETED modules, and a completion on the passed quiz and the COMPETENT sign-off

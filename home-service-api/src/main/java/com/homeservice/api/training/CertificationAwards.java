@@ -81,15 +81,18 @@ class CertificationAwards {
 
 	private final Timers timers;
 
+	private final TrainingStage stage;
+
 	CertificationAwards(CertificationPaths paths,
 			CertificationAwardRepository awards, TrainingCompletionRepository completions,
-			ProviderCertifications certifications, TrainingRecords records, Timers timers) {
+			ProviderCertifications certifications, TrainingRecords records, Timers timers, TrainingStage stage) {
 		this.paths = paths;
 		this.awards = awards;
 		this.completions = completions;
 		this.certifications = certifications;
 		this.records = records;
 		this.timers = timers;
+		this.stage = stage;
 	}
 
 	/** Evaluates every path of the market for the provider, after a new completion. */
@@ -156,6 +159,8 @@ class CertificationAwards {
 		// The provider record's row before any AuditLog entry (lock order above).
 		applyHighest(providerId, path.skill(), made);
 		made.forEach(this::recordAwarded);
+		// Q8: the TRAINING stage, once every skill with a path has its level.
+		this.stage.awarded(providerId, made.getLast().id());
 		return made;
 	}
 

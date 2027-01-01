@@ -23,6 +23,7 @@ import org.springframework.context.ApplicationContext;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.StatusHistoryEntry;
+import com.homeservice.api.identity.AccessNotPermittedException;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.ActorType;
 import com.homeservice.api.shared.statemachine.SideEffect;
@@ -46,7 +47,7 @@ import com.homeservice.api.training.persistence.TrainingModuleEntity;
 import com.homeservice.api.training.persistence.TrainingModuleRepository;
 
 /**
- * The training module's two transition tables, every row, guard, disallowed actor and missing
+ * The training module's transition tables, every row, guard, disallowed actor and missing
  * (state, event) pair, run against the database through {@link TrainingTransitions}, the code every
  * service changes a status with. The result is read back from the stored status and its history,
  * and the side effects from what they did: the expiry timer cancelled and the completion recorded.
@@ -174,6 +175,35 @@ class TrainingTransitionTablesIntegrationTest {
 		@Override
 		public Actor actor(ActorType type) {
 			return type == ActorType.SYSTEM ? TrainingRecords.system()
+					: TransitionTableTestFactory.Fixtures.super.actor(type);
+		}
+
+	};
+
+	static final TransitionTableTestFactory.Fixtures<CertificationPathChangeStatus, CertificationPathChangeLifecycle.Event, CertificationPathChangeLifecycle.Context> PATH_CHANGE_FIXTURES = new TransitionTableTestFactory.Fixtures<>() {
+
+		@Override
+		public CertificationPathChangeLifecycle.Context passingContext(
+				Transition<CertificationPathChangeStatus, CertificationPathChangeLifecycle.Event, CertificationPathChangeLifecycle.Context> row) {
+			return new CertificationPathChangeLifecycle.Context(true);
+		}
+
+		@Override
+		public Optional<CertificationPathChangeLifecycle.Context> failingContext(
+				Transition<CertificationPathChangeStatus, CertificationPathChangeLifecycle.Event, CertificationPathChangeLifecycle.Context> row) {
+			return Optional.of(new CertificationPathChangeLifecycle.Context(false));
+		}
+
+		@Override
+		public CertificationPathChangeLifecycle.Context anyContext(CertificationPathChangeStatus state,
+				CertificationPathChangeLifecycle.Event event) {
+			return new CertificationPathChangeLifecycle.Context(true);
+		}
+
+		/** Staff decide as the checker; {@link TrainingFixtures#STAFF} proposes every change. */
+		@Override
+		public Actor actor(ActorType type) {
+			return type == ActorType.STAFF ? TrainingFixtures.CHECKER
 					: TransitionTableTestFactory.Fixtures.super.actor(type);
 		}
 
@@ -451,6 +481,59 @@ class TrainingTransitionTablesIntegrationTest {
 					TrainingRecords.system(), new CertificationAwardLifecycle.Context(true)));
 		}
 		return award;
+	}
+
+	@TestFactory
+	Stream<DynamicNode> theCertificationPathChangeTable() {
+		return TransitionTableTestFactory.forTable(CertificationPathChangeLifecycle.TABLE, PATH_CHANGE_FIXTURES)
+			.executor((from, event, actor, context) -> {
+				UUID id = changeIn(from);
+				int entries = timeline(CertificationPathChangeLifecycle.RECORD_TYPE, id).size();
+				// A failing guard is the proposer approving their own change.
+				Actor acting = (actor.type() == ActorType.STAFF && !context.approverIsNotMaker()) ? TrainingFixtures.STAFF
+						: actor;
+
+				unwrapRejection(() -> {
+					try {
+						return (event == CertificationPathChangeLifecycle.Event.APPROVE)
+								? this.fixtures.paths.approve(id, acting)
+								: this.fixtures.paths.reject(id, "Test reason", acting);
+					}
+					catch (AccessNotPermittedException denied) {
+						// The service answers the proposer with 403 before the table, and changes nothing;
+						// the table refuses the same approval.
+						assertThat(this.fixtures.statusOf("training_certification_path_changes", id))
+							.isEqualTo(from.name());
+						return CertificationPathChangeLifecycle.TABLE.apply(from, event, acting, context);
+					}
+				});
+
+				StatusHistoryEntry entry = lastEntry(CertificationPathChangeLifecycle.RECORD_TYPE, id, entries,
+						from.name(), event);
+				CertificationPathChangeStatus to = CertificationPathChangeStatus.valueOf(entry.newStatus());
+				assertThat(this.fixtures.statusOf("training_certification_path_changes", id)).isEqualTo(to.name());
+				return new TransitionResult<>(CertificationPathChangeLifecycle.TABLE.name(), from, event, to,
+						entry.actor(), List.of());
+			})
+			.tests();
+	}
+
+	/** A change of the seed skill's path in the status asked, proposed by STAFF, decided by CHECKER. */
+	private UUID changeIn(CertificationPathChangeStatus status) {
+		// One pending change per skill: withdraw the one an earlier case left.
+		inEthiopia(() -> this.fixtures.paths.pendingChanges())
+			.forEach(change -> inEthiopia(() -> this.fixtures.paths.reject(change.id(), "Test reason", TrainingFixtures.CHECKER)));
+		long version = this.fixtures.pathOf(TrainingFixtures.SKILL).lockVersion();
+		UUID id = inEthiopia(() -> this.fixtures.paths.propose(TrainingFixtures.SKILL, version, List.of(), null,
+				TrainingFixtures.STAFF))
+			.id();
+		switch (status) {
+			case PENDING_APPROVAL -> {
+			}
+			case APPROVED -> inEthiopia(() -> this.fixtures.paths.approve(id, TrainingFixtures.CHECKER));
+			case REJECTED -> inEthiopia(() -> this.fixtures.paths.reject(id, "Test reason", TrainingFixtures.CHECKER));
+		}
+		return id;
 	}
 
 	private UUID moduleIn(TrainingModuleStatus status) {

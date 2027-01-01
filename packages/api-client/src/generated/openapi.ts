@@ -6746,7 +6746,7 @@ export interface paths {
         put?: never;
         /**
          * Publish a module's draft as its next version (staff)
-         * @description Publishes the draft as version `currentVersion + 1` (1 for the first), which never changes afterwards; the module becomes PUBLISHED and the draft stays, as a copy of the new version, for the next edit. The draft must be complete (422 at the pointer otherwise): at least one language (`languages_required`); every text translated in each of its languages (`translation_missing`); at least one lesson (`lessons_required`); a quiz or `practicalSignOffRequired` (`assessment_required`); each question with options and exactly one correct option for SINGLE_CHOICE, at least one for MULTIPLE_CHOICE (`correct_option_required`, `too_many_correct_options`); each lesson a question names named by at least two questions (`lesson_needs_more_questions`, Q9); every file AVAILABLE (`file_not_available`). Attempts already issued keep their version (file header). Recorded in the AuditLog. Not allowed for a RETIRED module (409); `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.publish-modules` and `training.view-modules`.
+         * @description Publishes the draft as version `currentVersion + 1` (1 for the first), which never changes afterwards; the module becomes PUBLISHED and the draft stays, as a copy of the new version, for the next edit. The draft must be complete (422 at the pointer otherwise): at least one language (`languages_required`); every text translated in each of its languages (`translation_missing`); at least one lesson (`lessons_required`); a quiz or `practicalSignOffRequired` (`assessment_required`); each question with options and exactly one correct option for SINGLE_CHOICE, at least one for MULTIPLE_CHOICE (`correct_option_required`, `too_many_correct_options`); each lesson a question names named by at least two questions (`lesson_needs_more_questions`, Q9); every file AVAILABLE (`file_not_available`). `reviewedLanguages` records the draft's languages a native speaker has reviewed for this version (each one of the draft's languages, 422 `language_not_offered` otherwise); a module a certification path requires is published only with every language of the market reviewed (422 `language_review_required`, Q12). Attempts already issued keep their version (file header). Recorded in the AuditLog. Not allowed for a RETIRED module (409); `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.publish-modules` and `training.view-modules`.
          */
         post: operations["publishAdminTrainingModule"];
         delete?: never;
@@ -6833,11 +6833,75 @@ export interface paths {
         };
         get?: never;
         /**
-         * Change what a skill's certification levels require (staff)
-         * @description Replaces the skill's path, as a new `pathVersion` (file header "COMPLETIONS, CERTIFICATION PATHS AND AWARDS"). Levels must be the skill's configured levels (422 `unknown_certification_level`), each at most once; required modules must be PUBLISHED modules of the market (422 `module_not_published`). Existing awards stay ACTIVE, even those the new path would no longer grant (Q14, ILLUSTRATIVE placeholder: the alternatives are ending them, or ending them after a grace period); providers whose completions now meet a level are awarded it asynchronously. Recorded in the AuditLog (Q1: no maker-checker, placeholder). A skill that is not the market's is answered with 404; `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.manage-certification-paths` and `training.view-records`.
+         * Propose a change of what a skill's certification levels require (staff, maker)
+         * @description Proposes replacing the skill's path (file header "CERTIFICATION PATH CHANGES", Q1 maker-checker): answers 202 with a PENDING_APPROVAL change and changes nothing until a second staff member approves it (`approveAdminCertificationPathChange`), which applies it as the next `pathVersion`. Levels must be the skill's configured levels (422 `unknown_certification_level`), each at most once; required modules must be PUBLISHED modules of the market (422 `module_not_published`) that count for certification: their current version is offered in every language of the market, each with a native speaker's review recorded (422 `module_languages_not_reviewed`, Q12). A skill with a change already awaiting approval is refused with 409 `training-state-conflict`. In the StatusHistory and the AuditLog. A skill that is not the market's is answered with 404; `lockVersion` must be the path's current one (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without the header): `training.manage-certification-paths` and `training.view-records`.
          */
         put: operations["replaceAdminCertificationPath"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/certification-path-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The certification path changes awaiting approval (staff, checker)
+         * @description Every PENDING_APPROVAL change of the market, oldest first (Q1). The caller's own proposals are listed too; they cannot approve them. Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
+         */
+        get: operations["listAdminCertificationPathChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/certification-path-changes/{changeId}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                changeId: components["parameters"]["CertificationPathChangeId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a certification path change and apply it (staff, checker)
+         * @description Applies a PENDING_APPROVAL change as the skill's next `pathVersion` and makes it APPROVED (Q1). Never by its proposer: 403, whatever permissions they hold. Checked again on approval: the path is still at the version the change was based on (409 `concurrent-change`: reject it and propose again), and each required module is still PUBLISHED and counts (422 `module_not_published`, `module_languages_not_reviewed`). Existing awards stay ACTIVE (Q14); each ACTIVE award of a level the change adds modules to, whose provider has not completed them, gets a grace period of `certificationGraceDays` to complete them (file header "PATH CHANGES AND RETIRED MODULES"; 409 `training-state-conflict` when the market has no such setting). Providers whose completions now meet a level are awarded it asynchronously. A change that is not PENDING_APPROVAL is refused with 409 `training-state-conflict`. In the StatusHistory and the AuditLog, with the approver. Staff, in the market named by `X-Market` (400 without the header): `training.manage-certification-paths` and `training.view-records`.
+         */
+        post: operations["approveAdminCertificationPathChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/training/certification-path-changes/{changeId}/rejection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                changeId: components["parameters"]["CertificationPathChangeId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject a certification path change (staff)
+         * @description Makes a PENDING_APPROVAL change REJECTED, with a reason kept on the change (never in the AuditLog or StatusHistory); the path stays as it is. Its proposer may reject it too, to withdraw it (Q1: maker-checker guards the approval, not the refusal). A change that is not PENDING_APPROVAL is refused with 409 `training-state-conflict`. In the StatusHistory and the AuditLog. Staff, in the market named by `X-Market` (400 without the header): `training.manage-certification-paths` and `training.view-records`.
+         */
+        post: operations["rejectAdminCertificationPathChange"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6853,7 +6917,7 @@ export interface paths {
         };
         /**
          * The market's quiz and attempt settings (staff)
-         * @description Pass mark, retake rules, attempt expiry and whether offline attempts count (Q2, Q3, Q4): seeded configuration, every value ILLUSTRATIVE until the owner decides, read-only here. Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
+         * @description Pass mark, retake rules, attempt expiry, whether offline attempts count (Q2, Q3, Q4) and the certification grace period (Q14): seeded configuration, every value ILLUSTRATIVE, read-only here. Staff, in the market named by `X-Market` (400 without the header): `training.view-records`.
          */
         get: operations["getAdminTrainingSettings"];
         put?: never;
@@ -12874,7 +12938,7 @@ export interface components {
             updatedAt: string;
         };
         /**
-         * @description The stages staff record; APPLICATION and ACTIVATION are recorded by the system.
+         * @description The stages staff record; APPLICATION and ACTIVATION are recorded by the system. The system also passes TRAINING when it is not recorded yet (training Q8).
          * @enum {string}
          */
         RecordableStage: "SCREENING_CALL" | "INTERVIEW_AND_SKILLS_ASSESSMENT" | "IDENTITY_AND_DOCUMENT_VERIFICATION" | "REFERENCE_CHECKS" | "POLICE_CLEARANCE" | "HEALTH_CHECK" | "TRAINING";
@@ -18134,7 +18198,7 @@ export interface components {
             summaries?: components["schemas"]["TrainingTexts"];
             /** @description The service categories the module is for (Design §7.4 "training modules by category"). Empty: a module for every category, for example customer etiquette or safety. */
             categoryCodes: components["schemas"]["Code"][];
-            /** @description The market's languages the module is offered in (Q12). */
+            /** @description The market's languages the module is offered in. It counts for certification only when its version is offered in every language of the market, each reviewed (Q12). */
             languages: components["schemas"]["LanguageCode"][];
             /** @description Whether completing the module needs a COMPETENT practical sign-off by a trainer. */
             practicalSignOffRequired: boolean;
@@ -18150,6 +18214,8 @@ export interface components {
             /** Format: uuid */
             staffId?: string;
         };
+        /** @description The version's languages a native speaker reviewed, recorded when it was published by its publisher (Q12). The module counts for certification only when this holds every language of the market. */
+        TrainingReviewedLanguages: components["schemas"]["LanguageCode"][];
         /** @description Free text for staff, kept on the record; never logged, and never in the append-only AuditLog or StatusHistory, which only reference it. No health details, ID numbers or anyone's contact details. */
         TrainingStaffNote: string;
         TrainingModuleVersionSummary: {
@@ -18157,6 +18223,7 @@ export interface components {
             /** Format: date-time */
             publishedAt: string;
             publishedBy: components["schemas"]["TrainingActor"];
+            reviewedLanguages: components["schemas"]["TrainingReviewedLanguages"];
             note?: components["schemas"]["TrainingStaffNote"];
         };
         /**
@@ -18225,6 +18292,8 @@ export interface components {
         TrainingModulePublicationInput: {
             lockVersion: components["schemas"]["LockVersion"];
             note?: components["schemas"]["TrainingStaffNote"];
+            /** @description The draft's languages whose text a native speaker has reviewed for this version, recorded on it with the publisher and the time (Q12). Absent: none. */
+            reviewedLanguages?: components["schemas"]["LanguageCode"][];
         };
         TrainingModuleRetirementInput: {
             lockVersion: components["schemas"]["LockVersion"];
@@ -18239,6 +18308,7 @@ export interface components {
             /** Format: date-time */
             publishedAt: string;
             publishedBy: components["schemas"]["TrainingActor"];
+            reviewedLanguages: components["schemas"]["TrainingReviewedLanguages"];
             /** @description The pass mark fixed into the version when it was published; absent for a version without a quiz. */
             passMarkPercent?: number;
             content: components["schemas"]["TrainingModuleContent"];
@@ -18285,7 +18355,38 @@ export interface components {
             levels: components["schemas"]["CertificationPathLevelInput"][];
             note?: components["schemas"]["TrainingStaffNote"];
         };
-        /** @description The market's quiz settings, seeded by migration per market (AGENTS.md, seed data). Every value is ILLUSTRATIVE (Design §5.2): Q3's follow the owner's decision (3 retakes, then a 24-hour wait), Q2's and Q4's are placeholders until the owner decides. */
+        /**
+         * @description The status of a certification path change (file header "Status domains", Q1).
+         * @enum {string}
+         */
+        CertificationPathChangeStatus: "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
+        /** @description A proposed change of one skill's certification path (Q1 maker-checker): proposed by one staff member, applied only when another approves it. `levels` lists every configured level of the skill, lowest first, as the change would make them. */
+        CertificationPathChange: {
+            /** Format: uuid */
+            id: string;
+            skillCode: components["schemas"]["Code"];
+            status: components["schemas"]["CertificationPathChangeStatus"];
+            /** @description The path version the change was proposed from (its `lockVersion`). */
+            basedOnPathVersion: number;
+            levels: components["schemas"]["CertificationPathLevel"][];
+            note?: components["schemas"]["TrainingStaffNote"];
+            proposedBy: components["schemas"]["TrainingActor"];
+            /** Format: date-time */
+            proposedAt: string;
+            decidedBy?: components["schemas"]["TrainingActor"];
+            /** Format: date-time */
+            decidedAt?: string;
+            rejectionReason?: components["schemas"]["TrainingStaffNote"];
+            /** @description The path version the approval made; only for an APPROVED change. */
+            appliedPathVersion?: number;
+        };
+        CertificationPathChangeList: {
+            items: components["schemas"]["CertificationPathChange"][];
+        };
+        TrainingReasonInput: {
+            reason: components["schemas"]["TrainingStaffNote"];
+        };
+        /** @description The market's quiz and certification settings, seeded by migration per market (AGENTS.md, seed data). Every value is ILLUSTRATIVE (Design §5.2): Q3's follow the owner's decision (3 retakes, then a 24-hour wait), and so does Q14's (a 90-day grace period); Q2's and Q4's are placeholders until the owner decides. */
         TrainingSettings: {
             /** @description The pass mark of a module that sets none (Q2). */
             quizPassMarkPercent: number;
@@ -18299,6 +18400,8 @@ export interface components {
             offlineAttemptsCount: boolean;
             /** @description When `offlineAttemptsCount` is false, an attempt counts only when its answers arrive within this many minutes of being issued (Q4). */
             onlineSubmissionWindowMinutes: number;
+            /** @description Days after a path change is approved that a provider holding a level has to complete the modules it added to that level, before the award lapses (Q14: 90, the register's accepted value). Absent: not configured, and a path change that needs a grace period is refused. */
+            certificationGraceDays?: number;
             illustrative: boolean;
         };
         /** @description A provider waiting for a practical sign-off of a module. Staff only. */
@@ -18499,9 +18602,6 @@ export interface components {
         AdminQuizAttemptPage: {
             items: components["schemas"]["AdminQuizAttempt"][];
             nextCursor?: string;
-        };
-        TrainingReasonInput: {
-            reason: components["schemas"]["TrainingStaffNote"];
         };
         PracticalSignOffInput: {
             /** Format: uuid */
@@ -23866,6 +23966,7 @@ export interface components {
         TrainingModuleVersion: number;
         /** @description A skill of the market (provider.yaml `getProviderRequirements`, `skills`). */
         SkillCode: components["schemas"]["Code"];
+        CertificationPathChangeId: string;
         SignOffId: string;
         CertificationAwardId: string;
         /** @description The service to check the provider for. */
@@ -39018,6 +39119,69 @@ export interface operations {
             };
         };
         responses: {
+            /** @description The proposed change, awaiting approval. */
+            202: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificationPathChange"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TrainingConflict"];
+            422: components["responses"]["TrainingInvalidInput"];
+        };
+    };
+    listAdminCertificationPathChanges: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pending changes. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificationPathChangeList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    approveAdminCertificationPathChange: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                changeId: components["parameters"]["CertificationPathChangeId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
             /** @description The path, with its new version. */
             200: {
                 headers: {
@@ -39034,6 +39198,43 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["TrainingConflict"];
             422: components["responses"]["TrainingInvalidInput"];
+        };
+    };
+    rejectAdminCertificationPathChange: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                changeId: components["parameters"]["CertificationPathChangeId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrainingReasonInput"];
+            };
+        };
+        responses: {
+            /** @description The change, REJECTED. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificationPathChange"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["TrainingConflict"];
         };
     };
     getAdminTrainingSettings: {

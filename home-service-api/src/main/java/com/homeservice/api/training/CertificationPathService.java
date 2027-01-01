@@ -21,6 +21,7 @@ import com.homeservice.api.provider.ProviderRequirementsView.SkillDefinition;
 import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
+import com.homeservice.api.shared.statemachine.ActorType;
 import com.homeservice.api.shared.statemachine.TransitionResult;
 import com.homeservice.api.shared.timers.TimerRequest;
 import com.homeservice.api.shared.timers.Timers;
@@ -191,14 +192,17 @@ public class CertificationPathService {
 		CertificationPathEntity path = this.stored.findForUpdate(skillCode).orElse(null);
 		CertificationPathChangeEntity change = this.changes.findForUpdate(changeId)
 			.orElseThrow(() -> new CertificationPathChangeNotFoundException(changeId));
-		if (CertificationPathChangeLifecycle.TABLE.find(change.getStatus(), Event.APPROVE).isEmpty()) {
-			throw new TrainingStateConflictException("A " + change.getStatus() + " change is not approved");
-		}
-		UUID staffId = TrainingActorView.staffId(actor);
-		boolean approverIsNotMaker = !staffId.equals(change.getProposedByStaffId());
+		boolean approverIsNotMaker = actor.type() != ActorType.STAFF
+				|| !actor.id().equals(change.getProposedByStaffId().toString());
 		if (!approverIsNotMaker) {
 			throw new AccessNotPermittedException();
 		}
+		// Before anything is read for the change: only a PENDING_APPROVAL change, only by staff (409
+		// otherwise).
+		TransitionResult<CertificationPathChangeStatus, Event> result = TrainingRecords.apply(
+				CertificationPathChangeLifecycle.TABLE, change.getStatus(), Event.APPROVE, actor,
+				new CertificationPathChangeLifecycle.Context(approverIsNotMaker));
+		UUID staffId = TrainingActorView.staffId(actor);
 		SkillDefinition skill = this.paths.skill(skillCode)
 			.orElseThrow(() -> new TrainingStateConflictException("The skill is no longer configured"));
 		int current = (path == null) ? 0 : path.getPathVersion();
@@ -219,9 +223,6 @@ public class CertificationPathService {
 				CertificationPaths.levels(skill, (path == null) ? "[]" : path.getLevels()),
 				CertificationPaths.levels(skill, change.getLevels()), next,
 				this.records.certificationGraceDays(), now);
-		TransitionResult<CertificationPathChangeStatus, Event> result = TrainingRecords.apply(
-				CertificationPathChangeLifecycle.TABLE, change.getStatus(), Event.APPROVE, actor,
-				new CertificationPathChangeLifecycle.Context(approverIsNotMaker));
 		if (path == null) {
 			try {
 				path = this.stored.saveAndFlush(new CertificationPathEntity(skillCode, change.getLevels(),

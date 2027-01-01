@@ -184,6 +184,8 @@ class TrainingContractIntegrationTest {
 		assertThat(seeded.get("illustrative")).isEqualTo(true);
 		// Q3 as the owner decided, seeded per market: 3 retakes, then a 24-hour wait.
 		assertThat(seeded).containsEntry("quizRetakeLimit", 3).containsEntry("quizRetakeWaitHours", 24);
+		// Q14 as the owner decided: a 90-day grace period to take a new required module.
+		assertThat(seeded).containsEntry("certificationGraceDays", 90);
 		call(HttpMethod.GET, settings, settings, null, this.viewer, 403);
 		call(HttpMethod.GET, settings, settings, null, null, this.admin, 400);
 	}
@@ -315,10 +317,42 @@ class TrainingContractIntegrationTest {
 				List.of(Map.of("levelCode", "level-1", "requiredModuleIds", List.of()),
 						Map.of("levelCode", "level-1", "requiredModuleIds", List.of()))),
 				this.admin, 400);
-		Map<String, Object> replaced = call(HttpMethod.PUT, pathTemplate, path, input, this.admin, 200).json();
+		// Q1: the change is proposed, and a second approver applies it.
+		Map<String, Object> proposed = call(HttpMethod.PUT, pathTemplate, path, input, this.admin, 202).json();
+		assertThat(proposed.get("status")).isEqualTo("PENDING_APPROVAL");
+		call(HttpMethod.PUT, pathTemplate, path, input, this.admin, 409);
+		String changes = "/api/v1/admin/training/certification-path-changes";
+		Map<String, Object> pending = call(HttpMethod.GET, changes, changes, null, records, 200).json();
+		assertThat(pending.toString()).contains("id=" + proposed.get("id"));
+		call(HttpMethod.GET, changes, changes, null, this.viewer, 403);
+		call(HttpMethod.GET, changes, changes, null, null, records, 400);
+		String approval = changes + "/{changeId}/approval";
+		String approve = changes + "/" + proposed.get("id") + "/approval";
+		call(HttpMethod.POST, approval, approve, null, records, 403);
+		call(HttpMethod.POST, approval, changes + "/" + UuidV7.next() + "/approval", null, this.admin, 404);
+		call(HttpMethod.POST, approval, approve, null, this.admin, 403);
+		String checker = this.identity.staffToken(
+				this.identity.staffUser("training-checker", List.of("ET"), STAFF_PERMISSIONS), this.clock.instant());
+		Map<String, Object> replaced = call(HttpMethod.POST, approval, approve, null, checker, 200).json();
 		assertThat(replaced.get("pathVersion")).isEqualTo(1);
 		assertThat(replaced.get("illustrative")).isEqualTo(false);
+		call(HttpMethod.POST, approval, approve, null, checker, 409);
 		call(HttpMethod.PUT, pathTemplate, path, input, this.admin, 409);
+
+		String rejection = changes + "/{changeId}/rejection";
+		Map<String, Object> nextInput = new LinkedHashMap<>(input);
+		nextInput.put("lockVersion", replaced.get("lockVersion"));
+		Map<String, Object> nextChange = call(HttpMethod.PUT, pathTemplate, path, nextInput, this.admin, 202).json();
+		String reject = changes + "/" + nextChange.get("id") + "/rejection";
+		call(HttpMethod.POST, rejection, reject, Map.of(), checker, 400);
+		call(HttpMethod.POST, rejection, reject, Map.of("reason", "Test reason"), records, 403);
+		call(HttpMethod.POST, rejection, changes + "/" + UuidV7.next() + "/rejection", Map.of("reason", "Test reason"),
+				checker, 404);
+		Map<String, Object> rejected = call(HttpMethod.POST, rejection, reject, Map.of("reason", "Test reason"),
+				checker, 200)
+			.json();
+		assertThat(rejected.get("status")).isEqualTo("REJECTED");
+		call(HttpMethod.POST, rejection, reject, Map.of("reason", "Test reason"), checker, 409);
 
 		Provider record = this.fixtures.provider();
 		String provider = accountToken(TrainingFixtures.fakePhoneNumber(), "PROVIDER");
