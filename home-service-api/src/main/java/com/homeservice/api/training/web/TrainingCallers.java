@@ -39,6 +39,8 @@ class TrainingCallers {
 
 	static final Permission VIEW_RECORDS = Permission.of("training.view-records");
 
+	static final Permission RECORD_SIGN_OFFS = Permission.of("training.record-sign-offs");
+
 	static final Permission MANAGE_CERTIFICATIONS = Permission.of("training.manage-certifications");
 
 	static final Permission MANAGE_CERTIFICATION_PATHS = Permission.of("training.manage-certification-paths");

@@ -78,7 +78,7 @@ class QuizAttemptExpiry {
 								throw new IllegalStateException("Quiz attempt " + attemptId + " is not due to expire yet");
 							}
 							transitions.changeAttempt(attempt, Event.EXPIRE, TrainingRecords.system(),
-									new QuizAttemptLifecycle.Context(false));
+									new QuizAttemptLifecycle.Context(false, true));
 						});
 				});
 			}

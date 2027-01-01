@@ -12,4 +12,7 @@ public interface LessonViewRepository extends JpaRepository<LessonViewEntity, UU
 
 	List<LessonViewEntity> findByProviderIdOrderByReceivedAtAscLessonIdAsc(UUID providerId);
 
+	/** Every lesson view of the module, for the sign-off queue. */
+	List<LessonViewEntity> findByModuleId(UUID moduleId);
+
 }

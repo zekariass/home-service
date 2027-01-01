@@ -57,7 +57,7 @@ public class TrainingCompletions {
 	private static TrainingCompletionView view(TrainingCompletionEntity completion, TrainingModuleEntity module) {
 		return new TrainingCompletionView(completion.id(), completion.getProviderId(), completion.getModuleId(),
 				module.getCode(), completion.getStatus(), completion.getCompletedAt(), completion.getAttemptId(),
-				completion.getWithdrawnAt());
+				completion.getWithdrawnAt(), completion.getSignOffId());
 	}
 
 }

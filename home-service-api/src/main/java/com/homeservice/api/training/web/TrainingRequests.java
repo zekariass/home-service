@@ -14,6 +14,7 @@ import jakarta.validation.constraints.Size;
 import org.jspecify.annotations.Nullable;
 
 import com.homeservice.api.training.QuizSubmission;
+import com.homeservice.api.training.SignOffOutcome;
 import com.homeservice.api.training.TrainingModuleContent;
 import com.homeservice.api.training.TrainingText;
 import com.homeservice.api.training.ViewedLesson;
@@ -135,6 +136,17 @@ final class TrainingRequests {
 	}
 
 	/** training.yaml TrainingReasonInput. The reason stays on the record, never in a log. */
+	/** training.yaml PracticalSignOffInput. The note is free text for staff. */
+	record PracticalSignOffInput(@NotNull UUID moduleId, @NotNull SignOffOutcome outcome,
+			@NotNull java.time.LocalDate assessedOn, @Nullable @Size(min = 1, max = 500) String note) {
+
+		@Override
+		public String toString() {
+			return "PracticalSignOffInput[moduleId=" + this.moduleId + ", outcome=" + this.outcome + "]";
+		}
+
+	}
+
 	record TrainingReasonInput(@NotNull @Size(min = 1, max = 500) String reason) {
 
 		@Override

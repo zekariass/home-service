@@ -79,6 +79,10 @@ final class TrainingFixtures {
 
 	final ProviderDirectory directory;
 
+	final TrainingSignOffService signOffs;
+
+	final TrainingRecordService records;
+
 	private final TransactionTemplate transactions;
 
 	TrainingFixtures(ApplicationContext context) {
@@ -93,6 +97,8 @@ final class TrainingFixtures {
 		this.paths = context.getBean(CertificationPathService.class);
 		this.awards = context.getBean(CertificationAwardService.class);
 		this.directory = context.getBean(ProviderDirectory.class);
+		this.signOffs = context.getBean(TrainingSignOffService.class);
+		this.records = context.getBean(TrainingRecordService.class);
 		this.transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
 	}
 
@@ -257,6 +263,13 @@ final class TrainingFixtures {
 		}
 	}
 
+	/** Records a practical sign-off of the module, assessed today, by {@link #STAFF}. */
+	PracticalSignOffView signOff(Provider provider, UUID moduleId, SignOffOutcome outcome) {
+		return inEthiopia(() -> this.signOffs.record(provider.id(), moduleId, outcome,
+				java.time.LocalDate.ofInstant(this.clock.instant(), java.time.ZoneId.of("Africa/Addis_Ababa")),
+				"Test note", STAFF, idempotencyKey()));
+	}
+
 	static String idempotencyKey() {
 		return UuidV7.next().toString();
 	}
@@ -335,7 +348,7 @@ final class TrainingFixtures {
 					CertificationExpiry.TARGET_TYPE))
 			.update();
 		for (String table : List.of("training_certification_awards", "training_certification_paths",
-				"training_completions", "training_quiz_attempts", "training_lesson_views",
+				"training_completions", "training_practical_sign_offs", "training_quiz_attempts", "training_lesson_views",
 				"training_idempotency_keys", "training_module_versions", "training_modules")) {
 			this.jdbc.sql("delete from " + table).update();
 		}

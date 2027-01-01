@@ -14,7 +14,9 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * or FAILED, is a fact of the submission, not a status. The service validates the answers first
  * (422), so the table is reached only with a valid submission.
  * <p>
- * Voiding by staff (ISSUED or SUBMITTED to VOIDED) arrives with the staff records (P1.T1b-2).
+ * Staff void an ISSUED or SUBMITTED attempt (with a reason, which the service stores first), unless
+ * an ACTIVE certification award rests on the completion that rests on it; a completion resting on
+ * a voided attempt is withdrawn.
  */
 public final class QuizAttemptLifecycle {
 
@@ -26,12 +28,16 @@ public final class QuizAttemptLifecycle {
 
 	public enum Event {
 
-		SUBMIT, EXPIRE
+		SUBMIT, EXPIRE, VOID
 
 	}
 
-	/** @param beforeExpiry the server's clock is before the attempt's {@code expiresAt} */
-	public record Context(boolean beforeExpiry) {
+	/**
+	 * @param beforeExpiry the server's clock is before the attempt's {@code expiresAt}
+	 * @param noActiveAward no ACTIVE certification award rests on a completion that rests on the
+	 * attempt
+	 */
+	public record Context(boolean beforeExpiry, boolean noActiveAward) {
 
 	}
 
@@ -39,6 +45,8 @@ public final class QuizAttemptLifecycle {
 			Context::beforeExpiry);
 
 	public static final Guard<Context> EXPIRY_REACHED = Guard.of("expiry-reached", context -> !context.beforeExpiry());
+
+	public static final Guard<Context> NO_ACTIVE_AWARD = Guard.of("no-active-award", Context::noActiveAward);
 
 	/** The attempt's expiry timer is no longer needed. */
 	public static final SideEffect CANCEL_EXPIRY_TIMER = SideEffect.named("cancel-expiry-timer");
@@ -48,6 +56,9 @@ public final class QuizAttemptLifecycle {
 	 * provider's completion of it.
 	 */
 	public static final SideEffect EVALUATE_COMPLETION = SideEffect.named("evaluate-completion");
+
+	/** The completion resting on the attempt is withdrawn. */
+	public static final SideEffect WITHDRAW_COMPLETION = SideEffect.named("withdraw-completion");
 
 	public static final TransitionTable<QuizAttemptStatus, Event, Context> TABLE = TransitionTable
 		.builder("training-quiz-attempt", QuizAttemptStatus.class, Event.class, Context.class)
@@ -59,6 +70,16 @@ public final class QuizAttemptLifecycle {
 		.transition(QuizAttemptStatus.ISSUED, Event.EXPIRE, QuizAttemptStatus.EXPIRED)
 		.allowedActors(ActorType.SYSTEM)
 		.guard(EXPIRY_REACHED)
+		.add()
+		.transition(QuizAttemptStatus.ISSUED, Event.VOID, QuizAttemptStatus.VOIDED)
+		.allowedActors(ActorType.STAFF)
+		.guard(NO_ACTIVE_AWARD)
+		.sideEffects(CANCEL_EXPIRY_TIMER)
+		.add()
+		.transition(QuizAttemptStatus.SUBMITTED, Event.VOID, QuizAttemptStatus.VOIDED)
+		.allowedActors(ActorType.STAFF)
+		.guard(NO_ACTIVE_AWARD)
+		.sideEffects(WITHDRAW_COMPLETION)
 		.add()
 		.build();
 

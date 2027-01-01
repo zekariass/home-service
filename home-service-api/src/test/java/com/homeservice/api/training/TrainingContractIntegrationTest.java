@@ -53,7 +53,7 @@ class TrainingContractIntegrationTest {
 
 	static final String[] STAFF_PERMISSIONS = { "training.view-modules", "training.manage-modules",
 			"training.publish-modules", "training.view-records", "training.manage-certifications",
-			"training.manage-certification-paths" };
+			"training.manage-certification-paths", "training.record-sign-offs" };
 
 	static final String PATHS = "/api/v1/admin/training/certification-paths";
 
@@ -377,6 +377,96 @@ class TrainingContractIntegrationTest {
 			.isEqualTo(List.of(Map.of("skillCode", TrainingFixtures.SKILL, "levelCode", "level-1")));
 		call(HttpMethod.POST, MODULE + "/retirement", module + "/retirement",
 				Map.of("lockVersion", required.get("lockVersion"), "reason", "Test reason"), this.admin, 409);
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void theStaffRecordOperationsMatchTheContract() {
+		Instant now = this.clock.instant();
+		String records = this.identity.staffToken(
+				this.identity.staffUser("training-records", List.of("ET"), "training.view-records"), now);
+		String trainer = this.identity.staffToken(this.identity.staffUser("training-trainer", List.of("ET"),
+				"training.record-sign-offs", "training.view-records"), now);
+		String certifier = this.identity.staffToken(this.identity.staffUser("training-certifier", List.of("ET"),
+				"training.manage-certifications", "training.view-records"), now);
+		TrainingModuleView module = this.fixtures.published(true, true);
+		TrainingModuleView noSignOff = this.fixtures.published(true, false);
+		Provider provider = this.fixtures.provider();
+		MyQuizAttemptView passed = this.fixtures.pass(provider, module.id());
+		String base = "/api/v1/admin/training/providers/";
+
+		String queue = "/api/v1/admin/training/sign-off-queue";
+		Map<String, Object> waiting = call(HttpMethod.GET, queue, queue + "?moduleId=" + module.id(), null, records, 200)
+			.json();
+		assertThat((List<Map<String, Object>>) waiting.get("items")).singleElement()
+			.satisfies(item -> assertThat(item.get("providerId")).isEqualTo(provider.id().toString()));
+		call(HttpMethod.GET, queue, queue + "?cursor=not-a-cursor", null, records, 400);
+		call(HttpMethod.GET, queue, queue + "?limit=0", null, records, 400);
+		call(HttpMethod.GET, queue, queue, null, null, records, 400);
+		call(HttpMethod.GET, queue, queue, null, this.viewer, 403);
+		call(HttpMethod.GET, queue, queue, null, null, 401);
+
+		String signOffs = base + "{providerId}/practical-sign-offs";
+		String signOffsOf = base + provider.id() + "/practical-sign-offs";
+		Map<String, Object> input = Map.of("moduleId", module.id(), "outcome", "COMPETENT", "assessedOn",
+				java.time.LocalDate.ofInstant(now, java.time.ZoneId.of("Africa/Addis_Ababa")).toString(), "note",
+				"Test note");
+		Map<String, String> key = Map.of("Idempotency-Key", TrainingFixtures.idempotencyKey());
+		call(HttpMethod.POST, signOffs, signOffsOf, input, records, key, 403);
+		call(HttpMethod.POST, signOffs, signOffsOf, input, certifier, key, 403);
+		call(HttpMethod.POST, signOffs, signOffsOf, Map.of("moduleId", module.id()), trainer, key, 400);
+		call(HttpMethod.POST, signOffs, base + UuidV7.next() + "/practical-sign-offs", input, trainer,
+				Map.of("Idempotency-Key", TrainingFixtures.idempotencyKey()), 404);
+		call(HttpMethod.POST, signOffs, signOffsOf, Map.of("moduleId", noSignOff.id(), "outcome", "COMPETENT",
+				"assessedOn", input.get("assessedOn")), trainer, Map.of("Idempotency-Key", TrainingFixtures.idempotencyKey()),
+				409);
+		Map<String, Object> future = call(HttpMethod.POST, signOffs, signOffsOf, Map.of("moduleId", module.id(),
+				"outcome", "COMPETENT", "assessedOn", "2999-01-01"), trainer,
+				Map.of("Idempotency-Key", TrainingFixtures.idempotencyKey()), 422)
+			.json();
+		assertThat(future.toString()).contains("in_future");
+		Map<String, Object> recorded = call(HttpMethod.POST, signOffs, signOffsOf, input, trainer, key, 201).json();
+		assertThat(recorded.get("status")).isEqualTo("RECORDED");
+		assertThat(recorded.get("trainer")).isEqualTo(Map.of("type", "STAFF", "staffId",
+				this.api.me(trainer).json().get("id")));
+		assertThat(call(HttpMethod.POST, signOffs, signOffsOf, input, trainer, key, 201).json().get("id"))
+			.isEqualTo(recorded.get("id"));
+
+		String record = base + "{providerId}";
+		Map<String, Object> got = call(HttpMethod.GET, record, base + provider.id(), null, records, 200).json();
+		assertThat(got.toString()).contains("status=COMPLETED", "signOffId=" + recorded.get("id"));
+		call(HttpMethod.GET, record, base + UuidV7.next(), null, records, 404);
+		call(HttpMethod.GET, record, base + provider.id(), null, this.viewer, 403);
+
+		String attempts = base + "{providerId}/quiz-attempts";
+		Map<String, Object> listed = call(HttpMethod.GET, attempts,
+				base + provider.id() + "/quiz-attempts?moduleId=" + module.id() + "&limit=1", null, records, 200)
+			.json();
+		assertThat(listed.toString()).contains("correct=true", "outcome=PASSED");
+		call(HttpMethod.GET, attempts, base + UuidV7.next() + "/quiz-attempts", null, records, 404);
+		call(HttpMethod.GET, attempts, base + provider.id() + "/quiz-attempts?cursor=not-a-cursor", null, records, 400);
+
+		String voiding = base + "{providerId}/practical-sign-offs/{signOffId}/voiding";
+		String voidSignOff = signOffsOf + "/" + recorded.get("id") + "/voiding";
+		Map<String, Object> reason = Map.of("reason", "Test reason");
+		call(HttpMethod.POST, voiding, voidSignOff, reason, certifier, 403);
+		call(HttpMethod.POST, voiding, voidSignOff, Map.of(), trainer, 400);
+		call(HttpMethod.POST, voiding, signOffsOf + "/" + UuidV7.next() + "/voiding", reason, trainer, 404);
+		Map<String, Object> voided = call(HttpMethod.POST, voiding, voidSignOff, reason, trainer, 200).json();
+		assertThat(voided.get("status")).isEqualTo("VOIDED");
+		assertThat(voided.get("voidReason")).isEqualTo("Test reason");
+		call(HttpMethod.POST, voiding, voidSignOff, reason, trainer, 409);
+
+		String attemptVoiding = base + "{providerId}/quiz-attempts/{attemptId}/voiding";
+		String voidAttempt = base + provider.id() + "/quiz-attempts/" + passed.attemptId() + "/voiding";
+		call(HttpMethod.POST, attemptVoiding, voidAttempt, reason, trainer, 403);
+		call(HttpMethod.POST, attemptVoiding, base + provider.id() + "/quiz-attempts/" + UuidV7.next() + "/voiding",
+				reason, certifier, 404);
+		Map<String, Object> voidedAttempt = call(HttpMethod.POST, attemptVoiding, voidAttempt, reason, certifier, 200)
+			.json();
+		assertThat(voidedAttempt.get("status")).isEqualTo("VOIDED");
+		call(HttpMethod.POST, attemptVoiding, voidAttempt, reason, certifier, 409);
+		call(HttpMethod.POST, attemptVoiding, voidAttempt, reason, null, 401);
 	}
 
 	@TestFactory

@@ -5,10 +5,10 @@
 # skill (Design §3.2, §7.2, §7.3 step 8, §7.4, §7.5, §8.1, §8.2, §8.5, §9.1, §9.2, §10.8, §12.4,
 # §13.1, §15.2, §15.5, §15.8, §16; Plan P1.T0-C). Owned by the training module. P1.T1a implements the
 # module library, the settings and the provider app's modules, downloads, lesson views and quizzes;
-# P1.T1b-1 the certification paths and awards and the provider's certifications; the operations
-# still marked `x-implementation: planned` follow in P1.T1b-2 (the sign-off queue, providers'
-# training records, voiding attempts, practical sign-offs and completions withdrawn) and P1.T1c
-# (content files). P1.T2 (provider app) and P1.T3 (Admin) build against the mock server for those
+# P1.T1b-1 the certification paths and awards and the provider's certifications; P1.T1b-2 the
+# sign-off queue, providers' training records, voiding attempts, practical sign-offs and
+# completions withdrawn. The operations still marked `x-implementation: planned` follow in P1.T1c
+# (content files); P1.T2 (provider app) and P1.T3 (Admin) build against the mock server for those
 # meanwhile.
 #
 # MODULE OWNERSHIP (proposed by P1.T0-C, for the owner to confirm in review)
@@ -71,7 +71,11 @@
 #   (`publishAdminTrainingModule`), as catalogue's, pricing's and assignment's do, and every
 #   provider operationId carries `My`.
 #
-# Permissions. OPEN-QUESTION (P1.T0-C, Q1): which roles hold these is open (identity seeds no
+# Permissions. Q1, DECIDED by the owner on 2026-12-31 (docs/DECISION_REGISTER.md "Training"):
+# trainers and training leads sign off, through the permission `training.record-sign-offs` (not a
+# hard-coded role), and a trainer can never sign off themselves; the self-sign-off guard below
+# still waits for identity to link a staff user to a provider account. The rest of this paragraph
+# is the original question. OPEN-QUESTION (P1.T0-C, Q1): which roles hold these is open (identity seeds no
 # roles; Design §9.2 is illustrative and gives "training" to provider success, and names no
 # trainer role), and so is WHO MAY SIGN OFF a practical assessment: Design §7.4 says "practical
 # sign-off by a trainer, recorded in Admin" and defines neither the trainer nor their
@@ -307,7 +311,10 @@
 #   revoked or expired level is not awarded again unless one of the completions it would rest on
 #   is newer than the award's end (Q1 and Q14 placeholder, fail closed): a path change that drops
 #   a module, or adds one the provider had already completed, does not give it back, and neither
-#   is any level above it. Awards, revocations and expiries are in the AuditLog.
+#   is any level above it. A completion's time is the time of its evidence (the latest of the
+#   pass's receipt and the sign-off's recording), so a completion made again after a voiding, on
+#   another sign-off or pass from before the end, does not give it back either. Awards,
+#   revocations and expiries are in the AuditLog.
 #   OPEN-QUESTION (P1.T0-C, Q14): what happens to EXISTING AWARDS when the requirements behind them
 #   change is not settled, and it changes pay rates (Design §7.5, §10.8). Two cases: a
 #   certification path changes so that an awarded level now requires more (for example a new
@@ -1437,7 +1444,6 @@ paths:
   /api/v1/admin/training/sign-off-queue:
     get:
       operationId: listAdminTrainingSignOffQueue
-      x-implementation: planned
       tags: [training]
       summary: Providers waiting for a practical sign-off (staff)
       description: >-
@@ -1485,7 +1491,6 @@ paths:
       - $ref: './provider.yaml#/components/parameters/ProviderId'
     get:
       operationId: getAdminProviderTrainingRecord
-      x-implementation: planned
       tags: [training]
       summary: "A provider's training and certification record (staff)"
       description: >-
@@ -1526,7 +1531,6 @@ paths:
       - $ref: './provider.yaml#/components/parameters/ProviderId'
     get:
       operationId: listAdminProviderQuizAttempts
-      x-implementation: planned
       tags: [training]
       summary: "A provider's quiz attempts with their answers (staff)"
       description: >-
@@ -1575,16 +1579,16 @@ paths:
       - $ref: '#/components/parameters/QuizAttemptId'
     post:
       operationId: voidAdminProviderQuizAttempt
-      x-implementation: planned
       tags: [training]
       summary: Void a quiz attempt (staff)
       description: >-
         An ISSUED or SUBMITTED attempt becomes VOIDED, for example one taken by someone else: it
         no longer counts, as a pass, a failure or a retake, and a completion resting on it is
         WITHDRAWN. Refused with 409 `training-state-conflict` while an ACTIVE award rests on that
-        completion (revoke it first), and for an EXPIRED or VOIDED attempt. Recorded in the
-        AuditLog with the reason. Staff, in the market named by `X-Market` (400 without the
-        header): `training.manage-certifications` and `training.view-records`.
+        completion (revoke it first), and for an EXPIRED or VOIDED attempt. The reason is kept on
+        the attempt, and the voiding is recorded in the AuditLog without it. Staff, in the market
+        named by `X-Market` (400 without the header): `training.manage-certifications` and
+        `training.view-records`.
       security:
         - bearerAuth: []
       parameters:
@@ -1627,7 +1631,6 @@ paths:
       - $ref: './provider.yaml#/components/parameters/ProviderId'
     post:
       operationId: recordAdminPracticalSignOff
-      x-implementation: planned
       tags: [training]
       summary: Record a practical sign-off, as the trainer (staff)
       description: >-
@@ -1685,15 +1688,14 @@ paths:
       - $ref: '#/components/parameters/SignOffId'
     post:
       operationId: voidAdminPracticalSignOff
-      x-implementation: planned
       tags: [training]
       summary: Void a practical sign-off recorded in error (staff)
       description: >-
         A RECORDED sign-off becomes VOIDED, and a completion resting on it is WITHDRAWN. Refused
         with 409 `training-state-conflict` while an ACTIVE award rests on that completion (revoke
-        it first), and for a VOIDED sign-off. Recorded in the AuditLog with the reason. Staff, in
-        the market named by `X-Market` (400 without the header): `training.record-sign-offs` and
-        `training.view-records`.
+        it first), and for a VOIDED sign-off. The reason is kept on the sign-off, and the voiding
+        is recorded in the AuditLog without it. Staff, in the market named by `X-Market` (400
+        without the header): `training.record-sign-offs` and `training.view-records`.
       security:
         - bearerAuth: []
       parameters:

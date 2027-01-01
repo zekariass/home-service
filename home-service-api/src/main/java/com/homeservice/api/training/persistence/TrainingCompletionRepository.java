@@ -18,6 +18,12 @@ public interface TrainingCompletionRepository extends JpaRepository<TrainingComp
 
 	List<TrainingCompletionEntity> findByProviderIdAndStatus(UUID providerId, TrainingCompletionStatus status);
 
+	List<TrainingCompletionEntity> findByProviderIdOrderByCompletedAtDescIdDesc(UUID providerId);
+
+	Optional<TrainingCompletionEntity> findByAttemptIdAndStatus(UUID attemptId, TrainingCompletionStatus status);
+
+	Optional<TrainingCompletionEntity> findBySignOffIdAndStatus(UUID signOffId, TrainingCompletionStatus status);
+
 	/** The providers with a COMPLETED completion of one of the modules, in ID order. */
 	@Query("""
 			select distinct c.providerId from TrainingCompletionEntity c

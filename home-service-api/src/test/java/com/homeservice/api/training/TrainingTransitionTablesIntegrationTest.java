@@ -23,6 +23,8 @@ import org.springframework.context.ApplicationContext;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.StatusHistoryEntry;
+import com.homeservice.api.shared.statemachine.Actor;
+import com.homeservice.api.shared.statemachine.ActorType;
 import com.homeservice.api.shared.statemachine.SideEffect;
 import com.homeservice.api.shared.statemachine.Transition;
 import com.homeservice.api.shared.statemachine.TransitionRejectedException;
@@ -34,8 +36,12 @@ import com.homeservice.api.training.TrainingFixtures.Provider;
 import com.homeservice.api.training.persistence.CertificationAwardEntity;
 import com.homeservice.api.training.persistence.CertificationAwardRepository;
 import com.homeservice.api.training.persistence.ProviderTrainingLocks;
+import com.homeservice.api.training.persistence.PracticalSignOffEntity;
+import com.homeservice.api.training.persistence.PracticalSignOffRepository;
 import com.homeservice.api.training.persistence.QuizAttemptEntity;
 import com.homeservice.api.training.persistence.QuizAttemptRepository;
+import com.homeservice.api.training.persistence.TrainingCompletionEntity;
+import com.homeservice.api.training.persistence.TrainingCompletionRepository;
 import com.homeservice.api.training.persistence.TrainingModuleEntity;
 import com.homeservice.api.training.persistence.TrainingModuleRepository;
 
@@ -78,19 +84,24 @@ class TrainingTransitionTablesIntegrationTest {
 		@Override
 		public QuizAttemptLifecycle.Context passingContext(
 				Transition<QuizAttemptStatus, QuizAttemptLifecycle.Event, QuizAttemptLifecycle.Context> row) {
-			// Submitting needs the answers before the expiry; expiring needs the expiry reached.
-			return new QuizAttemptLifecycle.Context(row.event() == QuizAttemptLifecycle.Event.SUBMIT);
+			// Submitting needs the answers before the expiry; expiring needs the expiry reached; voiding no
+			// ACTIVE award on the completion.
+			return new QuizAttemptLifecycle.Context(row.event() == QuizAttemptLifecycle.Event.SUBMIT, true);
 		}
 
 		@Override
 		public Optional<QuizAttemptLifecycle.Context> failingContext(
 				Transition<QuizAttemptStatus, QuizAttemptLifecycle.Event, QuizAttemptLifecycle.Context> row) {
-			return Optional.of(new QuizAttemptLifecycle.Context(row.event() != QuizAttemptLifecycle.Event.SUBMIT));
+			return Optional.of(switch (row.event()) {
+				case SUBMIT -> new QuizAttemptLifecycle.Context(false, true);
+				case EXPIRE -> new QuizAttemptLifecycle.Context(true, true);
+				case VOID -> new QuizAttemptLifecycle.Context(true, false);
+			});
 		}
 
 		@Override
 		public QuizAttemptLifecycle.Context anyContext(QuizAttemptStatus state, QuizAttemptLifecycle.Event event) {
-			return new QuizAttemptLifecycle.Context(event == QuizAttemptLifecycle.Event.SUBMIT);
+			return new QuizAttemptLifecycle.Context(event == QuizAttemptLifecycle.Event.SUBMIT, true);
 		}
 
 	};
@@ -117,8 +128,68 @@ class TrainingTransitionTablesIntegrationTest {
 
 	};
 
+	static final TransitionTableTestFactory.Fixtures<PracticalSignOffStatus, PracticalSignOffLifecycle.Event, PracticalSignOffLifecycle.Context> SIGN_OFF_FIXTURES = new TransitionTableTestFactory.Fixtures<>() {
+
+		@Override
+		public PracticalSignOffLifecycle.Context passingContext(
+				Transition<PracticalSignOffStatus, PracticalSignOffLifecycle.Event, PracticalSignOffLifecycle.Context> row) {
+			return new PracticalSignOffLifecycle.Context(true);
+		}
+
+		@Override
+		public Optional<PracticalSignOffLifecycle.Context> failingContext(
+				Transition<PracticalSignOffStatus, PracticalSignOffLifecycle.Event, PracticalSignOffLifecycle.Context> row) {
+			return Optional.of(new PracticalSignOffLifecycle.Context(false));
+		}
+
+		@Override
+		public PracticalSignOffLifecycle.Context anyContext(PracticalSignOffStatus state,
+				PracticalSignOffLifecycle.Event event) {
+			return new PracticalSignOffLifecycle.Context(true);
+		}
+
+	};
+
+	static final TransitionTableTestFactory.Fixtures<TrainingCompletionStatus, TrainingCompletionLifecycle.Event, TrainingCompletionLifecycle.Context> COMPLETION_FIXTURES = new TransitionTableTestFactory.Fixtures<>() {
+
+		@Override
+		public TrainingCompletionLifecycle.Context passingContext(
+				Transition<TrainingCompletionStatus, TrainingCompletionLifecycle.Event, TrainingCompletionLifecycle.Context> row) {
+			return TrainingCompletionLifecycle.Context.NONE;
+		}
+
+		@Override
+		public Optional<TrainingCompletionLifecycle.Context> failingContext(
+				Transition<TrainingCompletionStatus, TrainingCompletionLifecycle.Event, TrainingCompletionLifecycle.Context> row) {
+			return Optional.empty();
+		}
+
+		@Override
+		public TrainingCompletionLifecycle.Context anyContext(TrainingCompletionStatus state,
+				TrainingCompletionLifecycle.Event event) {
+			return TrainingCompletionLifecycle.Context.NONE;
+		}
+
+		/** Only the training module withdraws a completion, as the system actor it records. */
+		@Override
+		public Actor actor(ActorType type) {
+			return type == ActorType.SYSTEM ? TrainingRecords.system()
+					: TransitionTableTestFactory.Fixtures.super.actor(type);
+		}
+
+	};
+
 	@Autowired
 	ApplicationContext context;
+
+	@Autowired
+	PracticalSignOffRepository signOffs;
+
+	@Autowired
+	TrainingCompletionRepository completions;
+
+	@Autowired
+	TrainingCompletionRecorder recorder;
 
 	@Autowired
 	CertificationAwards engine;
@@ -192,6 +263,8 @@ class TrainingTransitionTablesIntegrationTest {
 			.executor((from, event, actor, context) -> {
 				UUID id = attemptIn(from);
 				int entries = timeline(QuizAttemptLifecycle.RECORD_TYPE, id).size();
+				boolean timersOpenBefore = !allCancelled(id);
+				long completionsBefore = this.fixtures.count("training_completions", Map.of("attempt_id", id));
 
 				TransitionResult<QuizAttemptStatus, QuizAttemptLifecycle.Event> applied = unwrapRejection(
 						() -> this.fixtures.inTransaction(() -> {
@@ -201,6 +274,10 @@ class TrainingTransitionTablesIntegrationTest {
 								attempt.submitted(new QuizAttemptEntity.Submission(NOW, "en", QuizOutcome.PASSED, 2, true,
 										"[]", new byte[32], "test-key", null, null, null));
 							}
+							if (event == QuizAttemptLifecycle.Event.VOID) {
+								// As the service does: the void's facts are stored first.
+								attempt.voided(NOW, TrainingFixtures.STAFF_ID, "Test reason");
+							}
 							return this.transitions.changeAttempt(attempt, event, actor, context);
 						}));
 
@@ -209,16 +286,106 @@ class TrainingTransitionTablesIntegrationTest {
 				assertThat(to).isEqualTo(applied.to());
 				assertThat(this.fixtures.statusOf("training_quiz_attempts", id)).isEqualTo(to.name());
 				List<SideEffect> observed = new ArrayList<>();
-				if (this.fixtures.timersOf(id).stream().allMatch(timer -> timer.status() == TimerStatus.CANCELLED)) {
+				if (timersOpenBefore && allCancelled(id)) {
 					observed.add(QuizAttemptLifecycle.CANCEL_EXPIRY_TIMER);
 				}
-				if (this.fixtures.count("training_completions", Map.of("attempt_id", id)) > 0) {
+				if (this.fixtures.count("training_completions", Map.of("attempt_id", id)) > completionsBefore) {
 					observed.add(QuizAttemptLifecycle.EVALUATE_COMPLETION);
+				}
+				if (this.fixtures.count("training_completions", Map.of("attempt_id", id, "status", "WITHDRAWN")) > 0) {
+					observed.add(QuizAttemptLifecycle.WITHDRAW_COMPLETION);
 				}
 				return new TransitionResult<>(QuizAttemptLifecycle.TABLE.name(), from, event, to, entry.actor(),
 						observed);
 			})
 			.tests();
+	}
+
+	@TestFactory
+	Stream<DynamicNode> thePracticalSignOffTable() {
+		return TransitionTableTestFactory.forTable(PracticalSignOffLifecycle.TABLE, SIGN_OFF_FIXTURES)
+			.executor((from, event, actor, context) -> {
+				UUID id = signOffIn(from);
+				int entries = timeline(PracticalSignOffLifecycle.RECORD_TYPE, id).size();
+
+				TransitionResult<PracticalSignOffStatus, PracticalSignOffLifecycle.Event> applied = unwrapRejection(
+						() -> this.fixtures.inTransaction(() -> {
+							PracticalSignOffEntity signOff = this.signOffs.findById(id).orElseThrow();
+							signOff.voided(NOW, TrainingFixtures.STAFF_ID, "Test reason");
+							return this.transitions.changeSignOff(signOff, event, actor, context);
+						}));
+
+				StatusHistoryEntry entry = lastEntry(PracticalSignOffLifecycle.RECORD_TYPE, id, entries, from.name(),
+						event);
+				PracticalSignOffStatus to = PracticalSignOffStatus.valueOf(entry.newStatus());
+				assertThat(to).isEqualTo(applied.to());
+				assertThat(this.fixtures.statusOf("training_practical_sign_offs", id)).isEqualTo(to.name());
+				List<SideEffect> observed = new ArrayList<>();
+				if (this.fixtures.count("training_completions", Map.of("sign_off_id", id, "status", "WITHDRAWN")) > 0) {
+					observed.add(PracticalSignOffLifecycle.WITHDRAW_COMPLETION);
+				}
+				return new TransitionResult<>(PracticalSignOffLifecycle.TABLE.name(), from, event, to, entry.actor(),
+						observed);
+			})
+			.tests();
+	}
+
+	@TestFactory
+	Stream<DynamicNode> theCompletionTable() {
+		return TransitionTableTestFactory.forTable(TrainingCompletionLifecycle.TABLE, COMPLETION_FIXTURES)
+			.executor((from, event, actor, context) -> {
+				UUID id = completionIn(from);
+				int entries = timeline(TrainingCompletionLifecycle.RECORD_TYPE, id).size();
+
+				TransitionResult<TrainingCompletionStatus, TrainingCompletionLifecycle.Event> applied = unwrapRejection(
+						() -> this.fixtures.inTransaction(() -> {
+							TrainingCompletionEntity completion = this.completions.findById(id).orElseThrow();
+							TransitionResult<TrainingCompletionStatus, TrainingCompletionLifecycle.Event> result = TrainingRecords
+								.apply(TrainingCompletionLifecycle.TABLE, completion.getStatus(), event, actor, context);
+							this.recorder.withdraw(completion, this.transitions.currentContent(completion.getModuleId()));
+							return result;
+						}));
+
+				StatusHistoryEntry entry = lastEntry(TrainingCompletionLifecycle.RECORD_TYPE, id, entries, from.name(),
+						event);
+				TrainingCompletionStatus to = TrainingCompletionStatus.valueOf(entry.newStatus());
+				assertThat(to).isEqualTo(applied.to());
+				assertThat(this.fixtures.statusOf("training_completions", id)).isEqualTo(to.name());
+				return new TransitionResult<>(TrainingCompletionLifecycle.TABLE.name(), from, event, to, entry.actor(),
+						List.of());
+			})
+			.tests();
+	}
+
+	/** A sign-off of a fresh sign-off-only module, COMPETENT so a completion rests on it. */
+	private UUID signOffIn(PracticalSignOffStatus status) {
+		TrainingModuleView module = this.fixtures.published(false, true);
+		Provider provider = this.fixtures.provider();
+		UUID id = this.fixtures.signOff(provider, module.id(), SignOffOutcome.COMPETENT).id();
+		if (status == PracticalSignOffStatus.VOIDED) {
+			inEthiopia(() -> this.fixtures.signOffs.voidSignOff(provider.id(), id, "Test reason", TrainingFixtures.STAFF));
+		}
+		return id;
+	}
+
+	/** A completion of a fresh quiz module, by passing it. */
+	private UUID completionIn(TrainingCompletionStatus status) {
+		TrainingModuleView module = this.fixtures.published(true, false);
+		Provider provider = this.fixtures.provider();
+		UUID attemptId = this.fixtures.pass(provider, module.id()).attemptId();
+		UUID id = this.fixtures.jdbc.sql("select id from training_completions where provider_id = :id")
+			.param("id", provider.id())
+			.query(UUID.class)
+			.single();
+		if (status == TrainingCompletionStatus.WITHDRAWN) {
+			inEthiopia(() -> this.fixtures.signOffs.voidAttempt(provider.id(), attemptId, "Test reason",
+					TrainingFixtures.STAFF));
+		}
+		return id;
+	}
+
+	private boolean allCancelled(UUID attemptId) {
+		return this.fixtures.timersOf(attemptId).stream().allMatch(timer -> timer.status() == TimerStatus.CANCELLED);
 	}
 
 	@TestFactory

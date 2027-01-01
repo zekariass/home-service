@@ -81,6 +81,15 @@ public class QuizAttemptEntity extends MarketScopedEntity {
 	@Column(name = "claimed_completed_at")
 	private @Nullable Instant claimedCompletedAt;
 
+	@Column(name = "voided_at")
+	private @Nullable Instant voidedAt;
+
+	@Column(name = "voided_by_staff_id")
+	private @Nullable UUID voidedByStaffId;
+
+	@Column(name = "void_reason")
+	private @Nullable String voidReason;
+
 	@Column(name = "claimed_taken_offline")
 	private @Nullable Boolean claimedTakenOffline;
 
@@ -124,6 +133,28 @@ public class QuizAttemptEntity extends MarketScopedEntity {
 		this.claimedStartedAt = submission.claimedStartedAt();
 		this.claimedCompletedAt = submission.claimedCompletedAt();
 		this.claimedTakenOffline = submission.claimedTakenOffline();
+	}
+
+	/**
+	 * Records who voided the attempt, when and why. The status changes separately, through the
+	 * transition table.
+	 */
+	public void voided(Instant at, UUID staffId, String reason) {
+		this.voidedAt = Objects.requireNonNull(at, "at");
+		this.voidedByStaffId = Objects.requireNonNull(staffId, "staffId");
+		this.voidReason = Objects.requireNonNull(reason, "reason");
+	}
+
+	public @Nullable Instant getVoidedAt() {
+		return voidedAt;
+	}
+
+	public @Nullable UUID getVoidedByStaffId() {
+		return voidedByStaffId;
+	}
+
+	public @Nullable String getVoidReason() {
+		return voidReason;
 	}
 
 	/** Stores a status the attempt's transition table returned. */

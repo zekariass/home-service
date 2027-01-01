@@ -20,6 +20,9 @@ public interface QuizAttemptRepository extends JpaRepository<QuizAttemptEntity, 
 
 	List<QuizAttemptEntity> findByProviderIdOrderByIssuedAtDesc(UUID providerId);
 
+	/** The module's SUBMITTED attempts, for the sign-off queue. */
+	List<QuizAttemptEntity> findByModuleIdAndStatus(UUID moduleId, QuizAttemptStatus status);
+
 	Optional<QuizAttemptEntity> findByProviderIdAndModuleIdAndStatus(UUID providerId, UUID moduleId,
 			QuizAttemptStatus status);
 
