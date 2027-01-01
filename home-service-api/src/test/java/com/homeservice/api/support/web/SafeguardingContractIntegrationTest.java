@@ -19,7 +19,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationContext;
 import org.springframework.http.HttpMethod;
-import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.OpenApiContract;
@@ -39,9 +38,9 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * The safeguarding operations of P1.S1-1 answer as {@code contracts/openapi/modules/support.yaml}
  * says, over HTTP: bodies with no missing and no undocumented fields, {@code Cache-Control:
- * no-store}, the sections withheld without their permissions, the officer's permission (Q1, held
- * by no seeded role, so nothing is approved until the owner appoints one), Q6(a) and the access log
- * (Q11, Q12). Fake data only.
+ * no-store}, the sections withheld without their permissions, the officer's permission (Q1; no
+ * migration grants it, {@code SafeguardingOfficerSeedTests}), Q6(a) and the access log (Q11, Q12).
+ * Fake data only.
  */
 @IntegrationTest
 class SafeguardingContractIntegrationTest {
@@ -76,9 +75,6 @@ class SafeguardingContractIntegrationTest {
 
 	@Autowired
 	AgreementService agreements;
-
-	@Autowired
-	JdbcClient jdbc;
 
 	private final OpenApiContract contract = OpenApiContract.load();
 
@@ -129,14 +125,6 @@ class SafeguardingContractIntegrationTest {
 		this.assignment.deleteAll();
 		this.identity.reset();
 		this.clock.useSystemTime();
-	}
-
-	@Test
-	void noSeededRoleHoldsTheOfficersPermission() {
-		assertThat(this.jdbc.sql("select count(*) from staff_role_permissions where permission = :permission")
-			.param("permission", APPROVE)
-			.query(Long.class)
-			.single()).as("only this test's own role").isEqualTo(1);
 	}
 
 	@Test
