@@ -7270,7 +7270,7 @@ export interface paths {
         };
         /**
          * List the safeguarding work waiting for staff (staff)
-         * @description The safeguarding queue (Plan P1.S2): meet-and-greets SCHEDULED whose `scheduledEnd` has passed without an outcome (MEET_AND_GREET_OUTCOME_DUE), meet-and-greets AWAITING_APPROVAL, first-visit reviews PENDING (FIRST_VISIT_REVIEW_DUE, with `overdue` once `dueBy` has passed) and first-visit reviews AWAITING_APPROVAL. Overdue items first, then by `dueAt`, oldest first. Items carry IDs, codes and times only, never a name, an address or a note. Filters are codes only. The enhanced-tier work decided elsewhere is not repeated here: Admin shows identity's approvals of action `assignment.enhanced-tier-override` (`listApprovals`) and the provider module's category activations beside it. Staff, in the market named by `X-Market` (400 without the header): `support.view-safeguarding`.
+         * @description The safeguarding queue (Plan P1.S2): meet-and-greets SCHEDULED whose `scheduledEnd` has passed without an outcome (MEET_AND_GREET_OUTCOME_DUE), meet-and-greets AWAITING_APPROVAL, first-visit reviews PENDING (FIRST_VISIT_REVIEW_DUE, with `overdue` once `dueBy` has passed) and first-visit reviews AWAITING_APPROVAL. Reviews whose latest finding is CONCERNS first (they hold the provider back from new enhanced-tier work, Q8), then overdue items, then by `dueAt`, oldest first. Items carry IDs, codes and times only, never a name, an address or a note. Filters are codes only. The enhanced-tier work decided elsewhere is not repeated here: Admin shows identity's approvals of action `assignment.enhanced-tier-override` (`listApprovals`) and the provider module's category activations beside it. Staff, in the market named by `X-Market` (400 without the header): `support.view-safeguarding`.
          */
         get: operations["listAdminSafeguardingQueue"];
         put?: never;
@@ -7514,7 +7514,7 @@ export interface paths {
         put?: never;
         /**
          * Approve, return or escalate a first-visit review as the safeguarding officer (staff)
-         * @description The safeguarding officer's decision on a review AWAITING_APPROVAL (Plan P1.S2: "the safeguarding officer approves a first-visit review in Admin"): APPROVE (to APPROVED), RETURN (back to PENDING, to be done again; the finding stays in the history) or ESCALATE (to ESCALATED, Q8). Never the staff member who recorded the latest finding and never the one who performed it (`finding.performedBy`): 403, with the same generic body as every refusal. Any other state is a 409 `safeguarding-state-conflict`. Recorded in StatusHistory and the AuditLog (`support.first-visit-review.decided`, with the decision and whether a note was given, never the note). A `note` is kept as an erasable staff note. Staff, in the market named by `X-Market` (400 without the header): `support.approve-safeguarding` and `support.view-safeguarding`.
+         * @description The safeguarding officer's decision on a review AWAITING_APPROVAL (Plan P1.S2: "the safeguarding officer approves a first-visit review in Admin"): APPROVE (to APPROVED), RETURN (back to PENDING, to be done again; the finding stays in the history) or ESCALATE (to ESCALATED, Q8). A review ESCALATED may still be approved (APPROVE, which lifts the Q8 hold of a CONCERNS finding). Never the staff member who recorded the latest finding and never the one who performed it (`finding.performedBy`): 403, with the same generic body as every refusal. Any other state or decision is a 409 `safeguarding-state-conflict`. Recorded in StatusHistory and the AuditLog (`support.first-visit-review.decided`, with the decision and whether a note was given, never the note). A `note` is kept as an erasable staff note. Staff, in the market named by `X-Market` (400 without the header): `support.approve-safeguarding` and `support.view-safeguarding`.
          */
         post: operations["decideAdminFirstVisitReview"];
         delete?: never;
@@ -15140,7 +15140,7 @@ export interface components {
             status: components["schemas"]["StaffingSlotStatus"];
         };
         /**
-         * @description Why a slot needs staff, derived from the current records and cleared when the condition ends or the slot is staffed again (file header, ESCALATION AND THE QUEUE). LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED: the slot is open after its last offer. PROVIDER_WITHDREW: open after the provider withdrew or was offboarded. PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE: the ACCEPTED provider's situation changed (Q7, Q16); PROVIDER_NOT_ELIGIBLE also shows on a slot left open by a revoked meet-and-greet (end reason SAFEGUARDING_REVOKED). HOLD_CONVERSION_FAILED: a booking hold could not become an offer (Q10). OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED: an enhanced-tier override. REPLACEMENT_DECLINED: a replacement offer was declined or expired; the current provider stays. OCCURRENCE_RETIMED: a plan change moved the visit and its pending offers were cancelled. AGREEMENT_NOT_ACTIVE: the agreement is unpaid or paused, so no offer can be made or accepted (Q18). AGREEMENT_ENDED: the agreement was cancelled or completed while a provider is still committed to a kept occurrence (Q18). EXTENSION_NOT_COVERED: an approved extension lengthened the visit, but an ACCEPTED provider's commitment could not be lengthened, because it would overlap their next block (file header, OCCURRENCE CHANGES, Q11). EXTENSION_OVER_WORK_LIMIT: the commitment was lengthened to the extended visit, and the provider is now over the day or week work limit (Q5, Q11). AUTOMATIC_RUN_HANDED_OVER: the occurrence's automatic run handed the job to staff and this slot is still not FILLED (file header, AUTOMATIC ASSIGNMENT).
+         * @description Why a slot needs staff, derived from the current records and cleared when the condition ends or the slot is staffed again (file header, ESCALATION AND THE QUEUE). LAST_OFFER_DECLINED, LAST_OFFER_EXPIRED: the slot is open after its last offer. PROVIDER_WITHDREW: open after the provider withdrew or was offboarded. PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_ON_LEAVE, PROVIDER_UNAVAILABLE: the ACCEPTED provider's situation changed (Q7, Q16); PROVIDER_NOT_ELIGIBLE also shows on a slot left open by a revoked meet-and-greet, a lapsed clearance (end reason SAFEGUARDING_REVOKED) or an overdue first-visit review (FIRST_VISIT_REVIEW_OVERDUE). HOLD_CONVERSION_FAILED: a booking hold could not become an offer (Q10). OVERRIDE_APPROVAL_PENDING, OVERRIDE_APPROVAL_REJECTED: an enhanced-tier override. REPLACEMENT_DECLINED: a replacement offer was declined or expired; the current provider stays. OCCURRENCE_RETIMED: a plan change moved the visit and its pending offers were cancelled. AGREEMENT_NOT_ACTIVE: the agreement is unpaid or paused, so no offer can be made or accepted (Q18). AGREEMENT_ENDED: the agreement was cancelled or completed while a provider is still committed to a kept occurrence (Q18). EXTENSION_NOT_COVERED: an approved extension lengthened the visit, but an ACCEPTED provider's commitment could not be lengthened, because it would overlap their next block (file header, OCCURRENCE CHANGES, Q11). EXTENSION_OVER_WORK_LIMIT: the commitment was lengthened to the extended visit, and the provider is now over the day or week work limit (Q5, Q11). AUTOMATIC_RUN_HANDED_OVER: the occurrence's automatic run handed the job to staff and this slot is still not FILLED (file header, AUTOMATIC ASSIGNMENT).
          * @enum {string}
          */
         StaffingAttention: "LAST_OFFER_DECLINED" | "LAST_OFFER_EXPIRED" | "PROVIDER_WITHDREW" | "PROVIDER_NOT_ELIGIBLE" | "PROVIDER_SUSPENDED" | "PROVIDER_ON_LEAVE" | "PROVIDER_UNAVAILABLE" | "HOLD_CONVERSION_FAILED" | "OVERRIDE_APPROVAL_PENDING" | "OVERRIDE_APPROVAL_REJECTED" | "REPLACEMENT_DECLINED" | "OCCURRENCE_RETIMED" | "AGREEMENT_NOT_ACTIVE" | "AGREEMENT_ENDED" | "EXTENSION_NOT_COVERED" | "EXTENSION_OVER_WORK_LIMIT" | "AUTOMATIC_RUN_HANDED_OVER";
@@ -15241,10 +15241,10 @@ export interface components {
          */
         AssignmentStatus: "CANDIDATE_IDENTIFIED" | "OFFERED" | "AWAITING_RESPONSE" | "ACCEPTED" | "DECLINED" | "EXPIRED" | "CANCELLED" | "RELEASED";
         /**
-         * @description Why an assignment reached a final status. DECLINED: PROVIDER_DECLINED. EXPIRED: RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED. CANCELLED: WITHDRAWN_BY_STAFF, OCCURRENCE_ENDED, OCCURRENCE_RETIMED (a plan change moved the visit), AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED, SLOT_REMOVED, SAFEGUARDING_REVOKED. RELEASED: RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, PROVIDER_OFFBOARDED, SAFEGUARDING_REVOKED. SAFEGUARDING_REVOKED: the officer revoked the provider's meet-and-greet with the household, and the provider's pending work and accepted work of visits that have not begun with that household ended [system]; the visits stay, for staff to staff again (support.yaml Q9, P1.S1-1; OPEN-QUESTION).
+         * @description Why an assignment reached a final status. DECLINED: PROVIDER_DECLINED. EXPIRED: RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED. CANCELLED: WITHDRAWN_BY_STAFF, OCCURRENCE_ENDED, OCCURRENCE_RETIMED (a plan change moved the visit), AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED, SLOT_REMOVED, SAFEGUARDING_REVOKED, FIRST_VISIT_REVIEW_OVERDUE. RELEASED: RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, PROVIDER_OFFBOARDED, SAFEGUARDING_REVOKED, FIRST_VISIT_REVIEW_OVERDUE. SAFEGUARDING_REVOKED: the officer revoked the provider's meet-and-greet with the household, and the provider's pending work and accepted work of visits that have not begun with that household ended [system]; or the provider's safeguarding clearance lapsed by time (a check or training past its re-verification date), and their pending work and accepted enhanced-tier work of visits from the lapse date on, with every household, ended [system]. The visits stay, for staff to staff again (support.yaml, IMPLEMENTATION STATUS P1.S1-1 and P1.S1-2). FIRST_VISIT_REVIEW_OVERDUE: a first-visit review of the provider with the household was still not done at its block time (support.yaml Q7), and the provider's pending work and accepted work of visits that have not begun with that household in the category ended [system]; the visits stay, for staff to staff again (decided 2027-01-01, following the owner's lapse decision).
          * @enum {string}
          */
-        AssignmentEndReason: "PROVIDER_DECLINED" | "RESPONSE_WINDOW_PASSED" | "CANDIDATE_HOLD_LAPSED" | "NO_RESPONSE_RECORDED" | "WITHDRAWN_BY_STAFF" | "RELEASED_BY_STAFF" | "PROVIDER_WITHDREW" | "REPLACED" | "OCCURRENCE_ENDED" | "OCCURRENCE_RETIMED" | "AGREEMENT_ENDED" | "PROVIDER_NOT_ELIGIBLE" | "PROVIDER_SUSPENDED" | "PROVIDER_OFFBOARDED" | "SLOT_REMOVED" | "SAFEGUARDING_REVOKED";
+        AssignmentEndReason: "PROVIDER_DECLINED" | "RESPONSE_WINDOW_PASSED" | "CANDIDATE_HOLD_LAPSED" | "NO_RESPONSE_RECORDED" | "WITHDRAWN_BY_STAFF" | "RELEASED_BY_STAFF" | "PROVIDER_WITHDREW" | "REPLACED" | "OCCURRENCE_ENDED" | "OCCURRENCE_RETIMED" | "AGREEMENT_ENDED" | "PROVIDER_NOT_ELIGIBLE" | "PROVIDER_SUSPENDED" | "PROVIDER_OFFBOARDED" | "SLOT_REMOVED" | "SAFEGUARDING_REVOKED" | "FIRST_VISIT_REVIEW_OVERDUE";
         AdminAssignmentSummary: {
             /** Format: uuid */
             assignmentId: string;
@@ -19520,6 +19520,8 @@ export interface components {
             reviewedVisitCount?: number;
             /** @description FIRST_VISIT_REVIEW: hours after the visit's end by which the review is due (Q7). */
             reviewDueHoursAfterVisit?: number;
+            /** @description FIRST_VISIT_REVIEW: hours after a review's `dueBy` from which a review still PENDING blocks the provider's visits with the household in the category (Q7, owner 2026-12-31: "block the next visit when a review is more than 48 hours overdue"; ILLUSTRATIVE, seeded 48). Absent counts as 0 (fail closed). Added by P1.S1-2. */
+            reviewOverdueBlockHours?: number;
             illustrative: boolean;
         };
         /** @description The requirement items of a set; each `code` once. */
@@ -19549,6 +19551,8 @@ export interface components {
             accessLogRetentionIllustrative: boolean;
             /** @description The service categories whose FIRST meet-and-greet of a provider with a household for a PLACEMENT must be in person (owner decision on Q6, 2026-12-31; ILLUSTRATIVE, seeded [childcare]), and only an APPROVED in-person one clears a provider for such a placement (owner decision 2027-01-01); video counts for every other category and for visits that are not placements. "First" means the provider has no APPROVED or EXPIRED in-person meet-and-greet with the household in the category, whatever visit it was held for, so one after a revocation is in person too. Added by P1.S1. */
             inPersonFirstPlacementCategoryCodes: components["schemas"]["Code"][];
+            /** @description How many days before a PROVIDER_CHECK or TRAINING_MODULE item lapses by time (its `validUntil` passes, or its re-verification falls due) the provider is reminded (owner decision 2027-01-01; ILLUSTRATIVE, seeded 30). Absent: no reminder. Added by P1.S1-2. */
+            clearanceLapseReminderDays?: number;
         };
         /**
          * @description MET; NOT_MET (with `reason`); NOT_EVALUATED: a MEET_AND_GREET item without a household given (HOUSEHOLD_NOT_GIVEN), which never counts as met.
@@ -19608,6 +19612,8 @@ export interface components {
          * @enum {string}
          */
         SafeguardingQueueItemKind: "MEET_AND_GREET_OUTCOME_DUE" | "MEET_AND_GREET_AWAITING_APPROVAL" | "FIRST_VISIT_REVIEW_DUE" | "FIRST_VISIT_REVIEW_AWAITING_APPROVAL";
+        /** @enum {string} */
+        FirstVisitReviewResult: "NO_CONCERNS" | "CONCERNS";
         /** @description One piece of safeguarding work. IDs, codes and times only. */
         SafeguardingQueueItem: {
             kind: components["schemas"]["SafeguardingQueueItemKind"];
@@ -19634,6 +19640,7 @@ export interface components {
             dueAt: string;
             /** @description True for a FIRST_VISIT_REVIEW_DUE item past `dueBy` and a MEET_AND_GREET_OUTCOME_DUE item. */
             overdue: boolean;
+            result?: components["schemas"]["FirstVisitReviewResult"];
             lockVersion: components["schemas"]["LockVersion"];
         };
         SafeguardingQueuePage: {
@@ -19878,12 +19885,10 @@ export interface components {
             note?: components["schemas"]["SafeguardingNoteInput"];
         };
         /**
-         * @description PENDING: waiting for the supervisor's visit or check-in call. AWAITING_APPROVAL: finding recorded, waiting for the safeguarding officer. APPROVED: final. ESCALATED: the officer escalated it (Q8); final. CANCELLED: the visit did not happen with this provider; final.
+         * @description PENDING: waiting for the supervisor's visit or check-in call. AWAITING_APPROVAL: finding recorded, waiting for the safeguarding officer. APPROVED: final. ESCALATED: the officer escalated it (Q8); the officer may still approve it. CANCELLED: the visit did not happen with this provider; final. A CONCERNS finding holds the provider back from new enhanced-tier work while the review is AWAITING_APPROVAL, PENDING (returned) or ESCALATED.
          * @enum {string}
          */
         FirstVisitReviewStatus: "PENDING" | "AWAITING_APPROVAL" | "APPROVED" | "ESCALATED" | "CANCELLED";
-        /** @enum {string} */
-        FirstVisitReviewResult: "NO_CONCERNS" | "CONCERNS";
         /** @description A first-visit review in a list. IDs, codes and times only. */
         AdminFirstVisitReviewSummary: {
             /** Format: uuid */
@@ -19940,10 +19945,10 @@ export interface components {
             performedBy: string;
             recorded: components["schemas"]["SafeguardingStaffAction"];
         };
-        /** @description The safeguarding officer's latest decision on the record. */
+        /** @description The safeguarding officer's latest decision on a first-visit review. */
         SafeguardingDecision: {
             /** @enum {string} */
-            decision: "APPROVE" | "REJECT" | "RETURN" | "ESCALATE";
+            decision: "APPROVE" | "RETURN" | "ESCALATE";
             decided: components["schemas"]["SafeguardingStaffAction"];
         };
         /** @description A first-visit review as staff see it. `notes` only from `getAdminFirstVisitReview`, for staff with `support.view-safeguarding-notes` (each such response is in the access log); other responses leave it out, and `getAdminFirstVisitReview` then lists SAFEGUARDING_NOTES in `withheld`. `finding` is the latest one; a returned review keeps earlier findings in its history. */

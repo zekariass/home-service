@@ -31,6 +31,7 @@ import com.homeservice.api.provider.RecordedCheckView;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.support.SafeguardingRequirementsView.Item;
 import com.homeservice.api.support.SafeguardingRequirementsView.RequirementSet;
+import com.homeservice.api.support.persistence.FirstVisitReviewRepository;
 import com.homeservice.api.support.persistence.MeetAndGreetEntity;
 import com.homeservice.api.support.persistence.MeetAndGreetRepository;
 import com.homeservice.api.training.TrainingCompletionView;
@@ -73,19 +74,23 @@ public class SafeguardingClearances {
 
 	private final MeetAndGreetRepository meetAndGreets;
 
+	private final FirstVisitReviewRepository reviews;
+
 	private final MarketService markets;
 
 	private final Clock clock;
 
 	SafeguardingClearances(SafeguardingRequirements requirements, CatalogueService catalogue,
 			ProviderDirectory providers, ProviderEligibilityService eligibility, TrainingCompletions training,
-			MeetAndGreetRepository meetAndGreets, MarketService markets, Clock clock) {
+			MeetAndGreetRepository meetAndGreets, FirstVisitReviewRepository reviews, MarketService markets,
+			Clock clock) {
 		this.requirements = requirements;
 		this.catalogue = catalogue;
 		this.providers = providers;
 		this.eligibility = eligibility;
 		this.training = training;
 		this.meetAndGreets = meetAndGreets;
+		this.reviews = reviews;
 		this.markets = markets;
 		this.clock = clock;
 	}
@@ -178,7 +183,90 @@ public class SafeguardingClearances {
 			Map<UUID, Verdict> forSet = verdicts(service.categoryCode(), set, customerId, inPersonOnly, providerIds);
 			forSet.forEach((id, verdict) -> verdicts.merge(id, verdict, SafeguardingClearances::stricter));
 		}
+		if (customerId != null && !providerIds.isEmpty()) {
+			// Q7 (owner 2026-12-31): a first-visit review more than the block hours overdue blocks the
+			// provider's next visit with the household in the category.
+			for (UUID blocked : this.reviews.findBlockedProviders(customerId, service.categoryCode(), providerIds,
+					this.clock.instant())) {
+				verdicts.merge(blocked, Verdict.REQUIREMENT_NOT_MET, SafeguardingClearances::stricter);
+			}
+		}
 		return verdicts;
+	}
+
+	/**
+	 * The providers among {@code providerIds} held back from NEW enhanced-tier work now (Q8, owner
+	 * 2026-12-31: "hide the provider from new enhanced-tier work until the officer has acted"): a
+	 * first-visit review of theirs has a CONCERNS finding waiting for the safeguarding officer, with
+	 * any household. Their work already accepted stays (the officer acts on it, for example by
+	 * revoking the meet-and-greet).
+	 */
+	@Transactional(readOnly = true)
+	public Set<UUID> heldFromNewWork(Collection<UUID> providerIds) {
+		MarketScope.require();
+		if (providerIds.isEmpty()) {
+			return Set.of();
+		}
+		return Set.copyOf(this.reviews.findProvidersWithOpenConcerns(providerIds));
+	}
+
+	/**
+	 * The days on which the provider's PROVIDER_CHECK and TRAINING_MODULE items of any set in the
+	 * market lapse by time, from stored data: the day after each item's last valid day (the check's
+	 * own {@code validUntil}, or its re-verification interval, whichever is earlier). Only items resting
+	 * on something recorded count; an unsatisfied check lapses nothing (it is not met already).
+	 * {@code evenIfNoLongerSatisfied} also counts a check the provider module no longer reports as
+	 * satisfied (it is, once its own expiry has passed), for the re-check on the lapse day itself.
+	 */
+	@Transactional(readOnly = true)
+	public Set<LocalDate> lapseDays(UUID providerId, boolean evenIfNoLongerSatisfied) {
+		MarketScope.require();
+		Optional<SafeguardingRequirementsView> config = this.requirements.current();
+		if (config.isEmpty()) {
+			return Set.of();
+		}
+		List<Item> checks = new ArrayList<>();
+		List<Item> modules = new ArrayList<>();
+		for (RequirementSet set : config.get().allSets()) {
+			checks.addAll(set.ofKind(SafeguardingRequirementKind.PROVIDER_CHECK));
+			modules.addAll(set.ofKind(SafeguardingRequirementKind.TRAINING_MODULE));
+		}
+		Set<LocalDate> days = new java.util.TreeSet<>();
+		if (!checks.isEmpty()) {
+			EnumSet<PipelineStage> stages = EnumSet.noneOf(PipelineStage.class);
+			checks.forEach(item -> stages.add(java.util.Objects.requireNonNull(item.providerStage())));
+			Map<PipelineStage, RecordedCheckView> recorded = this.eligibility.recordedChecks(providerId, stages);
+			for (Item item : checks) {
+				RecordedCheckView check = recorded.get(item.providerStage());
+				if (check == null || check.recordedAt() == null || (!check.satisfied() && !evenIfNoLongerSatisfied)) {
+					continue;
+				}
+				LocalDate until = earliest(check.validUntil(), lastDay(check.recordedAt(), item.reverifyAfterMonths()));
+				if (until != null) {
+					days.add(until.plusDays(1));
+				}
+			}
+		}
+		for (Item item : modules) {
+			Optional<TrainingCompletionView> completion = this.training.findCompleted(providerId,
+					java.util.Objects.requireNonNull(item.trainingModuleCode()));
+			LocalDate until = completion.map(found -> lastDay(found.completedAt(), item.reverifyAfterMonths()))
+				.orElse(null);
+			if (until != null) {
+				days.add(until.plusDays(1));
+			}
+		}
+		return days;
+	}
+
+	/** The start of {@code day} in the market's time zone: when something lapsing on it stops holding. */
+	Instant startOf(LocalDate day) {
+		return day.atStartOfDay(zone()).toInstant();
+	}
+
+	/** Today in the market's time zone. */
+	LocalDate marketToday() {
+		return today();
 	}
 
 	/** The stricter verdict; a missing meet-and-greet is named before another requirement. */

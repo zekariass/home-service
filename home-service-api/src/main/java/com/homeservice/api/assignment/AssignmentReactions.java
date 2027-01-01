@@ -208,10 +208,51 @@ class AssignmentReactions {
 	 * too?
 	 * <p>
 	 * Owner decisions 2027-01-01 (support.yaml Q9; https://github.com/zekariass/home-service/pull/122):
-	 * a revocation releases accepted work (built here); a lapse by time is treated like a revocation,
-	 * decided 2027-01-01: yes, built in P1.S1-2 with the lapse timers.
+	 * a revocation releases accepted work (built here); a lapse by time is treated like a revocation
+	 * ({@link #safeguardingLapsed}, P1.S1-2).
 	 */
 	void safeguardingRevoked(UUID providerId, UUID customerId) {
+		endUncleared(providerId, customerId, null, AssignmentEndReason.SAFEGUARDING_REVOKED);
+	}
+
+	/**
+	 * A safeguarding check of the provider lapsed by time (support.yaml RE-VERIFICATION LAPSES; owner
+	 * decision 2027-01-01: "a clearance that lapses by time is treated like a revocation"): as
+	 * {@link #safeguardingRevoked}, with every household, for the provider's work on visits starting
+	 * at or after {@code lapsedAt} for which they are no longer cleared. Pending work is CANCELLED and
+	 * ACCEPTED work of visits that have not begun is RELEASED [system, SAFEGUARDING_REVOKED]; the visits
+	 * stay open for staff to staff again, and nothing else is cancelled. A visit that starts before the
+	 * lapse day keeps its provider, flagged PROVIDER_NOT_ELIGIBLE with its details withheld (Q9). A
+	 * renewal recorded before this runs leaves the provider cleared, so nothing ends.
+	 */
+	void safeguardingLapsed(UUID providerId, Instant lapsedAt) {
+		endUncleared(providerId, null, lapsedAt, AssignmentEndReason.SAFEGUARDING_REVOKED);
+	}
+
+	/**
+	 * A first-visit review of the provider with the household is past its block time and still PENDING
+	 * (support.yaml Q7). Decided 2027-01-01 (orchestrator, following the owner's lapse decision): the
+	 * overdue block releases the provider's not-yet-begun visits with the household in the category.
+	 * As {@link #safeguardingRevoked}: the work with the household for which the provider is no longer
+	 * cleared (the block is per category, so other categories' work stays) ends [system,
+	 * FIRST_VISIT_REVIEW_OVERDUE]; the visits stay open for staff to staff again, nothing is cancelled,
+	 * and recording the review later restores nothing. A review recorded before this runs leaves the
+	 * provider cleared, so nothing ends.
+	 */
+	void firstVisitReviewOverdue(UUID providerId, UUID customerId) {
+		endUncleared(providerId, customerId, null, AssignmentEndReason.FIRST_VISIT_REVIEW_OVERDUE);
+	}
+
+	/**
+	 * Ends the provider's work, with the household when given and on visits starting at or after
+	 * {@code from} when given, whose visit still needs the safeguarding clearance and for which the
+	 * provider is no longer cleared ({@link SafeguardingGate}), in the CONCURRENCY lock order
+	 * ({@link #end}). "Not cleared" includes a Q7 overdue-review block with the household, so a
+	 * revocation or a lapse also ends work with a household where a review is overdue: that errs safe,
+	 * and the overdue block releases that work itself ({@link #firstVisitReviewOverdue}).
+	 */
+	private void endUncleared(UUID providerId, @Nullable UUID customerId, @Nullable Instant from,
+			AssignmentEndReason reason) {
 		inBoundedTransaction(() -> {
 			Instant now = this.time.now();
 			List<String> held = Stream.of(AssignmentStatus.values())
@@ -223,23 +264,27 @@ class AssignmentReactions {
 			List<Ending> endings = new ArrayList<>();
 			for (AssignmentRow row : this.assignments.forProvider(providerId, held)) {
 				OccurrenceView occurrence = occurrences.computeIfAbsent(row.occurrenceId(), this.agreements::occurrence);
+				if (!occurrence.status().isOpen() || (from != null && occurrence.startsAt().isBefore(from))) {
+					continue;
+				}
 				AgreementView agreement = this.agreements.get(occurrence.agreementId());
-				if (!occurrence.status().isOpen() || !customerId.equals(agreement.recipientCustomerId())) {
+				UUID household = agreement.recipientCustomerId();
+				if (customerId != null && !customerId.equals(household)) {
 					continue;
 				}
 				Optional<AgreedServiceView> service = this.agreements.agreedService(occurrence.agreementId());
 				if (service.isPresent() && (!this.safeguarding.applies(service.get().serviceCode(),
 						service.get().riskTierCode(), currentTiers)
 						|| this.safeguarding.cleared(service.get().serviceCode(), service.get().riskTierCode(),
-								customerId, agreement.kind() == AgreementKind.PLACEMENT, providerId))) {
+								household, agreement.kind() == AgreementKind.PLACEMENT, providerId))) {
 					continue;
 				}
 				AssignmentStatus current = AssignmentStatus.valueOf(row.status());
 				if (current.pending()) {
-					endings.add(new Ending(row, AssignmentEvent.CANCEL, AssignmentEndReason.SAFEGUARDING_REVOKED));
+					endings.add(new Ending(row, AssignmentEvent.CANCEL, reason));
 				}
 				else if (current == AssignmentStatus.ACCEPTED && AssignmentService.withdrawable(occurrence, now)) {
-					endings.add(new Ending(row, AssignmentEvent.RELEASE, AssignmentEndReason.SAFEGUARDING_REVOKED));
+					endings.add(new Ending(row, AssignmentEvent.RELEASE, reason));
 				}
 			}
 			end(endings, now);

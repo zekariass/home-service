@@ -14,10 +14,13 @@ import com.homeservice.api.provider.PipelineStage;
  * @param accessLogRetentionMonths null: kept, nothing deletes entries (Q10)
  * @param inPersonFirstPlacementCategoryCodes the categories whose placements need their first
  * meet-and-greet of a provider with a household held in person (Q6, register S0-C)
+ * @param clearanceLapseReminderDays how many days before a check lapses by time the provider is
+ * reminded (owner decision 2027-01-01, ILLUSTRATIVE); null: no reminder
  */
 public record SafeguardingRequirementsView(int version, List<RequirementSet> riskTiers,
 		List<RequirementSet> serviceOverrides, @Nullable Integer accessLogRetentionMonths,
-		boolean accessLogRetentionIllustrative, List<String> inPersonFirstPlacementCategoryCodes) {
+		boolean accessLogRetentionIllustrative, List<String> inPersonFirstPlacementCategoryCodes,
+		@Nullable Integer clearanceLapseReminderDays) {
 
 	public SafeguardingRequirementsView {
 		riskTiers = List.copyOf(riskTiers);
@@ -51,10 +54,22 @@ public record SafeguardingRequirementsView(int version, List<RequirementSet> ris
 
 	}
 
-	/** One requirement item; the fields of other kinds are null. */
+	/** Every set, the tiers' and the overrides'. */
+	public List<RequirementSet> allSets() {
+		List<RequirementSet> all = new java.util.ArrayList<>(this.riskTiers);
+		all.addAll(this.serviceOverrides);
+		return all;
+	}
+
+	/**
+	 * One requirement item; the fields of other kinds are null.
+	 * @param reviewOverdueBlockHours FIRST_VISIT_REVIEW: hours after a review's due time from which it
+	 * blocks the provider's visits with the household while still PENDING (Q7); null counts as 0
+	 */
 	public record Item(String code, SafeguardingRequirementKind kind, @Nullable PipelineStage providerStage,
 			@Nullable String trainingModuleCode, @Nullable Integer reverifyAfterMonths,
-			@Nullable Integer reviewedVisitCount, @Nullable Integer reviewDueHoursAfterVisit, boolean illustrative) {
+			@Nullable Integer reviewedVisitCount, @Nullable Integer reviewDueHoursAfterVisit,
+			@Nullable Integer reviewOverdueBlockHours, boolean illustrative) {
 
 	}
 

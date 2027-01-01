@@ -10,6 +10,11 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import org.jspecify.annotations.Nullable;
 
 import com.homeservice.api.shared.access.SensitiveDetailsAccess;
+import com.homeservice.api.support.FirstVisitReviewDecision;
+import com.homeservice.api.support.FirstVisitReviewMethod;
+import com.homeservice.api.support.FirstVisitReviewResult;
+import com.homeservice.api.support.FirstVisitReviewStatus;
+import com.homeservice.api.support.FirstVisitReviewView;
 import com.homeservice.api.support.MeetAndGreetCancellationReason;
 import com.homeservice.api.support.MeetAndGreetMode;
 import com.homeservice.api.support.MeetAndGreetResult;
@@ -19,6 +24,8 @@ import com.homeservice.api.support.MeetAndGreetView;
 import com.homeservice.api.support.SafeguardingClearanceReason;
 import com.homeservice.api.support.SafeguardingDecision;
 import com.homeservice.api.support.SafeguardingItemStatus;
+import com.homeservice.api.support.SafeguardingQueue;
+import com.homeservice.api.support.SafeguardingQueueItemKind;
 import com.homeservice.api.support.SafeguardingStaffNoteKind;
 import com.homeservice.api.support.SafeguardingClearanceView;
 import com.homeservice.api.support.SafeguardingRequirementKind;
@@ -61,7 +68,8 @@ final class SafeguardingResponses {
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record RequirementsResponse(int version, List<RiskTierSetResponse> riskTiers,
 			List<ServiceSetResponse> serviceOverrides, @Nullable Integer accessLogRetentionMonths,
-			boolean accessLogRetentionIllustrative, List<String> inPersonFirstPlacementCategoryCodes) {
+			boolean accessLogRetentionIllustrative, List<String> inPersonFirstPlacementCategoryCodes,
+			@Nullable Integer clearanceLapseReminderDays) {
 
 		static RequirementsResponse from(SafeguardingRequirementsView view) {
 			return new RequirementsResponse(view.version(),
@@ -74,7 +82,7 @@ final class SafeguardingResponses {
 								items(set), set.illustrative()))
 						.toList(),
 					view.accessLogRetentionMonths(), view.accessLogRetentionIllustrative(),
-					view.inPersonFirstPlacementCategoryCodes());
+					view.inPersonFirstPlacementCategoryCodes(), view.clearanceLapseReminderDays());
 		}
 
 		private static List<RequirementResponse> items(SafeguardingRequirementsView.RequirementSet set) {
@@ -92,13 +100,14 @@ final class SafeguardingResponses {
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record RequirementResponse(String code, SafeguardingRequirementKind kind, @Nullable String providerStage,
 			@Nullable String trainingModuleCode, @Nullable Integer reverifyAfterMonths,
-			@Nullable Integer reviewedVisitCount, @Nullable Integer reviewDueHoursAfterVisit, boolean illustrative) {
+			@Nullable Integer reviewedVisitCount, @Nullable Integer reviewDueHoursAfterVisit,
+			@Nullable Integer reviewOverdueBlockHours, boolean illustrative) {
 
 		static RequirementResponse from(SafeguardingRequirementsView.Item item) {
 			return new RequirementResponse(item.code(), item.kind(),
 					(item.providerStage() == null) ? null : item.providerStage().name(), item.trainingModuleCode(),
 					item.reverifyAfterMonths(), item.reviewedVisitCount(), item.reviewDueHoursAfterVisit(),
-					item.illustrative());
+					item.reviewOverdueBlockHours(), item.illustrative());
 		}
 
 	}
@@ -246,6 +255,103 @@ final class SafeguardingResponses {
 
 		static MeetAndGreetPageResponse from(MeetAndGreetView.Page page) {
 			return new MeetAndGreetPageResponse(page.items().stream().map(MeetAndGreetSummaryResponse::from).toList(),
+					page.nextCursor());
+		}
+
+	}
+
+	// First-visit reviews and the queue
+
+	record FindingResponse(FirstVisitReviewMethod method, FirstVisitReviewResult result, Instant performedAt,
+			UUID performedBy, StaffActionResponse recorded) {
+	}
+
+	record ReviewDecisionResponse(FirstVisitReviewDecision decision, StaffActionResponse decided) {
+	}
+
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record FirstVisitReviewResponse(UUID id, FirstVisitReviewStatus status, UUID occurrenceId, UUID assignmentId,
+			UUID providerId, UUID customerId, String serviceCode, String categoryCode, int visitNumber,
+			Instant visitStartsAt, Instant visitEndsAt, Instant dueBy, boolean overdue,
+			@Nullable FindingResponse finding, @Nullable ReviewDecisionResponse decision,
+			List<StatusChangeResponse> history, @Nullable List<StaffNoteResponse> notes,
+			@Nullable List<Withheld> withheld, Instant createdAt, Instant updatedAt, long lockVersion) {
+
+		/** With {@code notesWithheld}, SAFEGUARDING_NOTES is listed in {@code withheld} ({@code getAdminFirstVisitReview}). */
+		static FirstVisitReviewResponse from(FirstVisitReviewView view, boolean notesWithheld) {
+			FirstVisitReviewView.Finding finding = view.finding();
+			FirstVisitReviewView.Decision decision = view.decision();
+			List<MeetAndGreetView.StaffNote> notes = view.notes();
+			return new FirstVisitReviewResponse(view.id(), view.status(), view.occurrenceId(), view.assignmentId(),
+					view.providerId(), view.customerId(), view.serviceCode(), view.categoryCode(), view.visitNumber(),
+					view.visitStartsAt(), view.visitEndsAt(), view.dueBy(), view.overdue(),
+					(finding == null) ? null
+							: new FindingResponse(finding.method(), finding.result(), finding.performedAt(),
+									finding.performedBy(),
+									java.util.Objects.requireNonNull(StaffActionResponse.from(finding.recorded()))),
+					(decision == null) ? null
+							: new ReviewDecisionResponse(decision.decision(),
+									java.util.Objects.requireNonNull(StaffActionResponse.from(decision.decided()))),
+					view.history().stream()
+						.map(change -> new StatusChangeResponse(change.from(), change.to(),
+								ChangeActorType.of(change.actorType()), change.staffId(), change.reasonCode(),
+								change.at()))
+						.toList(),
+					(notes == null) ? null
+							: notes.stream()
+								.map(note -> new StaffNoteResponse(note.id(), note.kind(), note.text(),
+										note.staffId(), note.writtenAt()))
+								.toList(),
+					notesWithheld ? List.of(Withheld.SAFEGUARDING_NOTES) : null, view.createdAt(), view.updatedAt(),
+					view.lockVersion());
+		}
+
+	}
+
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record FirstVisitReviewSummaryResponse(UUID id, FirstVisitReviewStatus status, UUID occurrenceId,
+			UUID assignmentId, UUID providerId, UUID customerId, String serviceCode, String categoryCode,
+			int visitNumber, Instant visitStartsAt, Instant visitEndsAt, Instant dueBy, boolean overdue,
+			@Nullable FirstVisitReviewResult result, long lockVersion) {
+
+		static FirstVisitReviewSummaryResponse from(FirstVisitReviewView view) {
+			FirstVisitReviewView.Finding finding = view.finding();
+			return new FirstVisitReviewSummaryResponse(view.id(), view.status(), view.occurrenceId(),
+					view.assignmentId(), view.providerId(), view.customerId(), view.serviceCode(), view.categoryCode(),
+					view.visitNumber(), view.visitStartsAt(), view.visitEndsAt(), view.dueBy(), view.overdue(),
+					(finding == null) ? null : finding.result(), view.lockVersion());
+		}
+
+	}
+
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record FirstVisitReviewPageResponse(List<FirstVisitReviewSummaryResponse> items, @Nullable String nextCursor) {
+
+		static FirstVisitReviewPageResponse from(FirstVisitReviewView.Page page) {
+			return new FirstVisitReviewPageResponse(
+					page.items().stream().map(FirstVisitReviewSummaryResponse::from).toList(), page.nextCursor());
+		}
+
+	}
+
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record QueueItemResponse(SafeguardingQueueItemKind kind, UUID recordId, UUID providerId, UUID customerId,
+			String serviceCode, String categoryCode, @Nullable UUID occurrenceId, Instant dueAt, boolean overdue,
+			@Nullable FirstVisitReviewResult result, long lockVersion) {
+
+		static QueueItemResponse from(SafeguardingQueue.Item item) {
+			return new QueueItemResponse(item.kind(), item.recordId(), item.providerId(), item.customerId(),
+					item.serviceCode(), item.categoryCode(), item.occurrenceId(), item.dueAt(), item.overdue(),
+					item.result(), item.lockVersion());
+		}
+
+	}
+
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record QueuePageResponse(List<QueueItemResponse> items, @Nullable String nextCursor) {
+
+		static QueuePageResponse from(SafeguardingQueue.Page page) {
+			return new QueuePageResponse(page.items().stream().map(QueueItemResponse::from).toList(),
 					page.nextCursor());
 		}
 
