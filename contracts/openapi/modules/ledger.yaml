@@ -4,7 +4,8 @@
 # second approver) (Design §7.2, §7.5, §8.5, §9.1, §9.2, §10.8, §15.2, §15.5; Plan P1.F0-C). Owned
 # by the ledger module. Implemented by P1.F1. Payout batches, payout methods and payout
 # reconciliation (P1.F2) are the same module's: their contract (P1.F2-C) is the section PAYOUTS at
-# the end of this header, and every operation it adds is `x-implementation: planned`.
+# the end of this header. P1.F2-1 implements its operations except `receivePayoutWebhook`, which
+# stays `x-implementation: planned` for P1.F2-2 (the transfer channel).
 #
 # WHAT EXISTS (P0.24, P0.27). The ledger already records an earning (`EarningsService`), moves it
 # through the transition table `EarningTransitions` and keeps one provider payable account per
@@ -239,9 +240,10 @@
 # without a second approver" and "a failed transfer returns the amount to available". Design §7.5,
 # §8.5, §9.1, §9.2, §10.2, §10.8, §10.10, §13.1, §15.2, §15.5, §15.8, §15.10, §19 items 3 and 4;
 # decisions D1, D6). P1.F2 implements these operations, and Admin and the provider app (P1.K3)
-# build against the mock server meanwhile. Every operation of this section is
-# `x-implementation: planned`. It leaves the earnings part above unchanged; the pay statement's
-# PAYOUT lines are specified below and added to its schema by P1.F2 (PAY STATEMENT).
+# build against the mock server meanwhile. P1.F2-1 implements every operation of this section
+# except `receivePayoutWebhook` (P1.F2-2, still `x-implementation: planned`). It leaves the
+# earnings part above unchanged; the pay statement's PAYOUT lines are specified below and were
+# added to its schema by P1.F2-1 (PAY STATEMENT).
 #
 # WORDS. A PAYOUT METHOD is where a provider wants to be paid: an account (a mobile-money wallet or
 # a bank account) on one of the market's PAYOUT CHANNELS. The channels are the market's `payouts`
@@ -1156,7 +1158,6 @@ paths:
   /api/v1/provider/payout-channels:
     get:
       operationId: listMyPayoutChannels
-      x-implementation: planned
       tags: [ledger]
       summary: "List the payout channels the signed-in provider can be paid through"
       description: >-
@@ -1192,7 +1193,6 @@ paths:
   /api/v1/provider/payout-methods:
     get:
       operationId: listMyPayoutMethods
-      x-implementation: planned
       tags: [ledger]
       summary: "List the signed-in provider's payout methods"
       description: >-
@@ -1227,7 +1227,6 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
     post:
       operationId: addMyPayoutMethod
-      x-implementation: planned
       tags: [ledger]
       summary: "Add a payout method for the signed-in provider"
       description: >-
@@ -1288,7 +1287,6 @@ paths:
   /api/v1/provider/payouts:
     get:
       operationId: listMyPayouts
-      x-implementation: planned
       tags: [ledger]
       summary: "List the signed-in provider's payouts"
       description: >-
@@ -1326,7 +1324,6 @@ paths:
   /api/v1/admin/payout-batches:
     get:
       operationId: listAdminPayoutBatches
-      x-implementation: planned
       tags: [ledger]
       summary: "List payout batches in the market (staff)"
       description: >-
@@ -1363,7 +1360,6 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
     post:
       operationId: createAdminPayoutBatch
-      x-implementation: planned
       tags: [ledger]
       summary: "Create a payout batch for a channel and period (maker)"
       description: >-
@@ -1421,7 +1417,6 @@ paths:
       - $ref: '#/components/parameters/PayoutBatchId'
     get:
       operationId: getAdminPayoutBatch
-      x-implementation: planned
       tags: [ledger]
       summary: "Get a payout batch with its totals (staff)"
       description: >-
@@ -1459,7 +1454,6 @@ paths:
       - $ref: '#/components/parameters/PayoutBatchId'
     get:
       operationId: listAdminPayoutBatchItems
-      x-implementation: planned
       tags: [ledger]
       summary: "List a payout batch's items (staff)"
       description: >-
@@ -1501,7 +1495,6 @@ paths:
       - $ref: '#/components/parameters/PayoutBatchId'
     post:
       operationId: decideAdminPayoutBatch
-      x-implementation: planned
       tags: [ledger]
       summary: "Approve or reject a payout batch (checker)"
       description: >-
@@ -1570,7 +1563,6 @@ paths:
       - $ref: '#/components/parameters/PayoutBatchId'
     post:
       operationId: cancelAdminPayoutBatch
-      x-implementation: planned
       tags: [ledger]
       summary: "Cancel an approved bank-file batch that was never exported (staff)"
       description: >-
@@ -1625,7 +1617,6 @@ paths:
       - $ref: '#/components/parameters/PayoutBatchId'
     post:
       operationId: exportAdminPayoutBatchBankFile
-      x-implementation: planned
       tags: [ledger]
       summary: "Export an approved batch's bank file (staff)"
       description: >-
@@ -1698,7 +1689,6 @@ paths:
       - $ref: '#/components/parameters/PayoutBatchId'
     post:
       operationId: uploadAdminPayoutBatchBankResults
-      x-implementation: planned
       tags: [ledger]
       summary: "Upload the bank's result for a batch (staff)"
       description: >-
@@ -1766,7 +1756,6 @@ paths:
       - $ref: './provider.yaml#/components/parameters/ProviderId'
     get:
       operationId: listAdminProviderPayoutMethods
-      x-implementation: planned
       tags: [ledger]
       summary: "List a provider's payout methods (staff)"
       description: >-
@@ -2174,7 +2163,9 @@ components:
       type: object
       description: >-
         The statement's totals, in its currency. `net = gross - withheld + reversed + tips`, and it
-        is the sum of every line's `amount`.
+        is the sum of every line's `amount` except PAYOUT lines: a statement's net is what was
+        earned in the period, and a payout pays what was earned before (file header, PAYOUTS, PAY
+        STATEMENT).
       required: [gross, withheld, reversed, tips, net]
       additionalProperties: false
       properties:
@@ -2233,13 +2224,15 @@ components:
         STATEMENTS). EARNING: an earning recorded, with its breakdown; `amount` is its net.
         EARNING_REVERSED: an earning reversed, possibly from an earlier period; `amount` is minus
         its net. TIP: a tip share received; TIP_REFUNDED: a tip share refunded before payout, a
-        negative amount. P1.F2 adds PAYOUT: clients skip a `kind` they do not know.
+        negative amount. PAYOUT: a payout item confirmed PAID (file header, PAYOUTS, PAY
+        STATEMENT), recorded at its `paidAt`; `amount` is what it paid, positive, and it is not
+        part of `totals.net`. Clients skip a `kind` they do not know.
       required: [kind, recordedAt, amount]
       additionalProperties: false
       properties:
         kind:
           type: string
-          enum: [EARNING, EARNING_REVERSED, TIP, TIP_REFUNDED]
+          enum: [EARNING, EARNING_REVERSED, TIP, TIP_REFUNDED, PAYOUT]
         recordedAt:
           type: string
           format: date-time
@@ -2277,6 +2270,10 @@ components:
           type: string
           format: uuid
           description: For TIP and TIP_REFUNDED.
+        payoutItemId:
+          type: string
+          format: uuid
+          description: For PAYOUT, the payout item (MyPayout `id`).
     PayStatement:
       type: object
       description: A pay statement with every line, in the order recorded, and its totals.

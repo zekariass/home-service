@@ -31,6 +31,7 @@ import com.homeservice.api.shared.money.Money;
  * | gateway-fee-charged     | GATEWAY_FEES                 fee            | CUSTOMER_RECEIPTS            fee         |
  * | refund-issued           | REFUNDS                      amount         | CUSTOMER_RECEIPTS            amount      |
  * | tip-received            | CUSTOMER_RECEIPTS            amount         | TIPS_PAYABLE (provider)      amount      |
+ * | tip-paid-out            | TIPS_PAYABLE (provider)      tips           | CUSTOMER_RECEIPTS            tips        |
  * | earning-accrued         | PLATFORM_REVENUE             gross          | PROVIDER_PAYABLES_PENDING    net         |
  * |                         |                                             | TAXES_WITHHELD               withheld    |
  * | earning-released        | PROVIDER_PAYABLES_PENDING    net            | PROVIDER_PAYABLES_AVAILABLE  net         |
@@ -65,8 +66,9 @@ import com.homeservice.api.shared.money.Money;
  * remitted to the tax authority, is not decided. Also open:
  * <ul>
  * <li>gateway fees on refunds and payouts;</li>
- * <li>whether tips go through a hold or withholding (tips have no states yet), and how tips are
- * paid out (no tip payout rule yet);</li>
+ * <li>whether tips go through a hold or withholding (tips have no states yet). Tips are paid
+ * out with a provider's payout item ({@code tip-paid-out}, one posting per PAID item, as
+ * {@code earning-paid} pays out of CUSTOMER_RECEIPTS);</li>
  * <li>refunding a tip: {@code refund-issued} debits REFUNDS, a contra-revenue account, although a
  * tip never was revenue, so a tip refund needs its own rule (debit TIPS_PAYABLE) once decided;</li>
  * <li>recovering pay already paid out (a paid earning cannot be reversed).</li>
@@ -113,6 +115,20 @@ final class PostingRules {
 		return posting("tip-received", tip, null, List.of(
 				PostingLine.debit(LedgerAccount.platform(CUSTOMER_RECEIPTS, currency), amount),
 				PostingLine.credit(LedgerAccount.provider(TIPS_PAYABLE, providerId, currency), amount)));
+	}
+
+	/** The reference type of payout items, for the paying out of their tips. */
+	static final String PAYOUT_ITEM_REFERENCE_TYPE = PayoutItemTransitions.RECORD_TYPE;
+
+	/**
+	 * The tips a PAID payout item paid out (ledger.yaml PAYOUT ITEM STATES: "tips paid out"): the
+	 * provider's TIPS_PAYABLE falls by them, paid out of CUSTOMER_RECEIPTS like the item's earnings.
+	 */
+	static Posting tipPaidOut(UUID payoutItemId, UUID providerId, Money tips) {
+		String currency = tips.currency();
+		return posting("tip-paid-out", LedgerReference.of(PAYOUT_ITEM_REFERENCE_TYPE, payoutItemId), null, List.of(
+				PostingLine.debit(LedgerAccount.provider(TIPS_PAYABLE, providerId, currency), tips),
+				PostingLine.credit(LedgerAccount.platform(CUSTOMER_RECEIPTS, currency), tips)));
 	}
 
 	/** A newly recorded earning: the provider is owed its net pay, the tax authority the rest. */

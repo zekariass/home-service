@@ -11,6 +11,7 @@ import com.homeservice.api.identity.CurrentUser;
 import com.homeservice.api.identity.MarketPermissions;
 import com.homeservice.api.identity.Permission;
 import com.homeservice.api.identity.PrincipalType;
+import com.homeservice.api.identity.StepUpVerification;
 import com.homeservice.api.shared.market.MarketScope;
 
 /**
@@ -32,10 +33,24 @@ class LedgerCallers {
 
 	static final Permission APPROVE_EARNING_REVERSALS = Permission.of("ledger.approve-earning-reversals");
 
+	// OPEN-QUESTION: (P1.F2-C, ledger.yaml Q10) which roles hold the payout permissions.
+	// Placeholder: the proposed codes, which no role holds until identity's roles are seeded.
+
+	static final Permission VIEW_PAYOUTS = Permission.of("ledger.view-payouts");
+
+	static final Permission CREATE_PAYOUT_BATCHES = Permission.of("ledger.create-payout-batches");
+
+	static final Permission APPROVE_PAYOUT_BATCHES = Permission.of("ledger.approve-payout-batches");
+
+	static final Permission PAY_PAYOUT_BATCHES = Permission.of("ledger.pay-payout-batches");
+
 	private final MarketPermissions permissions;
 
-	LedgerCallers(MarketPermissions permissions) {
+	private final StepUpVerification stepUp;
+
+	LedgerCallers(MarketPermissions permissions, StepUpVerification stepUp) {
 		this.permissions = permissions;
+		this.stepUp = stepUp;
 	}
 
 	/** The signed-in provider's account ID; 403 for customers and staff. */
@@ -45,6 +60,16 @@ class LedgerCallers {
 			throw new AccessNotPermittedException();
 		}
 		return user.id();
+	}
+
+	/**
+	 * The signed-in provider's account ID, for a sensitive action (Design §15.10: changing the
+	 * payout account): 403 for customers and staff, 401 step-up-required without a fresh step-up.
+	 */
+	UUID providerWithFreshStepUp() {
+		UUID accountId = provider();
+		this.stepUp.require();
+		return accountId;
 	}
 
 	/**

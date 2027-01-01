@@ -5,7 +5,9 @@
  * payout reconciliation (Design §15.2, §10.8). Today it holds the ledger itself (P0.27): the chart
  * of accounts, posting rules, immutable entries, provider earnings with their states, and balance
  * queries; and provider earnings (P1.F1): the dispute window and its release timer, holds,
- * reversals with a second approver, and pay statements. Payout batches follow in P1.F2.
+ * reversals with a second approver, and pay statements; and payouts (P1.F2-1): providers' payout
+ * methods, payout batches with a second approver, and the BANK_FILE channel (export and result
+ * upload). Transfer channels (dispatch, webhook, status check) follow in P1.F2-2.
  * <p>
  * <b>Published API</b>, the only types other modules may use: the types in this package.
  * <ul>
@@ -23,8 +25,15 @@
  * the reversal with a second approver (ledger.yaml).</li>
  * <li>{@link com.homeservice.api.ledger.ProviderEarningsService}: a provider's own earnings,
  * balances and pay statements, and staff's reading of any provider's statements.</li>
+ * <li>{@link com.homeservice.api.ledger.PayoutMethodService}: the market's payout channels and a
+ * provider's payout methods (account numbers go in once and only their last four characters come
+ * out).</li>
+ * <li>{@link com.homeservice.api.ledger.PayoutBatchService}: payout batches: the maker, the
+ * checker, the bank file and the bank's result, and a provider's payouts.</li>
  * <li>{@link com.homeservice.api.ledger.EarningStatusChanged}: published after every earning state
- * change.</li>
+ * change; {@link com.homeservice.api.ledger.PayoutBatchStatusChanged},
+ * {@link com.homeservice.api.ledger.PayoutItemStatusChanged} and
+ * {@link com.homeservice.api.ledger.PayoutMethodAdded} likewise for payouts.</li>
  * <li>The chart of accounts ({@link com.homeservice.api.ledger.LedgerAccountType}), view records
  * and exceptions.</li>
  * </ul>
