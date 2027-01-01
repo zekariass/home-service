@@ -73,6 +73,43 @@ class SafeguardingGateTests {
 	}
 
 	@Test
+	void aProviderHeldBackIsNotClearedForNewWorkOnly() {
+		SafeguardingGate gate = gate(new SafeguardingClearanceSource() {
+
+			@Override
+			public Map<UUID, Verdict> verdicts(String serviceCode, String riskTierCode, @Nullable UUID customerId,
+					boolean forPlacement, java.util.Collection<UUID> providerIds) {
+				return Map.of(FIRST, Verdict.CLEARED, SECOND, Verdict.CLEARED);
+			}
+
+			@Override
+			public java.util.Set<UUID> heldFromNewWork(java.util.Collection<UUID> providerIds) {
+				return java.util.Set.of(FIRST);
+			}
+
+		});
+		UUID household = UUID.randomUUID();
+
+		assertThat(gate.verdictsForNewWork("child-minding", "enhanced-safeguarding", household, false,
+				List.of(FIRST, SECOND)))
+			.containsEntry(FIRST, Verdict.REQUIREMENT_NOT_MET)
+			.containsEntry(SECOND, Verdict.CLEARED);
+		assertThat(gate.cleared("child-minding", "enhanced-safeguarding", household, false, FIRST))
+			.as("work already accepted is not affected (Q8)")
+			.isTrue();
+	}
+
+	@Test
+	void aSourceWithoutTheHoldHoldsEveryoneBackFromNewWork() {
+		SafeguardingGate gate = gate((service, tier, household, placement, providers) -> Map.of(FIRST, Verdict.CLEARED));
+
+		assertThat(gate.verdictsForNewWork("child-minding", "enhanced-safeguarding", UUID.randomUUID(), false,
+				List.of(FIRST)))
+			.as("the SPI's default fails closed")
+			.containsEntry(FIRST, Verdict.REQUIREMENT_NOT_MET);
+	}
+
+	@Test
 	void eachVerdictHasItsBlocker() {
 		assertThat(SafeguardingGate.blocker(Verdict.CLEARED)).isNull();
 		assertThat(SafeguardingGate.blocker(Verdict.MEET_AND_GREET_NOT_RECORDED))

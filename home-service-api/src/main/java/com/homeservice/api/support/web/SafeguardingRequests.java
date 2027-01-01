@@ -10,6 +10,9 @@ import jakarta.validation.constraints.Size;
 
 import org.jspecify.annotations.Nullable;
 
+import com.homeservice.api.support.FirstVisitReviewDecision;
+import com.homeservice.api.support.FirstVisitReviewMethod;
+import com.homeservice.api.support.FirstVisitReviewResult;
 import com.homeservice.api.support.MeetAndGreetCancellationReason;
 import com.homeservice.api.support.MeetAndGreetMode;
 import com.homeservice.api.support.MeetAndGreetResult;
@@ -93,6 +96,30 @@ final class SafeguardingRequests {
 		@Override
 		public String toString() {
 			return "RevocationInput[lockVersion=" + this.lockVersion + ", reasonCode=" + this.reasonCode + "]";
+		}
+
+	}
+
+	/** support.yaml FirstVisitReviewFindingInput. */
+	record FindingInput(@NotNull @Min(0) Long lockVersion, @NotNull FirstVisitReviewMethod method,
+			@NotNull FirstVisitReviewResult result, @NotNull Instant performedAt, @NotNull UUID performedBy,
+			@Nullable @Size(min = 1, max = 1000) String note) {
+
+		@Override
+		public String toString() {
+			return "FindingInput[lockVersion=" + this.lockVersion + ", method=" + this.method + ", result="
+					+ this.result + "]";
+		}
+
+	}
+
+	/** support.yaml FirstVisitReviewDecisionInput. */
+	record ReviewDecisionInput(@NotNull @Min(0) Long lockVersion, @NotNull FirstVisitReviewDecision decision,
+			@Nullable @Size(min = 1, max = 1000) String note) {
+
+		@Override
+		public String toString() {
+			return "ReviewDecisionInput[lockVersion=" + this.lockVersion + ", decision=" + this.decision + "]";
 		}
 
 	}

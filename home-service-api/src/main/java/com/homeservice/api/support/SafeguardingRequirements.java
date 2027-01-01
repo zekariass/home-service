@@ -56,7 +56,7 @@ public class SafeguardingRequirements {
 		SafeguardingSettingsEntity found = settings.get();
 		return Optional.of(new SafeguardingRequirementsView(found.getRequirementsVersion(), tiers, overrides,
 				found.getAccessLogRetentionMonths(), found.isAccessLogRetentionIllustrative(),
-				found.getInPersonFirstPlacementCategoryCodes()));
+				found.getInPersonFirstPlacementCategoryCodes(), found.getClearanceLapseReminderDays()));
 	}
 
 	private static SafeguardingRequirementsView.RequirementSet set(SafeguardingRequirementSetEntity set,
@@ -70,7 +70,7 @@ public class SafeguardingRequirements {
 		return new SafeguardingRequirementsView.Item(item.getCode(), SafeguardingRequirementKind.valueOf(item.getKind()),
 				(stage != null) ? PipelineStage.valueOf(stage) : null, item.getTrainingModuleCode(),
 				item.getReverifyAfterMonths(), item.getReviewedVisitCount(), item.getReviewDueHoursAfterVisit(),
-				item.isIllustrative());
+				item.getReviewOverdueBlockHours(), item.isIllustrative());
 	}
 
 }

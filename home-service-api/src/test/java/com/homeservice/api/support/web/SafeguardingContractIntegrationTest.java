@@ -30,13 +30,14 @@ import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.time.TestClock;
+import com.homeservice.api.support.FirstVisitReviewView;
 import com.homeservice.api.support.MeetAndGreetView;
 import com.homeservice.api.support.SafeguardingTestData;
 
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The safeguarding operations of P1.S1-1 answer as {@code contracts/openapi/modules/support.yaml}
+ * The safeguarding operations of P1.S1-1 and P1.S1-2 answer as {@code contracts/openapi/modules/support.yaml}
  * says, over HTTP: bodies with no missing and no undocumented fields, {@code Cache-Control:
  * no-store}, the sections withheld without their permissions, the officer's permission (Q1; no
  * migration grants it, {@code SafeguardingOfficerSeedTests}), Q6(a) and the access log (Q11, Q12).
@@ -63,6 +64,10 @@ class SafeguardingContractIntegrationTest {
 	static final String ACCESS_LOG = "support.view-access-log";
 
 	static final String VETTING = "provider.view-vetting-details";
+
+	static final String RECORD = "support.record-first-visit-reviews";
+
+	static final String REVIEW = BASE + "/first-visit-reviews/{reviewId}";
 
 	@LocalServerPort
 	int port;
@@ -247,6 +252,78 @@ class SafeguardingContractIntegrationTest {
 		assertThat(revoked).containsEntry("status", "REVOKED");
 		assertThat((List<Map<String, Object>>) revoked.get("history")).extracting(change -> change.get("to"))
 			.containsExactly("SCHEDULED", "AWAITING_APPROVAL", "APPROVED", "REVOKED");
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void aFirstVisitReviewAndTheQueueAnswerAsTheContractSaysAndOnlyTheOfficerDecides() {
+		FirstVisitReviewView pending = this.safeguarding.pendingReview(this.provider, this.household, this.care,
+				NOW.minus(Duration.ofHours(3)));
+		String path = BASE + "/first-visit-reviews/" + pending.id();
+		UUID supervisor = user(RECORD, VIEW, APPROVE);
+
+		Map<String, Object> queue = call(HttpMethod.GET, BASE + "/queue?kind=FIRST_VISIT_REVIEW_DUE", BASE + "/queue",
+				null, token(this.officerId), 200);
+		assertThat((List<Map<String, Object>>) queue.get("items"))
+			.filteredOn(item -> item.get("recordId").equals(pending.id().toString()))
+			.singleElement()
+			.satisfies(item -> assertThat(item).containsEntry("kind", "FIRST_VISIT_REVIEW_DUE")
+				.containsEntry("overdue", false));
+		call(HttpMethod.GET, BASE + "/queue?kind=FIRST_VISIT_REVIEW_DUE&kind=FIRST_VISIT_REVIEW_DUE", BASE + "/queue",
+				null, token(this.officerId), 400);
+		Map<String, Object> list = call(HttpMethod.GET, BASE + "/first-visit-reviews?providerId=" + this.provider,
+				BASE + "/first-visit-reviews", null, token(this.officerId), 200);
+		assertThat((List<Map<String, Object>>) list.get("items")).extracting(item -> item.get("id"))
+			.containsExactly(pending.id().toString());
+
+		call(HttpMethod.POST, path + "/finding", REVIEW + "/finding",
+				body("lockVersion", pending.lockVersion(), "method", "CHECK_IN_CALL", "result", "CONCERNS",
+						"performedAt", NOW.minus(Duration.ofHours(1)).toString(), "performedBy", supervisor),
+				token(this.officerId), 403);
+		Map<String, Object> found = call(HttpMethod.POST, path + "/finding", REVIEW + "/finding",
+				body("lockVersion", pending.lockVersion(), "method", "CHECK_IN_CALL", "result", "CONCERNS",
+						"performedAt", NOW.minus(Duration.ofHours(1)).toString(), "performedBy", supervisor, "note",
+						"Example finding note"),
+				token(supervisor), 200);
+		assertThat(found).containsEntry("status", "AWAITING_APPROVAL");
+		assertThat((Map<String, Object>) found.get("finding")).containsEntry("result", "CONCERNS");
+
+		// The queue puts concerns first, ahead of an overdue review, and shows each review's result.
+		FirstVisitReviewView overdue = this.safeguarding.pendingReview(this.provider, this.household, this.care,
+				NOW.minus(Duration.ofHours(40)));
+		List<Map<String, Object>> ordered = ((List<Map<String, Object>>) call(HttpMethod.GET, BASE + "/queue",
+				BASE + "/queue", null, token(this.officerId), 200)
+			.get("items")).stream()
+			.filter(item -> List.of(pending.id().toString(), overdue.id().toString()).contains(item.get("recordId")))
+			.toList();
+		assertThat(ordered).extracting(item -> item.get("recordId"))
+			.containsExactly(pending.id().toString(), overdue.id().toString());
+		assertThat(ordered.get(0)).containsEntry("result", "CONCERNS");
+		assertThat(ordered.get(1)).containsEntry("overdue", true);
+		assertThat(ordered.get(1).get("result")).isNull();
+
+		// Only the officer decides: staff without the officer's permission, and the supervisor who made
+		// and recorded the call although holding it, get the same generic 403 (Q8).
+		Object lockVersion = found.get("lockVersion");
+		call(HttpMethod.POST, path + "/decision", REVIEW + "/decision",
+				body("lockVersion", lockVersion, "decision", "APPROVE"), token(user(RECORD, VIEW, NOTES, MANAGE)), 403);
+		call(HttpMethod.POST, path + "/decision", REVIEW + "/decision",
+				body("lockVersion", lockVersion, "decision", "APPROVE"), token(supervisor), 403);
+		Map<String, Object> approved = call(HttpMethod.POST, path + "/decision", REVIEW + "/decision",
+				body("lockVersion", lockVersion, "decision", "APPROVE"), token(this.officerId), 200);
+		assertThat(approved).containsEntry("status", "APPROVED");
+		assertThat((Map<String, Object>) approved.get("decision")).containsEntry("decision", "APPROVE");
+
+		Map<String, Object> withheld = call(HttpMethod.GET, path, REVIEW, null, token(this.officerId), 200);
+		assertThat(withheld).doesNotContainKey("notes").containsEntry("withheld", List.of("SAFEGUARDING_NOTES"));
+		assertThat(this.safeguarding.accesses(pending.id())).isZero();
+		Map<String, Object> withNotes = call(HttpMethod.GET, path, REVIEW, null, token(this.managerId), 200);
+		assertThat((List<Map<String, Object>>) withNotes.get("notes")).extracting(note -> note.get("text"))
+			.containsExactly("Example finding note");
+		assertThat(this.safeguarding.accesses(pending.id())).isEqualTo(1);
+		assertThat((List<Map<String, Object>>) withNotes.get("history")).extracting(change -> change.get("to"))
+			.containsExactly("PENDING", "AWAITING_APPROVAL", "APPROVED");
+		call(HttpMethod.GET, BASE + "/first-visit-reviews/" + UuidV7.next(), REVIEW, null, token(this.officerId), 404);
 	}
 
 	@Test

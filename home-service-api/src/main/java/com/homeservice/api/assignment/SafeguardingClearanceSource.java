@@ -2,6 +2,7 @@ package com.homeservice.api.assignment;
 
 import java.util.Collection;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -31,6 +32,17 @@ public interface SafeguardingClearanceSource {
 	 */
 	Map<UUID, Verdict> verdicts(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId,
 			boolean forPlacement, Collection<UUID> providerIds);
+
+	/**
+	 * The providers among {@code providerIds} held back from NEW enhanced-tier work now, with any
+	 * household (support.yaml Q8, owner 2026-12-31: a concern raised in a first-visit review "hides
+	 * the provider from new enhanced-tier work until the officer has acted"). Asked only where work is
+	 * taken on (the candidate search and every assignment step, {@link SafeguardingGate#verdictsForNewWork});
+	 * work already accepted is not affected. FAIL CLOSED: this default holds everyone back.
+	 */
+	default Set<UUID> heldFromNewWork(Collection<UUID> providerIds) {
+		return Set.copyOf(providerIds);
+	}
 
 	/** One provider's verdict. */
 	enum Verdict {

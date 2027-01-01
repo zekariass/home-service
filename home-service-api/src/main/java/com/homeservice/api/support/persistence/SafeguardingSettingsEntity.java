@@ -34,6 +34,9 @@ public class SafeguardingSettingsEntity extends MarketScopedEntity {
 	@Column(name = "in_person_first_placement_category_codes", nullable = false, updatable = false)
 	private List<String> inPersonFirstPlacementCategoryCodes = new ArrayList<>();
 
+	@Column(name = "clearance_lapse_reminder_days", updatable = false)
+	private @Nullable Integer clearanceLapseReminderDays;
+
 	@Column(name = "illustrative", nullable = false, updatable = false)
 	private boolean illustrative;
 
@@ -54,6 +57,10 @@ public class SafeguardingSettingsEntity extends MarketScopedEntity {
 
 	public List<String> getInPersonFirstPlacementCategoryCodes() {
 		return List.copyOf(inPersonFirstPlacementCategoryCodes);
+	}
+
+	public @Nullable Integer getClearanceLapseReminderDays() {
+		return clearanceLapseReminderDays;
 	}
 
 	public boolean isIllustrative() {

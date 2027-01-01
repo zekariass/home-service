@@ -36,6 +36,9 @@ public class SafeguardingRequirementItemEntity extends MarketScopedEntity {
 	@Column(name = "reviewed_visit_count", updatable = false)
 	private @Nullable Integer reviewedVisitCount;
 
+	@Column(name = "review_overdue_block_hours", updatable = false)
+	private @Nullable Integer reviewOverdueBlockHours;
+
 	@Column(name = "review_due_hours_after_visit", updatable = false)
 	private @Nullable Integer reviewDueHoursAfterVisit;
 
@@ -78,6 +81,10 @@ public class SafeguardingRequirementItemEntity extends MarketScopedEntity {
 
 	public @Nullable Integer getReviewDueHoursAfterVisit() {
 		return reviewDueHoursAfterVisit;
+	}
+
+	public @Nullable Integer getReviewOverdueBlockHours() {
+		return reviewOverdueBlockHours;
 	}
 
 	public int getSortOrder() {

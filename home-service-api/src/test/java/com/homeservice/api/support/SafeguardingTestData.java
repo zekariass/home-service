@@ -19,6 +19,8 @@ import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.time.TestClock;
+import com.homeservice.api.support.persistence.FirstVisitReviewEntity;
+import com.homeservice.api.support.persistence.FirstVisitReviewRepository;
 
 /**
  * Safeguarding records for tests, in the seeded Ethiopia market, with fake data only: the
@@ -33,6 +35,9 @@ public final class SafeguardingTestData {
 
 	public static final String TRAINING_MODULE = "safeguarding-basics";
 
+	/** The provider's notification before a safeguarding check lapses (SafeguardingLapses). */
+	public static final String LAPSE_REMINDER_TYPE = SafeguardingLapses.REMINDER_TYPE;
+
 	private static final Actor SYSTEM = Actor.system("test");
 
 	private final JdbcClient jdbc;
@@ -45,11 +50,17 @@ public final class SafeguardingTestData {
 
 	private final TestClock clock;
 
+	private final FirstVisitReviewRepository reviews;
+
+	private final FirstVisitReviewService firstVisitReviews;
+
 	private final List<UUID> completions = new ArrayList<>();
 
 	private final List<UUID> records = new ArrayList<>();
 
 	private final List<UUID> signOffs = new ArrayList<>();
+
+	private final List<UUID> providers = new ArrayList<>();
 
 	private @Nullable UUID createdModule;
 
@@ -59,6 +70,8 @@ public final class SafeguardingTestData {
 		this.transactions = context.getBean(TransactionTemplate.class);
 		this.meetAndGreets = context.getBean(MeetAndGreetService.class);
 		this.clock = context.getBean(TestClock.class);
+		this.reviews = context.getBean(FirstVisitReviewRepository.class);
+		this.firstVisitReviews = context.getBean(FirstVisitReviewService.class);
 	}
 
 	/**
@@ -101,6 +114,17 @@ public final class SafeguardingTestData {
 		});
 		this.completions.add(id);
 		this.signOffs.add(signOff);
+		trackProvider(providerId);
+	}
+
+	/**
+	 * Tracks a provider for {@link #deleteAll}: their first-visit reviews (with their staff notes and
+	 * timers), their lapse timers and their lapse reminders.
+	 */
+	public void trackProvider(UUID providerId) {
+		if (!this.providers.contains(providerId)) {
+			this.providers.add(providerId);
+		}
 	}
 
 	/**
@@ -155,6 +179,33 @@ public final class SafeguardingTestData {
 		return scheduled;
 	}
 
+	/**
+	 * A PENDING first-visit review of the provider's visit with the household, as support creates it
+	 * when an assignment is ACCEPTED (with its initial history), due 24 hours after the visit and
+	 * blocking 48 hours later (Q7, ILLUSTRATIVE). Fake IDs for the assignment and the occurrence.
+	 */
+	public FirstVisitReviewView pendingReview(UUID providerId, UUID customerId, String serviceCode, Instant visitStartsAt) {
+		trackProvider(providerId);
+		Instant ends = visitStartsAt.plus(Duration.ofHours(2));
+		Instant dueBy = ends.plus(Duration.ofHours(24));
+		FirstVisitReviewEntity review = new FirstVisitReviewEntity(UuidV7.next(), UuidV7.next(), providerId, customerId,
+				serviceCode, "test-category", 1, visitStartsAt, ends, dueBy, dueBy.plus(Duration.ofHours(48)),
+				FirstVisitReviewStatus.PENDING.name());
+		inTransaction(() -> {
+			this.reviews.saveAndFlush(review);
+			this.history.recordTransition(new StatusChange(FirstVisitReviewLifecycle.RECORD_TYPE, review.id(), ETHIOPIA,
+					null, FirstVisitReviewStatus.PENDING.name(), FirstVisitReviewLifecycle.CREATED_EVENT, SYSTEM, "test",
+					null, this.clock.instant()));
+		});
+		return MarketScope.call(ETHIOPIA, () -> this.firstVisitReviews.list(providerId, customerId, List.of(), false,
+				null, 100))
+			.items()
+			.stream()
+			.filter(found -> found.id().equals(review.id()))
+			.findFirst()
+			.orElseThrow();
+	}
+
 	/** Tracks a meet-and-greet made elsewhere, for {@link #deleteAll}. */
 	public void track(UUID meetAndGreetId) {
 		this.records.add(meetAndGreetId);
@@ -169,6 +220,24 @@ public final class SafeguardingTestData {
 	}
 
 	public void deleteAll() {
+		if (!this.providers.isEmpty()) {
+			Map<String, Object> ids = Map.of("ids", this.providers);
+			String reviews = "select id from first_visit_reviews where provider_id in (:ids)";
+			this.jdbc.sql("delete from safeguarding_staff_notes where record_id in (" + reviews + ")").params(ids).update();
+			this.jdbc.sql("delete from shared_timer where target_id in (" + reviews + ") or target_id in (:ids)")
+				.params(ids)
+				.update();
+			this.jdbc.sql("delete from first_visit_reviews where provider_id in (:ids)").params(ids).update();
+			String reminders = "select id from notifications where notification_type = :type and recipient_id in (:ids)";
+			Map<String, Object> notices = Map.of("ids", this.providers, "type", LAPSE_REMINDER_TYPE);
+			this.jdbc.sql("delete from notification_deliveries where notification_id in (" + reminders + ")")
+				.params(notices)
+				.update();
+			this.jdbc.sql("delete from notifications where notification_type = :type and recipient_id in (:ids)")
+				.params(notices)
+				.update();
+			this.providers.clear();
+		}
 		if (!this.records.isEmpty()) {
 			Map<String, Object> ids = Map.of("ids", this.records);
 			this.jdbc.sql("delete from safeguarding_staff_notes where record_id in (:ids)").params(ids).update();

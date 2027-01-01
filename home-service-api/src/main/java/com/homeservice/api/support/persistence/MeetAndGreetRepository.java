@@ -35,4 +35,7 @@ public interface MeetAndGreetRepository extends JpaRepository<MeetAndGreetEntity
 	List<MeetAndGreetEntity> findPage(@Param("providerId") @Nullable UUID providerId, @Param("customerId") @Nullable UUID customerId,
 			@Param("anyStatus") boolean anyStatus, @Param("statuses") Collection<String> statuses, Pageable page);
 
+	/** Meet-and-greets in these statuses (the safeguarding queue). */
+	List<MeetAndGreetEntity> findByStatusIn(Collection<String> statuses);
+
 }

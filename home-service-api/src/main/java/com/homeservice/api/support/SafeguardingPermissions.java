@@ -14,7 +14,7 @@ import com.homeservice.api.identity.Permission;
  */
 public final class SafeguardingPermissions {
 
-	/** The requirements, clearances and meet-and-greets, without staff notes. */
+	/** The requirements, clearances, meet-and-greets, first-visit reviews and the queue, without staff notes. */
 	public static final Permission VIEW = Permission.of("support.view-safeguarding");
 
 	/** The staff notes of those records; each read is logged in the access log. */
@@ -23,7 +23,13 @@ public final class SafeguardingPermissions {
 	/** Schedule, reschedule and cancel meet-and-greets, and record their outcome. */
 	public static final Permission MANAGE_MEET_AND_GREETS = Permission.of("support.manage-meet-and-greets");
 
-	/** The safeguarding officer's decisions: approve, reject or revoke a meet-and-greet. */
+	/** Record the finding of a first-visit review: the supervisor's visit or check-in call. */
+	public static final Permission RECORD_FIRST_VISIT_REVIEWS = Permission.of("support.record-first-visit-reviews");
+
+	/**
+	 * The safeguarding officer's decisions: approve, reject or revoke a meet-and-greet, and approve,
+	 * return or escalate a first-visit review.
+	 */
 	public static final Permission APPROVE = Permission.of("support.approve-safeguarding");
 
 	/** The access log of sensitive household details (Q12). */
