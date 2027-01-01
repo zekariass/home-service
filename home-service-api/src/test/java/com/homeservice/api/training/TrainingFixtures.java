@@ -360,6 +360,13 @@ final class TrainingFixtures {
 	}
 
 	void deleteCreated() {
+		// A path change's listener evaluates every provider of the market, holding each one's lock: let
+		// the ones still running finish before the rows go, so none reaches into the next test.
+		eventually(() -> this.jdbc.sql("""
+				select count(*) from event_publication
+				where completion_date is null and coalesce(status, '') not in ('FAILED', 'ABANDONED')
+				  and event_type = :type
+				""").param("type", CertificationPathChanged.class.getName()).query(Long.class).single() == 0);
 		this.jdbc.sql("delete from shared_timer where target_type in (:types)")
 			.param("types", List.of(QuizAttemptExpiry.TARGET_TYPE, TrainingIdempotency.PURGE_TARGET_TYPE,
 					CertificationExpiry.TARGET_TYPE))
