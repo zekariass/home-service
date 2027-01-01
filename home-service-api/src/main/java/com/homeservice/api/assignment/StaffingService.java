@@ -101,11 +101,14 @@ public class StaffingService {
 
 	private final TransactionTemplate readOnly;
 
+	private final SafeguardingGate safeguarding;
+
 	StaffingService(StaffingQueries staffing, AssignmentQueries assignments, AgreementService agreements,
 			ProviderDirectory providers, CandidateSearch search, MarketSettings markets,
 			AutomaticRunCoverage automaticRuns, AuditLog audit, ApplicationEventPublisher events, ProviderTime time,
-			ProviderStandings standings, PlatformTransactionManager transactionManager) {
+			ProviderStandings standings, SafeguardingGate safeguarding, PlatformTransactionManager transactionManager) {
 		this.standings = standings;
+		this.safeguarding = safeguarding;
 		this.staffing = staffing;
 		this.assignments = assignments;
 		this.agreements = agreements;
@@ -296,9 +299,12 @@ public class StaffingService {
 		List<StaffingView.Slot> slotViews = new ArrayList<>();
 		Map<UUID, Standing> standings = new HashMap<>();
 		if (withStandings && NOT_BEGUN.contains(occurrence.status())) {
-			rows.stream()
+			List<UUID> accepted = rows.stream()
 				.filter(row -> row.status().equals(AssignmentStatus.ACCEPTED.name()))
-				.forEach(row -> standings.put(row.providerId(), standing(named.get(row.providerId()), agreed)));
+				.map(AssignmentRow::providerId)
+				.toList();
+			accepted.forEach(id -> standings.put(id, standing(named.get(id), agreed)));
+			flagUncleared(accepted, agreed, agreement.recipientCustomerId(), standings);
 		}
 		for (SlotRow slot : slots) {
 			List<AssignmentRow> theirs = rows.stream().filter(row -> row.slotId().equals(slot.id())).toList();
@@ -314,6 +320,25 @@ public class StaffingService {
 				location.map(ServiceLocationView::coverageZoneId).orElse(null),
 				location.map(ServiceLocationView::pin).orElse(null), slotViews, escalatedAt, escalated,
 				record.map(RecordRow::version).orElse(0L));
+	}
+
+	/**
+	 * An ACCEPTED provider of an enhanced-tier visit who is no longer cleared for its safeguarding
+	 * requirements with the household (a check lapsed, a meet-and-greet revoked) stands as NOT_ELIGIBLE:
+	 * the slot is flagged PROVIDER_NOT_ELIGIBLE and staff replace them; nothing is cancelled
+	 * automatically, and the job's details are withheld ({@link JobDetailsRelease}; support.yaml Q9).
+	 * The agreement's recorded tier decides here (the details' release also checks the current one).
+	 */
+	private void flagUncleared(List<UUID> accepted, AgreedServiceView agreed, UUID household,
+			Map<UUID, Standing> standings) {
+		if (accepted.isEmpty() || !this.markets.needsMeetAndGreet(agreed.riskTierCode(), agreed.riskTierCode())) {
+			return;
+		}
+		this.safeguarding.verdicts(agreed.serviceCode(), agreed.riskTierCode(), household, accepted).forEach((id, verdict) -> {
+			if (verdict != SafeguardingClearanceSource.Verdict.CLEARED && standings.get(id) == Standing.ASSIGNABLE) {
+				standings.put(id, Standing.NOT_ELIGIBLE);
+			}
+		});
 	}
 
 	/** The ACCEPTED provider's standing for the service now, fail-closed. */

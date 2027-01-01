@@ -99,10 +99,11 @@ class BookingSafeguardingIntegrationTest {
 		// The customer always sees their own answers.
 		RequestView own = inEthiopia(() -> this.requests.getOwn(this.fixtures.customerId, request.id()));
 		assertThat(own.form().answers().get(PROTECTED_QUESTION).asInt()).isEqualTo(3);
+		assertThat(viewedEntries(request.id())).as("a customer's own read is not in the access log (Q11)").isZero();
 	}
 
 	@Test
-	void staffWithThePermissionSeeEverythingAndTheViewIsAudited() {
+	void staffWithThePermissionSeeEverythingAndTheViewIsInTheAccessLog() {
 		RequestView request = this.fixtures.requestUnderReview(BookingFixtures.ANSWERS_WITH_HOUSEHOLD);
 		OfferView created = inEthiopia(
 				() -> this.offers.create(this.fixtures.staff, request.id(), this.fixtures.draft()));
@@ -119,11 +120,16 @@ class BookingSafeguardingIntegrationTest {
 		assertThat(forStaff.form().withheldQuestions()).isEmpty();
 		assertThat(viewedEntries(offer.id())).isEqualTo(1);
 		assertThat(viewedEntries(request.id())).isEqualTo(1);
+		// The access log names the section, purpose and household, never the answers or question IDs.
 		assertThat(this.jdbc.sql("""
-				SELECT details::text FROM audit_log WHERE action = :action AND target_id = :target
-				""").param("action", Safeguarding.VIEWED_ACTION).param("target", offer.id().toString())
+				SELECT accessor_type || ' ' || basis_permission || ' ' || array_to_string(sections, ',') || ' '
+				    || purpose || ' ' || operation_id || ' ' || (customer_id = :household)
+				FROM sensitive_details_accesses WHERE record_id = :target
+				""").param("target", offer.id()).param("household", request.customerId())
 			.query(String.class)
-			.single()).contains(PROTECTED_QUESTION).doesNotContain("\"3\"");
+			.single()).isEqualTo("STAFF " + Safeguarding.PERMISSION + " form-answers offer-preparation "
+					+ "booking.offer.staff-view true")
+			.doesNotContain(PROTECTED_QUESTION);
 	}
 
 	@Test
@@ -144,9 +150,8 @@ class BookingSafeguardingIntegrationTest {
 	}
 
 	private int viewedEntries(UUID targetId) {
-		return this.jdbc.sql("SELECT count(*) FROM audit_log WHERE action = :action AND target_id = :target")
-			.param("action", Safeguarding.VIEWED_ACTION)
-			.param("target", targetId.toString())
+		return this.jdbc.sql("SELECT count(*) FROM sensitive_details_accesses WHERE record_id = :target")
+			.param("target", targetId)
 			.query(Integer.class)
 			.single();
 	}

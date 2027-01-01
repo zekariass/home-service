@@ -360,6 +360,16 @@ final class AssignmentTestData {
 				    (:id, 'am', 'Test care', 'A made-up test service.', true)""")
 			.param("id", id)
 			.update();
+		// The variant the staffing tests' orders name (StaffingTestData), removed with the service.
+		this.jdbc.sql("""
+				insert into service_variants (id, market_id, service_id, code, sort_order, active, version, created_at,
+				    updated_at)
+				values (:variant, :market, :id, 'deep', 1, true, 0, :now, :now)""")
+			.param("variant", UuidV7.next())
+			.param("market", ETHIOPIA)
+			.param("id", id)
+			.param("now", Timestamp.from(now))
+			.update();
 		this.services.add(id);
 		return code;
 	}

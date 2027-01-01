@@ -26,18 +26,23 @@ import com.homeservice.api.scheduling.agreement.AgreedServiceView;
 
 /**
  * Who may receive a job's details (assignment.yaml CUSTOMER DATA IN OFFERS AND JOBS; Q7): an
- * ACTIVE, eligible provider for a visit on an exempt risk tier, and nobody else, fail-closed. The
- * enhanced-safeguarding tier is withheld until P1.S1's clearance decides it.
+ * ACTIVE, eligible provider for a visit on an exempt risk tier, and, for an enhanced-tier visit,
+ * only a provider the safeguarding gate clears for the household, whose read is then logged
+ * (support.yaml ACCESS LOG, Q9); nobody else, fail-closed.
  */
 class JobDetailsReleaseTests {
 
 	static final UUID PROVIDER = UUID.fromString("01a2b000-0000-7000-8000-0000000c1b21");
+
+	static final UUID HOUSEHOLD = UUID.fromString("01a2b000-0000-7000-8000-0000000c1b22");
 
 	ProviderEligibilityService eligibility;
 
 	CatalogueService catalogue;
 
 	MarketSettings markets;
+
+	SafeguardingGate safeguarding;
 
 	JobDetailsRelease release;
 
@@ -48,7 +53,8 @@ class JobDetailsReleaseTests {
 		this.eligibility = mock(ProviderEligibilityService.class);
 		this.catalogue = mock(CatalogueService.class);
 		this.markets = mock(MarketSettings.class);
-		this.release = new JobDetailsRelease(this.eligibility, this.catalogue, this.markets);
+		this.safeguarding = mock(SafeguardingGate.class);
+		this.release = new JobDetailsRelease(this.eligibility, this.catalogue, this.markets, this.safeguarding);
 		this.provider = provider(ProviderStatus.ACTIVE);
 		currentTier("standard");
 		when(this.markets.needsMeetAndGreet("standard", "standard")).thenReturn(false);
@@ -60,21 +66,21 @@ class JobDetailsReleaseTests {
 	void anActiveEligibleProviderReceivesTheDetailsOfAStandardTierVisit() {
 		eligible(true);
 
-		assertThat(this.release.mayReceive(this.provider, service("standard"))).isTrue();
+		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.RELEASED);
 	}
 
 	@Test
 	void anIneligibleProviderDoesNot() {
 		eligible(false);
 
-		assertThat(this.release.mayReceive(this.provider, service("standard"))).isFalse();
+		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
 	}
 
 	@Test
 	void aSuspendedProviderDoesNotWhateverTheTier() {
 		eligible(true);
 
-		assertThat(this.release.mayReceive(provider(ProviderStatus.SUSPENDED), service("standard"))).isFalse();
+		assertThat(this.release.decide(provider(ProviderStatus.SUSPENDED), service("standard"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
 		verify(this.eligibility, never()).check(any(), any());
 	}
 
@@ -82,18 +88,37 @@ class JobDetailsReleaseTests {
 	void anEnhancedTierVisitIsWithheldByItsRecordedTierOrTheCurrentOne() {
 		eligible(true);
 
-		assertThat(this.release.mayReceive(this.provider, service("enhanced-safeguarding"))).isFalse();
+		assertThat(this.release.decide(this.provider, service("enhanced-safeguarding"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
 		currentTier("enhanced-safeguarding");
-		assertThat(this.release.mayReceive(this.provider, service("standard"))).isFalse();
+		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
+	}
+
+	@Test
+	void anEnhancedTierVisitIsReleasedAndLoggedOnlyWhenTheGateClearsTheProviderForTheHousehold() {
+		eligible(true);
+		when(this.safeguarding.cleared("house-cleaning", "enhanced-safeguarding", HOUSEHOLD, PROVIDER)).thenReturn(true);
+
+		assertThat(this.release.decide(this.provider, service("enhanced-safeguarding"), HOUSEHOLD))
+			.isEqualTo(JobDetailsRelease.Release.RELEASED_LOGGED);
+		assertThat(this.release.decide(this.provider, service("enhanced-safeguarding"), UUID.randomUUID()))
+			.isEqualTo(JobDetailsRelease.Release.WITHHELD);
+	}
+
+	@Test
+	void aStandardTierVisitNeverAsksTheGate() {
+		eligible(true);
+
+		this.release.decide(this.provider, service("standard"), HOUSEHOLD);
+		verify(this.safeguarding, never()).cleared(any(), any(), any(), any());
 	}
 
 	@Test
 	void aCheckThatCannotBeAnsweredWithholdsThem() {
 		when(this.eligibility.check(PROVIDER, "house-cleaning")).thenThrow(new IllegalStateException("down"));
-		assertThat(this.release.mayReceive(this.provider, service("standard"))).isFalse();
+		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
 
 		when(this.catalogue.getActiveService("house-cleaning")).thenThrow(new ServiceNotFoundException("house-cleaning"));
-		assertThat(this.release.mayReceive(this.provider, service("standard"))).isFalse();
+		assertThat(this.release.decide(this.provider, service("standard"), HOUSEHOLD)).isEqualTo(JobDetailsRelease.Release.WITHHELD);
 	}
 
 	private void eligible(boolean eligible) {

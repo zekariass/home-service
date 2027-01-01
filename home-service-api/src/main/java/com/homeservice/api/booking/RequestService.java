@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -130,6 +131,21 @@ public class RequestService {
 		this.audit = audit;
 		this.staffNotes = staffNotes;
 		this.clock = clock;
+	}
+
+	// Other modules
+
+	/**
+	 * A request's IDs and codes, without its personal data: a plain read (no lock, no customer or
+	 * staff check) for the modules that arrange work around a request (the support module's
+	 * meet-and-greets). Works in the caller's market scope.
+	 * @return empty if the current market has no such request
+	 */
+	@Transactional(readOnly = true)
+	public Optional<RequestSummaryView> findSummary(UUID requestId) {
+		return this.requests.findById(requestId)
+			.map(request -> new RequestSummaryView(request.id(), request.getStatus(), request.getCustomerId(),
+					request.getServiceCode(), request.getModel()));
 	}
 
 	// Customer
@@ -836,7 +852,7 @@ public class RequestService {
 			form = this.safeguarding.answers(request.getServiceCode(), request.getFormNumber(),
 					request.getFormVersionId(), request.getAnswers(), withhold);
 			if (staff != null) {
-				this.safeguarding.recordViewed(staff, BookingRecords.REQUEST, request.id(), this.safeguarding
+				this.safeguarding.recordViewed(staff, BookingRecords.REQUEST, request.id(), request.getCustomerId(), this.safeguarding
 					.answeredWithheld(request.getServiceCode(), request.getFormNumber(), request.getAnswers()));
 			}
 		}

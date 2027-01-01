@@ -89,9 +89,10 @@ import com.homeservice.api.shared.timers.Timers;
  * can have changed meanwhile, the provider's time ({@link CandidateSearch#timeBlockers}).
  * <p>
  * OPEN-QUESTION (assignment.yaml Q5; https://github.com/zekariass/home-service/pull/50): an
- * override on an enhanced-safeguarding service is maker-checker (P1.C1b-2). It cannot be reached
- * yet: every such visit has the MEET_AND_GREET_NOT_RECORDED blocker, which no override lifts, and
- * this service refuses such an override in any case (fail-closed).
+ * override on an enhanced-safeguarding service is maker-checker (P1.C1b-2). Until that is built,
+ * this service refuses such an override (fail-closed); the safeguarding blockers
+ * (MEET_AND_GREET_NOT_RECORDED, SAFEGUARDING_REQUIREMENT_NOT_MET, {@link SafeguardingGate}) are
+ * never overridable in any case.
  */
 @Service
 public class AssignmentService {

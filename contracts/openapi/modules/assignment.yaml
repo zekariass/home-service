@@ -1789,6 +1789,8 @@ paths:
           $ref: './identity.yaml#/components/responses/Unauthorized'
         '403':
           $ref: './identity.yaml#/components/responses/Forbidden'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   /api/v1/provider/jobs/{assignmentId}:
     parameters:
       - $ref: '#/components/parameters/AssignmentId'
@@ -1836,6 +1838,8 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
         '404':
           $ref: './shared.yaml#/components/responses/NotFound'
+        '503':
+          $ref: './support.yaml#/components/responses/AccessLogUnavailable'
   /api/v1/provider/jobs/{assignmentId}/withdrawal:
     parameters:
       - $ref: '#/components/parameters/AssignmentId'
@@ -3782,8 +3786,13 @@ components:
       description: >-
         A mandatory requirement the provider fails: never overridable (file header, CANDIDATE
         SEARCH; Q5, Q16). HOUSEHOLD_BLOCK covers both a customer's "do not send again" and an
-        upheld unsafe-household flag, and never says which.
-      enum: [PROVIDER_NOT_ELIGIBLE, TIME_CONFLICT, ON_LEAVE, WORK_LIMIT, HOUSEHOLD_BLOCK, MEET_AND_GREET_NOT_RECORDED, ALREADY_ON_OCCURRENCE]
+        upheld unsafe-household flag, and never says which. MEET_AND_GREET_NOT_RECORDED: no
+        approved meet-and-greet with the household in the service's category (support.yaml).
+        SAFEGUARDING_REQUIREMENT_NOT_MET: another safeguarding requirement of the service is not
+        met (a police clearance or health check not satisfied or due for re-verification, the
+        safeguarding training module not completed, or the clearance could not be checked), never
+        which (support.yaml CLEARANCE; P1.S1).
+      enum: [PROVIDER_NOT_ELIGIBLE, TIME_CONFLICT, ON_LEAVE, WORK_LIMIT, HOUSEHOLD_BLOCK, MEET_AND_GREET_NOT_RECORDED, ALREADY_ON_OCCURRENCE, SAFEGUARDING_REQUIREMENT_NOT_MET]
     CandidateFlagCode:
       type: string
       description: >-

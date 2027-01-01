@@ -168,6 +168,8 @@ public class CandidateSearch {
 
 	private final ProviderChecks checks;
 
+	private final SafeguardingGate safeguarding;
+
 	private final SearchAdmission admission;
 
 	private final TransactionTemplate transaction;
@@ -185,7 +187,7 @@ public class CandidateSearch {
 			StaffingQueries staffing, AssignmentQueries assignments, AuditLog audit,
 			ObjectProvider<ProviderRatingSource> ratings, ObjectProvider<HouseholdBlockSource> householdBlocks,
 			ObjectProvider<PreferredProviderSource> preferences, ProviderChecks checks, SearchAdmission admission,
-			PlatformTransactionManager transactionManager, Clock clock) {
+			SafeguardingGate safeguarding, PlatformTransactionManager transactionManager, Clock clock) {
 		this.markets = markets;
 		this.versions = versions;
 		this.agreements = agreements;
@@ -206,6 +208,7 @@ public class CandidateSearch {
 		this.preferences = preferences;
 		this.checks = checks;
 		this.admission = admission;
+		this.safeguarding = safeguarding;
 		this.transaction = new TransactionTemplate(transactionManager);
 		this.ownTransaction = new TransactionTemplate(transactionManager);
 		this.ownTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -765,6 +768,11 @@ public class CandidateSearch {
 		}
 		boolean enhanced = this.markets.needsMeetAndGreet(target.summary().riskTierCode(),
 				target.service().riskTier().code());
+		// The safeguarding clearance of every provider, for the household (support.yaml CLEARANCE),
+		// fail-closed: asked in one call for the whole search.
+		Map<UUID, SafeguardingClearanceSource.Verdict> clearance = enhanced
+				? this.safeguarding.verdicts(target.service().code(), target.summary().riskTierCode(),
+						target.customerId(), ids) : Map.of();
 		List<String> languages = query.languageCodes().isEmpty() ? target.recordedLanguages() : query.languageCodes();
 
 		List<Assessed> assessed = new ArrayList<>();
@@ -792,10 +800,12 @@ public class CandidateSearch {
 				blockers.add(new Blocker(CandidateBlockerCode.ALREADY_ON_OCCURRENCE, List.of(), null));
 			}
 			if (enhanced) {
-				// OPEN-QUESTION (P1.C0-C, Q5; https://github.com/zekariass/home-service/pull/50): no
-				// meet-and-greet record exists yet, so no provider can be assigned to an
-				// enhanced-tier visit (fail-closed, as the contract says).
-				blockers.add(new Blocker(CandidateBlockerCode.MEET_AND_GREET_NOT_RECORDED, List.of(), null));
+				// Fail-closed: a provider without a verdict is not cleared.
+				CandidateBlockerCode unmet = SafeguardingGate.blocker(clearance.getOrDefault(id,
+						SafeguardingClearanceSource.Verdict.REQUIREMENT_NOT_MET));
+				if (unmet != null) {
+					blockers.add(new Blocker(unmet, List.of(), null));
+				}
 			}
 
 			boolean inCoverage = target.summary().serviceZoneId() != null
