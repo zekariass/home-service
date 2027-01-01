@@ -26,6 +26,10 @@ public interface CertificationAwardRepository extends JpaRepository<Certificatio
 	List<CertificationAwardEntity> findByProviderIdAndSkillCodeOrderByAwardedAtDescIdDesc(UUID providerId,
 			String skillCode);
 
+	/** The market's awards of the skill in the status, in ID order. */
+	List<CertificationAwardEntity> findBySkillCodeAndStatusOrderByIdAsc(String skillCode,
+			CertificationAwardStatus status);
+
 	/** The provider of an award, read without loading the award (so a later locked read is fresh). */
 	@Query("select a.providerId from CertificationAwardEntity a where a.id = :id")
 	Optional<UUID> findProviderIdById(@Param("id") UUID id);

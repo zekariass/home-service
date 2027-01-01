@@ -85,11 +85,13 @@ final class TrainingResponses {
 	/** training.yaml AdminTrainingModuleVersion, with its answer keys (staff only). */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record AdminTrainingModuleVersionResponse(UUID moduleId, String code, int version, Instant publishedAt,
-			TrainingActorView publishedBy, @Nullable Integer passMarkPercent, TrainingModuleContent content) {
+			TrainingActorView publishedBy, List<String> reviewedLanguages, @Nullable Integer passMarkPercent,
+			TrainingModuleContent content) {
 
 		static AdminTrainingModuleVersionResponse from(TrainingModuleVersionView view) {
 			return new AdminTrainingModuleVersionResponse(view.moduleId(), view.code(), view.version(),
-					view.publishedAt(), view.publishedBy(), view.passMarkPercent(), view.content());
+					view.publishedAt(), view.publishedBy(), view.reviewedLanguages(), view.passMarkPercent(),
+					view.content());
 		}
 
 	}
@@ -98,12 +100,14 @@ final class TrainingResponses {
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record TrainingSettingsResponse(int quizPassMarkPercent, @Nullable Integer quizRetakeLimit, int quizRetakeWaitHours,
 			int quizAttemptExpiryHours, boolean offlineAttemptsCount, int onlineSubmissionWindowMinutes,
+			@Nullable Integer certificationGraceDays, @Nullable List<String> certificationLanguages,
 			boolean illustrative) {
 
 		static TrainingSettingsResponse from(TrainingSettingsView view) {
 			return new TrainingSettingsResponse(view.quizPassMarkPercent(), view.quizRetakeLimit(),
 					view.quizRetakeWaitHours(), view.quizAttemptExpiryHours(), view.offlineAttemptsCount(),
-					view.onlineSubmissionWindowMinutes(), view.illustrative());
+					view.onlineSubmissionWindowMinutes(), view.certificationGraceDays(), view.certificationLanguages(),
+					view.illustrative());
 		}
 
 	}

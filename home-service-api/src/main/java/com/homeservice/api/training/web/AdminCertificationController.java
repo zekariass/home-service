@@ -11,12 +11,14 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import org.jspecify.annotations.Nullable;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.homeservice.api.shared.statemachine.Actor;
@@ -26,6 +28,8 @@ import com.homeservice.api.training.CertificationPathLevelInput;
 import com.homeservice.api.training.CertificationPathService;
 import com.homeservice.api.training.InvalidTrainingRequestException;
 import com.homeservice.api.training.web.CertificationResponses.CertificationAwardPageResponse;
+import com.homeservice.api.training.web.CertificationResponses.CertificationPathChangeListResponse;
+import com.homeservice.api.training.web.CertificationResponses.CertificationPathChangeResponse;
 import com.homeservice.api.training.web.CertificationResponses.CertificationAwardResponse;
 import com.homeservice.api.training.web.CertificationResponses.CertificationPathListResponse;
 import com.homeservice.api.training.web.CertificationResponses.CertificationPathResponse;
@@ -33,8 +37,9 @@ import com.homeservice.api.training.web.TrainingRequests.CertificationPathInput;
 import com.homeservice.api.training.web.TrainingRequests.TrainingReasonInput;
 
 /**
- * Certification paths and awards in Admin (training.yaml
- * {@code /api/v1/admin/training/certification-paths} and {@code .../certification-awards}, P1.T3).
+ * Certification paths, their changes (Q1 maker-checker) and awards in Admin (training.yaml
+ * {@code /api/v1/admin/training/certification-paths}, {@code .../certification-path-changes} and
+ * {@code .../certification-awards}, P1.T3).
  */
 @RestController
 class AdminCertificationController {
@@ -59,7 +64,8 @@ class AdminCertificationController {
 	}
 
 	@PutMapping("/api/v1/admin/training/certification-paths/{skillCode}")
-	CertificationPathResponse replaceAdminCertificationPath(
+	@ResponseStatus(HttpStatus.ACCEPTED)
+	CertificationPathChangeResponse replaceAdminCertificationPath(
 			@PathVariable @Pattern(regexp = TrainingRequests.CODE) String skillCode,
 			@Valid @RequestBody CertificationPathInput body) {
 		Actor actor = this.callers.staff(TrainingCallers.MANAGE_CERTIFICATION_PATHS, TrainingCallers.VIEW_RECORDS);
@@ -73,8 +79,27 @@ class AdminCertificationController {
 						level.validForMonths());
 			})
 			.toList();
-		return CertificationPathResponse
-			.from(this.paths.replace(skillCode, body.lockVersion(), levels, body.note(), actor));
+		return CertificationPathChangeResponse
+			.from(this.paths.propose(skillCode, body.lockVersion(), levels, body.note(), actor));
+	}
+
+	@GetMapping("/api/v1/admin/training/certification-path-changes")
+	CertificationPathChangeListResponse listAdminCertificationPathChanges() {
+		this.callers.staff(TrainingCallers.VIEW_RECORDS);
+		return CertificationPathChangeListResponse.from(this.paths.pendingChanges());
+	}
+
+	@PostMapping("/api/v1/admin/training/certification-path-changes/{changeId}/approval")
+	CertificationPathResponse approveAdminCertificationPathChange(@PathVariable UUID changeId) {
+		Actor actor = this.callers.staff(TrainingCallers.MANAGE_CERTIFICATION_PATHS, TrainingCallers.VIEW_RECORDS);
+		return CertificationPathResponse.from(this.paths.approve(changeId, actor));
+	}
+
+	@PostMapping("/api/v1/admin/training/certification-path-changes/{changeId}/rejection")
+	CertificationPathChangeResponse rejectAdminCertificationPathChange(@PathVariable UUID changeId,
+			@Valid @RequestBody TrainingReasonInput body) {
+		Actor actor = this.callers.staff(TrainingCallers.MANAGE_CERTIFICATION_PATHS, TrainingCallers.VIEW_RECORDS);
+		return CertificationPathChangeResponse.from(this.paths.reject(changeId, body.reason(), actor));
 	}
 
 	@GetMapping("/api/v1/admin/training/certification-awards")

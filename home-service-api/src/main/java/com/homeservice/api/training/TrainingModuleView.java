@@ -23,7 +23,7 @@ public record TrainingModuleView(UUID id, String code, TrainingModuleStatus stat
 	/** A published version in the module's list (training.yaml TrainingModuleVersionSummary). */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	public record VersionSummary(int version, Instant publishedAt, TrainingActorView publishedBy,
-			@Nullable String note) {
+			List<String> reviewedLanguages, @Nullable String note) {
 	}
 
 	@Override

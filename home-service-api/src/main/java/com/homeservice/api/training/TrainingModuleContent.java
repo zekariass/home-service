@@ -19,7 +19,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * TrainingModuleContent). Staff only: the provider app gets {@link MyTrainingModuleContentView},
  * which has no answer keys. Training content, never personal data.
  * @param categoryCodes the service categories the module is for; empty: every category
- * @param languages the market's languages the module is offered in (Q12)
+ * @param languages the market's languages the module is offered in; it counts for certification
+ * only when its version has every language of the market, each reviewed (Q12)
  * @param passMarkPercent overrides the market's pass mark (Q2); fixed into a version when published
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)

@@ -104,7 +104,12 @@ class AdminTrainingModuleController {
 	AdminTrainingModuleResponse publishAdminTrainingModule(@PathVariable UUID moduleId,
 			@Valid @RequestBody TrainingModulePublicationInput body) {
 		Actor actor = this.callers.staff(TrainingCallers.PUBLISH_MODULES, TrainingCallers.VIEW_MODULES);
-		return AdminTrainingModuleResponse.from(this.library.publish(moduleId, body.lockVersion(), body.note(), actor));
+		List<String> reviewed = (body.reviewedLanguages() == null) ? List.of() : body.reviewedLanguages();
+		if (new HashSet<>(reviewed).size() != reviewed.size()) {
+			throw new InvalidTrainingRequestException("reviewedLanguages has duplicate items");
+		}
+		return AdminTrainingModuleResponse
+			.from(this.library.publish(moduleId, body.lockVersion(), body.note(), reviewed, actor));
 	}
 
 	@PostMapping("/{moduleId}/retirement")

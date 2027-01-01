@@ -45,6 +45,11 @@ final class TrainingFixtures {
 
 	static final Actor STAFF = Actor.staff(STAFF_ID.toString());
 
+	/** A second staff member, who approves what {@link #STAFF} proposes (Q1 maker-checker). */
+	static final UUID CHECKER_ID = UUID.fromString("01a2b4f0-0000-7000-8000-00000000f0a2");
+
+	static final Actor CHECKER = Actor.staff(CHECKER_ID.toString());
+
 	/** A service category of the Ethiopian seed catalogue. */
 	static final String CATEGORY = "cleaning";
 
@@ -161,13 +166,16 @@ final class TrainingFixtures {
 		TrainingModuleView created = draft(code, content.practicalSignOffRequired());
 		TrainingModuleView drafted = inEthiopia(
 				() -> this.library.replaceDraft(created.id(), created.lockVersion(), content, STAFF));
-		return inEthiopia(() -> this.library.publish(drafted.id(), drafted.lockVersion(), null, STAFF));
+		// Q12: reviewed by a native speaker in every language it offers, so it counts for certification.
+		return inEthiopia(
+				() -> this.library.publish(drafted.id(), drafted.lockVersion(), null, content.languages(), STAFF));
 	}
 
 	/** Publishes the module's draft again, as its next version. */
 	TrainingModuleView republish(UUID moduleId) {
 		TrainingModuleView module = inEthiopia(() -> this.library.get(moduleId));
-		return inEthiopia(() -> this.library.publish(moduleId, module.lockVersion(), null, STAFF));
+		return inEthiopia(() -> this.library.publish(moduleId, module.lockVersion(), null, module.draft().languages(),
+				STAFF));
 	}
 
 	TrainingModuleView retire(UUID moduleId) {
@@ -224,8 +232,14 @@ final class TrainingFixtures {
 
 	/** Replaces the skill's path, as staff do, from its current lock version. */
 	CertificationPathView path(String skillCode, CertificationPathLevelInput... levels) {
-		long lockVersion = pathOf(skillCode).lockVersion();
-		return inEthiopia(() -> this.paths.replace(skillCode, lockVersion, List.of(levels), null, STAFF));
+		return replace(skillCode, pathOf(skillCode).lockVersion(), levels);
+	}
+
+	/** Replaces the skill's path as two staff members do (Q1): {@link #STAFF} proposes, {@link #CHECKER} approves. */
+	CertificationPathView replace(String skillCode, long lockVersion, CertificationPathLevelInput... levels) {
+		CertificationPathChangeView change = inEthiopia(
+				() -> this.paths.propose(skillCode, lockVersion, List.of(levels), null, STAFF));
+		return inEthiopia(() -> this.paths.approve(change.id(), CHECKER));
 	}
 
 	/** The level the provider record holds for the skill; null for none or a skill not held. */
@@ -246,7 +260,11 @@ final class TrainingFixtures {
 	}
 
 	List<Timer> expiryTimersOf(UUID awardId) {
-		return inEthiopia(() -> this.timers.findByTarget(CertificationExpiry.target(awardId)));
+		// The award's grace timers (Q14) have the same target.
+		return inEthiopia(() -> this.timers.findByTarget(CertificationExpiry.target(awardId)))
+			.stream()
+			.filter(timer -> timer.action().equals(CertificationExpiry.ACTION))
+			.toList();
 	}
 
 	/** Waits up to 30 seconds for an asynchronous listener's effect. */
@@ -346,19 +364,28 @@ final class TrainingFixtures {
 	}
 
 	void deleteCreated() {
+		// A path change's listener evaluates every provider of the market, holding each one's lock: let
+		// the ones still running finish before the rows go, so none reaches into the next test.
+		eventually(() -> this.jdbc.sql("""
+				select count(*) from event_publication
+				where completion_date is null and coalesce(status, '') not in ('FAILED', 'ABANDONED')
+				  and event_type = :type
+				""").param("type", CertificationPathChanged.class.getName()).query(Long.class).single() == 0);
 		this.jdbc.sql("delete from shared_timer where target_type in (:types)")
 			.param("types", List.of(QuizAttemptExpiry.TARGET_TYPE, TrainingIdempotency.PURGE_TARGET_TYPE,
 					CertificationExpiry.TARGET_TYPE))
 			.update();
-		for (String table : List.of("training_certification_awards", "training_certification_paths",
+		for (String table : List.of("training_certification_awards", "training_certification_path_changes",
+				"training_certification_paths",
 				"training_completions", "training_practical_sign_offs", "training_quiz_attempts", "training_lesson_views",
 				"training_idempotency_keys", "training_module_versions", "training_modules")) {
 			this.jdbc.sql("delete from " + table).update();
 		}
 		this.jdbc.sql("""
 				update training_settings set quiz_retake_limit = 3, quiz_retake_wait_hours = 24,
-				    offline_attempts_count = true, quiz_pass_mark_percent = 80
-				""").update();
+				    offline_attempts_count = true, quiz_pass_mark_percent = 80, certification_grace_days = 90,
+				    certification_languages = case when market_id = :ethiopia then '["am","en"]' else '["en"]' end
+				""").param("ethiopia", ETHIOPIA).update();
 		for (String table : List.of("provider_exception_slots", "provider_availability_exceptions",
 				"provider_weekly_slots", "provider_availabilities", "provider_leave_requests", "provider_document_files",
 				"provider_stage_records", "provider_documents", "provider_skills", "provider_category_activations",

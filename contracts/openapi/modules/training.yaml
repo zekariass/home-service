@@ -34,11 +34,23 @@
 #   and the ledger: training never reads or calculates pay, and never changes a pay rule. The
 #   provider module must not depend on training; training depends on provider.
 # - The TRAINING stage of the recruitment pipeline (provider.yaml PipelineStage TRAINING, Design
-#   §7.3 step 8) stays a stage outcome staff record in the provider module, with this module's
-#   record (`getAdminProviderTrainingRecord`) as their evidence.
-#   OPEN-QUESTION (P1.T0-C, Q8): whether completing some modules records TRAINING as PASSED by
-#   itself, and which modules that would be, is not settled (Design §7.3 says only "training
-#   completion and assessment"). Placeholder: never automatic; staff record the stage.
+#   §7.3 step 8) stays a stage outcome of the provider module, with this module's record
+#   (`getAdminProviderTrainingRecord`) as the evidence.
+#   Q8, DECIDED by the owner on 2026-12-31 (docs/DECISION_REGISTER.md "Training"): "automatic once
+#   the required modules and sign-offs are complete". With each award, in the same transaction,
+#   the system records TRAINING as PASSED through the provider module's
+#   published service (provider.yaml, TRAINING) when the provider holds an ACTIVE award for every
+#   skill on their record whose certification path awards a level, and for at least one. An award
+#   rests on COMPLETED modules, and a completion on the passed quiz and the COMPETENT sign-off
+#   each module needs, so no award and no tick comes without them. Only a stage not yet recorded
+#   is ticked: a stage staff recorded (PASSED or FAILED) is left to staff, and a later end of the
+#   award does not untick it.
+#   OPEN-QUESTION (Q8, https://github.com/zekariass/home-service/pull/94): which modules are "the
+#   required modules" is not defined (Design §7.3 step 8 says only "training completion and
+#   assessment"). Placeholder, from configuration: those of the lowest level that the path of
+#   each skill on the provider's record awards (an award of any level includes them, since
+#   levels are cumulative, Q5). A provider whose skills have no such path is never ticked
+#   automatically; staff record the stage.
 # - The enhanced tier's "safeguarding training module" (Design §3.2, §12.4; Plan P1.S1) is an
 #   ordinary module here. P1.S1 reads whether a provider has a COMPLETED completion of it through
 #   a published training service (Follow-ups: `TrainingCompletions`, and the market setting that
@@ -89,10 +101,19 @@
 # provider account. Guard proposed for P1.T1: the trainer is never the assessed provider, so a
 # sign-off by a staff user whom identity links to the assessed provider's account is refused with
 # 403. Identity offers no such link today (Follow-ups), so until it does the guard cannot be
-# checked; the AuditLog and the maker-checker option above are then the only controls. Also open:
-# whether changing a certification path, which changes who earns a level and so their pay rate,
-# needs maker-checker approval like a pricing change (§9.2). Placeholder: no, its own permission,
-# audited.
+# checked; the AuditLog and the maker-checker option above are then the only controls.
+# CERTIFICATION PATH CHANGES (Q1, DECIDED by the owner on 2026-12-31: "path changes need a second
+# approver, because they change pay"). Changing a path is maker-checker: one staff member
+# proposes the change (`replaceAdminCertificationPath`, which answers 202 with a
+# PENDING_APPROVAL change and changes nothing yet) and a second one approves it
+# (`approveAdminCertificationPathChange`), which applies it as the next `pathVersion`. The
+# proposer can never approve their own change (403, whatever permissions they hold); any staff
+# member with the permissions, the proposer included, may reject it
+# (`rejectAdminCertificationPathChange`, with a reason kept on the change). A skill has at most
+# one PENDING_APPROVAL change at a time (409 `training-state-conflict` for a second). Proposal,
+# approval and rejection are in the StatusHistory and the AuditLog; the approval names the
+# approver, the change names its proposer. Both sides need
+# `training.manage-certification-paths` and `training.view-records`.
 # Proposed codes:
 #   training.view-modules               the module library: drafts, published versions, their
 #                                       answer keys and content previews
@@ -107,8 +128,9 @@
 #                                       (with view-records)
 #   training.manage-certifications      void a quiz attempt, revoke a certification award (with
 #                                       view-records)
-#   training.manage-certification-paths change what each level of a skill requires (with
-#                                       view-records)
+#   training.manage-certification-paths propose, approve or reject a change of what each level
+#                                       of a skill requires (with view-records; the proposer
+#                                       never approves, Q1)
 # A manage permission never implies the matching view permission: an operation that returns a
 # record also needs the permission to read it.
 #
@@ -140,11 +162,27 @@
 #   language list is fixed in this contract. Every text of a published version has a translation
 #   in each of the module's languages; media are per language and optional (a lesson can have a
 #   video in one language and an illustration with an audio prompt in another).
-#   OPEN-QUESTION (P1.T0-C, Q12): which languages a module must be offered in before it can count
-#   for certification (Design §7.4 "local languages"; §13.2 and §17 name launch languages that
-#   may change), and whether AI-translated text may be published before a native speaker has
-#   reviewed it (AGENTS.md §7 marks it `needs-review`). Placeholder: at least one of the market's
-#   languages, chosen by staff; review is staff's before publication, recorded by nobody.
+#   Q12, DECIDED by the owner on 2026-12-31 (docs/DECISION_REGISTER.md "Training": "Amharic and
+#   English for every required module, with a native speaker's review recorded"; markets are
+#   configuration, so the languages are the market's training setting `certificationLanguages`
+#   (`getAdminTrainingSettings`; Amharic and English seeded for Ethiopia, English for Uganda, the
+#   register's accepted value), never a fixed list and not the market's app languages, so a
+#   language the market adds for its apps does not hold back certification). A module COUNTS for
+#   certification only when its current version is offered in every certification language and a
+#   native speaker's review of each of them is recorded on that version. No module counts while
+#   the setting is absent, or names a language the market does not support (fail-closed). Staff
+#   record the reviews when they publish (`publishAdminTrainingModule` `reviewedLanguages`, each
+#   one of the draft's languages; the publisher and the time are the version's); a new version
+#   needs new reviews. Enforced three times: a path change may require only modules that count
+#   (422 `module_languages_not_reviewed`, on proposal and again on approval); a module a path
+#   requires is published only with every certification language reviewed (422
+#   `language_review_required`); and a level is awarded only while every module it rests on
+#   counts, while awards already made stand. Modules no path requires may be published in fewer
+#   languages, without reviews, for practice.
+#   OPEN-QUESTION (Q12, https://github.com/zekariass/home-service/pull/94): the reviewer is the
+#   publisher's own statement; no reviewer identity is recorded. And versions published before
+#   reviews were recorded have none, so those modules stop counting for new awards until they are
+#   republished with reviews (fail-closed).
 # - Staff edit one DRAFT per module (`replaceAdminTrainingModuleDraft`, with `lockVersion`) and publish
 #   it as a new VERSION (1, 2, ...). A published version never changes, and its content files are
 #   kept while any version uses them, so an attempt is always graded against exactly the
@@ -311,21 +349,33 @@
 #   expiry lowers the provider's level to the highest level of the skill's remaining ACTIVE awards,
 #   or to no level, and never raises it (Q7 placeholder: a level staff lowered stays lowered). A
 #   revoked or expired level is not awarded again unless one of the completions it would rest on
-#   is newer than the award's end (Q1 and Q14 placeholder, fail closed): a path change that drops
-#   a module, or adds one the provider had already completed, does not give it back, and neither
+#   is newer than the award's end (Q1 placeholder, fail closed): a path change that drops a
+#   module, or adds one the provider had already completed, does not give it back, and neither
 #   is any level above it. A completion's time is the time of its evidence (the latest of the
 #   pass's receipt and the sign-off's recording), so a completion made again after a voiding, on
 #   another sign-off or pass from before the end, does not give it back either. Awards,
 #   revocations and expiries are in the AuditLog.
-#   OPEN-QUESTION (P1.T0-C, Q14): what happens to EXISTING AWARDS when the requirements behind them
-#   change is not settled, and it changes pay rates (Design §7.5, §10.8). Two cases: a
-#   certification path changes so that an awarded level now requires more (for example a new
-#   module), and a module whose completions awards rest on is RETIRED. Placeholder, ILLUSTRATIVE:
-#   existing awards stay ACTIVE in both cases, and so do the completions they rest on; the new
-#   path applies only to awards made from then on. Options for the owner: re-evaluate every
-#   provider against the new path and end (EXPIRED, with the path change as its cause) the awards
-#   that no longer qualify; or keep them for a set grace period (a market setting) and end those
-#   still not requalified after it, which would need a timer per award.
+#   PATH CHANGES AND RETIRED MODULES (Q14, DECIDED by the owner on 2026-12-31: "keep them, with a
+#   90-day grace period to take any new required module"). Existing awards stay ACTIVE when a
+#   path changes or a module is retired, and so do the completions they rest on. When an
+#   approved path change adds modules to what an awarded level rests on (its cumulative modules,
+#   Q5), each ACTIVE award of that level whose provider has not COMPLETED all the added modules
+#   gets a deadline: the approval's time plus the market setting `certificationGraceDays`
+#   (seeded as 90 per market, the register's accepted value; a market without it refuses such an
+#   approval with 409 `training-state-conflict`, before anything changes). The timer
+#   `training.certification-grace:<awardId>:<pathVersion>` (Timers, scheduled in the approval's
+#   transaction, its payload the added modules still missing) ends the award as EXPIRED at the
+#   deadline, with the provider's level lowered as for any expiry, when one of those modules is
+#   still required for the award's level and still not COMPLETED by the provider; otherwise it
+#   does nothing. A module dropped from the path, or completed in time, no longer counts against
+#   the award. Each path change that adds modules gives those modules their own grace period.
+#   A retired module is never required by a path (retiring one is refused while a path requires
+#   it), so retiring leaves every award valid.
+#   OPEN-QUESTION (Q14, https://github.com/zekariass/home-service/pull/94): how a level that
+#   lapsed at the end of a grace period comes back is not settled. Fail-closed placeholder: as
+#   for any EXPIRED award (Q6 placeholder (b) below), every module the level rests on needs a
+#   completion newer than the lapse, so completing only the missing module late does not give it
+#   back; the provider takes the level's modules again as refreshers.
 #   OPEN-QUESTION (P1.T0-C, Q7): how training awards and staff-set levels live together is not
 #   settled. provider.yaml `replaceProviderSkills` lets staff set a level directly ("for example
 #   after the skills assessment or a training sign-off"). Placeholders: both stay; an award never
@@ -376,7 +426,7 @@
 #               certification path level requires the module (409)]. RETIRED is final: its
 #               versions stay, its open attempts can still be submitted (and the module read and
 #               downloaded by their providers) until they expire, no new attempt is issued, and
-#               its completions and the awards resting on them stand (Q14, placeholder).
+#               its completions and the awards resting on them stand (Q14, decided).
 #   Quiz attempt (QuizAttemptStatus):
 #             (create) -> ISSUED [provider, `issueMyQuizAttempt`; guards: the module is PUBLISHED
 #               and has a quiz, the version is its current one, no ISSUED attempt of the module,
@@ -398,7 +448,18 @@
 #   Certification award (CertificationAwardStatus):
 #             (create) -> ACTIVE [system]; ACTIVE -revoke-> REVOKED [staff; reason];
 #             ACTIVE -expire-> EXPIRED [system, the expiry timer, only when the award has an
-#               `expiresOn`].
+#               `expiresOn`];
+#             ACTIVE -grace-end-> EXPIRED [system, the grace timer of a path change (Q14); guard:
+#               its deadline is reached and one of its modules is still required for the level
+#               and not COMPLETED].
+#   Certification path change (CertificationPathChangeStatus, Q1):
+#             (create) -> PENDING_APPROVAL [staff, `replaceAdminCertificationPath`; the path
+#               version it was based on is the path's current one, and only modules that count
+#               (Q12) are required];
+#             PENDING_APPROVAL -approve-> APPROVED [staff; guard: the approver is not the
+#               proposer (403 otherwise); applies the change as the next `pathVersion`];
+#             PENDING_APPROVAL -reject-> REJECTED [staff, the proposer included; reason].
+#             APPROVED and REJECTED are final.
 #
 # Events (published after commit, MarketEvent, IDs and codes only, no personal data, no score):
 #   `TrainingModuleCompleted` (eventId, marketId, providerId, moduleId, completionId);
@@ -1208,8 +1269,11 @@ paths:
         exactly one correct option for SINGLE_CHOICE, at least one for MULTIPLE_CHOICE
         (`correct_option_required`, `too_many_correct_options`); each lesson a question names
         named by at least two questions (`lesson_needs_more_questions`, Q9); every file AVAILABLE
-        (`file_not_available`). Attempts already issued keep their version (file header).
-        Recorded in the AuditLog. Not allowed for a RETIRED module (409); `lockVersion` must be
+        (`file_not_available`). `reviewedLanguages` records the draft's languages a native
+        speaker has reviewed for this version (each one of the draft's languages, 422
+        `language_not_offered` otherwise); a module a certification path requires is published
+        only with every language of the market reviewed (422 `language_review_required`, Q12).
+        Attempts already issued keep their version (file header). Recorded in the AuditLog. Not allowed for a RETIRED module (409); `lockVersion` must be
         current (409 `concurrent-change`). Staff, in the market named by `X-Market` (400 without
         the header): `training.publish-modules` and `training.view-modules`.
       security:
@@ -1382,19 +1446,21 @@ paths:
     put:
       operationId: replaceAdminCertificationPath
       tags: [training]
-      summary: "Change what a skill's certification levels require (staff)"
+      summary: "Propose a change of what a skill's certification levels require (staff, maker)"
       description: >-
-        Replaces the skill's path, as a new `pathVersion` (file header "COMPLETIONS,
-        CERTIFICATION PATHS AND AWARDS"). Levels must be the skill's configured levels (422
+        Proposes replacing the skill's path (file header "CERTIFICATION PATH CHANGES", Q1
+        maker-checker): answers 202 with a PENDING_APPROVAL change and changes nothing until a
+        second staff member approves it (`approveAdminCertificationPathChange`), which applies it
+        as the next `pathVersion`. Levels must be the skill's configured levels (422
         `unknown_certification_level`), each at most once; required modules must be PUBLISHED
-        modules of the market (422 `module_not_published`). Existing awards stay ACTIVE, even
-        those the new path would no longer grant (Q14, ILLUSTRATIVE placeholder: the alternatives
-        are ending them, or ending them after a grace period); providers whose completions now meet
-        a level are awarded it asynchronously. Recorded in the AuditLog (Q1:
-        no maker-checker, placeholder). A skill that is not the market's is answered with 404;
-        `lockVersion` must be current (409 `concurrent-change`). Staff, in the market named by
-        `X-Market` (400 without the header): `training.manage-certification-paths` and
-        `training.view-records`.
+        modules of the market (422 `module_not_published`) that count for certification: their
+        current version is offered in every language of the market, each with a native
+        speaker's review recorded (422 `module_languages_not_reviewed`, Q12). A skill with a
+        change already awaiting approval is refused with 409 `training-state-conflict`. In the
+        StatusHistory and the AuditLog. A skill that is not the market's is answered with 404;
+        `lockVersion` must be the path's current one (409 `concurrent-change`). Staff, in the
+        market named by `X-Market` (400 without the header):
+        `training.manage-certification-paths` and `training.view-records`.
       security:
         - bearerAuth: []
       parameters:
@@ -1409,6 +1475,90 @@ paths:
             examples:
               example:
                 $ref: '#/components/examples/CertificationPathInput'
+      responses:
+        '202':
+          description: The proposed change, awaiting approval.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificationPathChange'
+              examples:
+                pending:
+                  $ref: '#/components/examples/CertificationPathChangePending'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/TrainingConflict'
+        '422':
+          $ref: '#/components/responses/TrainingInvalidInput'
+  /api/v1/admin/training/certification-path-changes:
+    get:
+      operationId: listAdminCertificationPathChanges
+      tags: [training]
+      summary: The certification path changes awaiting approval (staff, checker)
+      description: >-
+        Every PENDING_APPROVAL change of the market, oldest first (Q1). The caller's own
+        proposals are listed too; they cannot approve them. Staff, in the market named by
+        `X-Market` (400 without the header): `training.view-records`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The pending changes.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificationPathChangeList'
+              examples:
+                pending:
+                  $ref: '#/components/examples/CertificationPathChangeList'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/training/certification-path-changes/{changeId}/approval:
+    parameters:
+      - $ref: '#/components/parameters/CertificationPathChangeId'
+    post:
+      operationId: approveAdminCertificationPathChange
+      tags: [training]
+      summary: Approve a certification path change and apply it (staff, checker)
+      description: >-
+        Applies a PENDING_APPROVAL change as the skill's next `pathVersion` and makes it
+        APPROVED (Q1). Never by its proposer: 403, whatever permissions they hold. Checked
+        again on approval: the path is still at the version the change was based on (409
+        `concurrent-change`: reject it and propose again), and each required module is still
+        PUBLISHED and counts (422 `module_not_published`, `module_languages_not_reviewed`).
+        Existing awards stay ACTIVE (Q14); each ACTIVE award of a level the change adds modules
+        to, whose provider has not completed them, gets a grace period of
+        `certificationGraceDays` to complete them (file header "PATH CHANGES AND RETIRED
+        MODULES"; 409 `training-state-conflict` when the market has no such setting). Providers
+        whose completions now meet a level are awarded it asynchronously. A change that is not
+        PENDING_APPROVAL is refused with 409 `training-state-conflict`. In the StatusHistory
+        and the AuditLog, with the approver. Staff, in the market named by `X-Market` (400
+        without the header): `training.manage-certification-paths` and `training.view-records`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
       responses:
         '200':
           description: The path, with its new version.
@@ -1434,14 +1584,66 @@ paths:
           $ref: '#/components/responses/TrainingConflict'
         '422':
           $ref: '#/components/responses/TrainingInvalidInput'
+  /api/v1/admin/training/certification-path-changes/{changeId}/rejection:
+    parameters:
+      - $ref: '#/components/parameters/CertificationPathChangeId'
+    post:
+      operationId: rejectAdminCertificationPathChange
+      tags: [training]
+      summary: Reject a certification path change (staff)
+      description: >-
+        Makes a PENDING_APPROVAL change REJECTED, with a reason kept on the change (never in the
+        AuditLog or StatusHistory); the path stays as it is. Its proposer may reject it too, to
+        withdraw it (Q1: maker-checker guards the approval, not the refusal). A change that is
+        not PENDING_APPROVAL is refused with 409 `training-state-conflict`. In the StatusHistory
+        and the AuditLog. Staff, in the market named by `X-Market` (400 without the header):
+        `training.manage-certification-paths` and `training.view-records`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TrainingReasonInput'
+            examples:
+              example:
+                $ref: '#/components/examples/CertificationPathChangeRejectionInput'
+      responses:
+        '200':
+          description: The change, REJECTED.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificationPathChange'
+              examples:
+                rejected:
+                  $ref: '#/components/examples/CertificationPathChangeRejected'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/TrainingConflict'
   /api/v1/admin/training/settings:
     get:
       operationId: getAdminTrainingSettings
       tags: [training]
       summary: "The market's quiz and attempt settings (staff)"
       description: >-
-        Pass mark, retake rules, attempt expiry and whether offline attempts count (Q2, Q3, Q4):
-        seeded configuration, every value ILLUSTRATIVE until the owner decides, read-only here.
+        Pass mark, retake rules, attempt expiry, whether offline attempts count (Q2, Q3, Q4) and
+        the certification grace period (Q14): seeded configuration, every value ILLUSTRATIVE,
+        read-only here.
         Staff, in the market named by `X-Market` (400 without the header):
         `training.view-records`.
       security:
@@ -1925,6 +2127,13 @@ components:
       schema:
         type: string
         format: uuid
+    CertificationPathChangeId:
+      name: changeId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     SkillCode:
       name: skillCode
       in: path
@@ -2111,7 +2320,9 @@ components:
             $ref: './catalogue.yaml#/components/schemas/Code'
         languages:
           type: array
-          description: The market's languages the module is offered in (Q12).
+          description: >-
+            The market's languages the module is offered in. It counts for certification only
+            when its version is offered in every language of the market, each reviewed (Q12).
           uniqueItems: true
           items:
             $ref: './provider.yaml#/components/schemas/LanguageCode'
@@ -2166,6 +2377,14 @@ components:
           $ref: './booking.yaml#/components/schemas/LockVersion'
         note:
           $ref: '#/components/schemas/TrainingStaffNote'
+        reviewedLanguages:
+          type: array
+          description: >-
+            The draft's languages whose text a native speaker has reviewed for this version,
+            recorded on it with the publisher and the time (Q12). Absent: none.
+          uniqueItems: true
+          items:
+            $ref: './provider.yaml#/components/schemas/LanguageCode'
     TrainingModuleRetirementInput:
       type: object
       required: [lockVersion, reason]
@@ -2204,7 +2423,7 @@ components:
           format: uuid
     TrainingModuleVersionSummary:
       type: object
-      required: [version, publishedAt, publishedBy]
+      required: [version, publishedAt, publishedBy, reviewedLanguages]
       additionalProperties: false
       properties:
         version:
@@ -2215,6 +2434,8 @@ components:
           format: date-time
         publishedBy:
           $ref: '#/components/schemas/TrainingActor'
+        reviewedLanguages:
+          $ref: '#/components/schemas/TrainingReviewedLanguages'
         note:
           $ref: '#/components/schemas/TrainingStaffNote'
     TrainingContentFileStatus:
@@ -2407,10 +2628,19 @@ components:
         updatedAt:
           type: string
           format: date-time
+    TrainingReviewedLanguages:
+      type: array
+      description: >-
+        The version's languages a native speaker reviewed, recorded when it was published by
+        its publisher (Q12). The module counts for certification only when this holds every
+        language of the market.
+      uniqueItems: true
+      items:
+        $ref: './provider.yaml#/components/schemas/LanguageCode'
     AdminTrainingModuleVersion:
       type: object
       description: A published version exactly as published, with its answer keys. Staff only.
-      required: [moduleId, code, version, publishedAt, publishedBy, content]
+      required: [moduleId, code, version, publishedAt, publishedBy, reviewedLanguages, content]
       additionalProperties: false
       properties:
         moduleId:
@@ -2426,6 +2656,8 @@ components:
           format: date-time
         publishedBy:
           $ref: '#/components/schemas/TrainingActor'
+        reviewedLanguages:
+          $ref: '#/components/schemas/TrainingReviewedLanguages'
         passMarkPercent:
           type: integer
           minimum: 1
@@ -3055,6 +3287,9 @@ components:
           format: date-time
         updatedBy:
           $ref: '#/components/schemas/TrainingActor'
+          description: >-
+            The staff member who approved the current path version (Q1); its proposer is on the
+            change (`CertificationPathChange.proposedBy`) and in the AuditLog.
     CertificationPathList:
       type: object
       required: [items]
@@ -3098,12 +3333,68 @@ components:
             $ref: '#/components/schemas/CertificationPathLevelInput'
         note:
           $ref: '#/components/schemas/TrainingStaffNote'
+    CertificationPathChangeStatus:
+      type: string
+      description: The status of a certification path change (file header "Status domains", Q1).
+      enum: [PENDING_APPROVAL, APPROVED, REJECTED]
+    CertificationPathChange:
+      type: object
+      description: >-
+        A proposed change of one skill's certification path (Q1 maker-checker): proposed by one
+        staff member, applied only when another approves it. `levels` lists every configured
+        level of the skill, lowest first, as the change would make them.
+      required: [id, skillCode, status, basedOnPathVersion, levels, proposedBy, proposedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        skillCode:
+          $ref: './catalogue.yaml#/components/schemas/Code'
+        status:
+          $ref: '#/components/schemas/CertificationPathChangeStatus'
+        basedOnPathVersion:
+          type: integer
+          minimum: 0
+          description: The path version the change was proposed from (its `lockVersion`).
+        levels:
+          type: array
+          items:
+            $ref: '#/components/schemas/CertificationPathLevel'
+        note:
+          $ref: '#/components/schemas/TrainingStaffNote'
+        proposedBy:
+          $ref: '#/components/schemas/TrainingActor'
+        proposedAt:
+          type: string
+          format: date-time
+        decidedBy:
+          $ref: '#/components/schemas/TrainingActor'
+        decidedAt:
+          type: string
+          format: date-time
+        rejectionReason:
+          $ref: '#/components/schemas/TrainingStaffNote'
+        appliedPathVersion:
+          type: integer
+          minimum: 1
+          description: The path version the approval made; only for an APPROVED change.
+    CertificationPathChangeList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CertificationPathChange'
     TrainingSettings:
       type: object
       description: >-
-        The market's quiz settings, seeded by migration per market (AGENTS.md, seed data). Every
-        value is ILLUSTRATIVE (Design §5.2): Q3's follow the owner's decision (3 retakes, then a
-        24-hour wait), Q2's and Q4's are placeholders until the owner decides.
+        The market's quiz and certification settings, seeded by migration per market (AGENTS.md,
+        seed data). Every value is ILLUSTRATIVE (Design §5.2): Q3's follow the owner's decision
+        (3 retakes, then a 24-hour wait), and so does Q14's (a 90-day grace period); Q2's and
+        Q4's are placeholders until the owner decides.
       required: [quizPassMarkPercent, quizRetakeWaitHours, quizAttemptExpiryHours, offlineAttemptsCount, onlineSubmissionWindowMinutes, illustrative]
       additionalProperties: false
       properties:
@@ -3138,6 +3429,25 @@ components:
           description: >-
             When `offlineAttemptsCount` is false, an attempt counts only when its answers arrive
             within this many minutes of being issued (Q4).
+        certificationGraceDays:
+          type: integer
+          minimum: 0
+          description: >-
+            Days after a path change is approved that a provider holding a level has to complete
+            the modules it added to that level, before the award lapses (Q14: 90, the
+            register's accepted value). Absent: not configured, and a path change that needs a
+            grace period is refused.
+        certificationLanguages:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: './provider.yaml#/components/schemas/LanguageCode'
+          description: >-
+            The languages every module must be offered in, with a native speaker's review of each
+            recorded, to count for certification (Q12: Amharic and English in Ethiopia, the
+            register's accepted value). Each is one of the market's languages. Absent: not
+            configured, and no module counts.
         illustrative:
           type: boolean
     PracticalSignOffInput:
@@ -4188,12 +4498,14 @@ components:
             publishedBy:
               type: STAFF
               staffId: 0195d000-0000-7a00-8b00-000000000402
+            reviewedLanguages: [en]
             note: Shorter first video.
           - version: 1
             publishedAt: '2026-12-28T10:00:00Z'
             publishedBy:
               type: STAFF
               staffId: 0195d000-0000-7a00-8b00-000000000402
+            reviewedLanguages: [en]
         files:
           - id: 0195d000-0000-7a00-8b00-000000000101
             status: AVAILABLE
@@ -4230,6 +4542,7 @@ components:
             publishedBy:
               type: STAFF
               staffId: 0195d000-0000-7a00-8b00-000000000402
+            reviewedLanguages: [en]
         files: []
         requiredBy: []
         retiredAt: '2027-01-05T09:30:00Z'
@@ -4249,6 +4562,7 @@ components:
         publishedBy:
           type: STAFF
           staffId: 0195d000-0000-7a00-8b00-000000000402
+        reviewedLanguages: [en]
         passMarkPercent: 80
         content:
           names:
@@ -4325,10 +4639,11 @@ components:
         url: https://files.example.test/training/0195d000-0000-7a00-8b00-000000000101?signature=fake
         expiresAt: '2027-01-04T13:35:00Z'
     TrainingModulePublicationInput:
-      summary: Publish the draft
+      summary: Publish the draft, with the native speakers' reviews of its languages
       value:
         lockVersion: 6
         note: Shorter first video.
+        reviewedLanguages: [en]
     TrainingModuleRetirementInput:
       summary: Retire a module
       value:
@@ -4442,7 +4757,104 @@ components:
         quizAttemptExpiryHours: 336
         offlineAttemptsCount: true
         onlineSubmissionWindowMinutes: 60
+        certificationGraceDays: 90
+        certificationLanguages: [am, en]
         illustrative: true
+    CertificationPathChangePending:
+      summary: A change awaiting a second staff member's approval (illustrative)
+      value:
+        id: 0195d000-0000-7a00-8b00-000000000901
+        skillCode: cleaner
+        status: PENDING_APPROVAL
+        basedOnPathVersion: 1
+        levels:
+          - level:
+              code: level-1
+              names:
+                - language: en
+                  text: Level 1
+            requiredModules:
+              - moduleId: 0195d000-0000-7a00-8b00-000000000001
+                code: cleaning-standards
+                names:
+                  - language: en
+                    text: Cleaning standards
+                status: PUBLISHED
+          - level:
+              code: level-2
+              names:
+                - language: en
+                  text: Level 2
+            requiredModules:
+              - moduleId: 0195d000-0000-7a00-8b00-000000000003
+                code: deep-cleaning
+                names:
+                  - language: en
+                    text: Deep cleaning
+                status: PUBLISHED
+        note: Deep cleaning module published.
+        proposedBy:
+          type: STAFF
+          staffId: 0195d000-0000-7a00-8b00-000000000402
+        proposedAt: '2027-01-05T09:00:00Z'
+    CertificationPathChangeList:
+      summary: One change awaiting approval (illustrative, abridged)
+      value:
+        items:
+          - id: 0195d000-0000-7a00-8b00-000000000901
+            skillCode: cleaner
+            status: PENDING_APPROVAL
+            basedOnPathVersion: 1
+            levels:
+              - level:
+                  code: level-1
+                  names:
+                    - language: en
+                      text: Level 1
+                requiredModules:
+                  - moduleId: 0195d000-0000-7a00-8b00-000000000001
+                    code: cleaning-standards
+                    names:
+                      - language: en
+                        text: Cleaning standards
+                    status: PUBLISHED
+            proposedBy:
+              type: STAFF
+              staffId: 0195d000-0000-7a00-8b00-000000000402
+            proposedAt: '2027-01-05T09:00:00Z'
+    CertificationPathChangeRejectionInput:
+      summary: Reject a change
+      value:
+        reason: The deep cleaning module is not ready yet.
+    CertificationPathChangeRejected:
+      summary: A rejected change (illustrative, abridged)
+      value:
+        id: 0195d000-0000-7a00-8b00-000000000901
+        skillCode: cleaner
+        status: REJECTED
+        basedOnPathVersion: 1
+        levels:
+          - level:
+              code: level-1
+              names:
+                - language: en
+                  text: Level 1
+            requiredModules:
+              - moduleId: 0195d000-0000-7a00-8b00-000000000001
+                code: cleaning-standards
+                names:
+                  - language: en
+                    text: Cleaning standards
+                status: PUBLISHED
+        proposedBy:
+          type: STAFF
+          staffId: 0195d000-0000-7a00-8b00-000000000402
+        proposedAt: '2027-01-05T09:00:00Z'
+        decidedBy:
+          type: STAFF
+          staffId: 0195d000-0000-7a00-8b00-000000000403
+        decidedAt: '2027-01-05T10:00:00Z'
+        rejectionReason: The deep cleaning module is not ready yet.
     TrainingSignOffQueuePage:
       summary: One provider waiting for a sign-off (fake name)
       value:

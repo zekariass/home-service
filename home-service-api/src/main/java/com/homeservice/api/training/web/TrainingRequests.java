@@ -42,7 +42,8 @@ final class TrainingRequests {
 	}
 
 	/** training.yaml TrainingModulePublicationInput. The note stays on the version, never in a log. */
-	record TrainingModulePublicationInput(@NotNull @Min(0) Long lockVersion, @Nullable @Size(min = 1, max = 500) String note) {
+	record TrainingModulePublicationInput(@NotNull @Min(0) Long lockVersion, @Nullable @Size(min = 1, max = 500) String note,
+			@Nullable List<@NotNull @Pattern(regexp = LANGUAGE) String> reviewedLanguages) {
 
 		@Override
 		public String toString() {

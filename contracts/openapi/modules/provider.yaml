@@ -157,7 +157,10 @@
 #               with `documentId` naming the provider's VERIFIED document of kind
 #               IDENTITY_DOCUMENT, POLICE_CLEARANCE or HEALTH_CERTIFICATE, whose `expiresOn` is
 #               stored with the outcome as its `validUntil`; APPLICATION and ACTIVATION are
-#               recorded by the system only.
+#               recorded by the system only. TRAINING is also passed by the system, (none)
+#               -pass-> PASSED only, when the training module's awards show the required modules
+#               and sign-offs complete (training.yaml, TRAINING stage, training Q8, decided
+#               2026-12-31); a TRAINING outcome staff recorded is never changed by the system.
 #   Provider document (ProviderDocumentStatus):
 #             (create) -> AWAITING_FILES [provider for their own; staff];
 #             AWAITING_FILES -submit-> PENDING_REVIEW [provider for their own; staff; guards: at
@@ -3491,7 +3494,9 @@ components:
       enum: [APPLICATION, SCREENING_CALL, INTERVIEW_AND_SKILLS_ASSESSMENT, IDENTITY_AND_DOCUMENT_VERIFICATION, REFERENCE_CHECKS, POLICE_CLEARANCE, HEALTH_CHECK, TRAINING, ACTIVATION]
     RecordableStage:
       type: string
-      description: The stages staff record; APPLICATION and ACTIVATION are recorded by the system.
+      description: >-
+        The stages staff record; APPLICATION and ACTIVATION are recorded by the system. The
+        system also passes TRAINING when it is not recorded yet (training Q8).
       enum: [SCREENING_CALL, INTERVIEW_AND_SKILLS_ASSESSMENT, IDENTITY_AND_DOCUMENT_VERIFICATION, REFERENCE_CHECKS, POLICE_CLEARANCE, HEALTH_CHECK, TRAINING]
     StageOutcome:
       type: string

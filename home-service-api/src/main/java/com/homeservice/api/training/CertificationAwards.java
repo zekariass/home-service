@@ -1,10 +1,13 @@
 package com.homeservice.api.training;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -24,13 +27,13 @@ import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.TransitionResult;
+import com.homeservice.api.shared.timers.TimerRequest;
 import com.homeservice.api.shared.timers.Timers;
 import com.homeservice.api.training.CertificationAwardLifecycle.Event;
 import com.homeservice.api.training.CertificationPaths.Level;
 import com.homeservice.api.training.CertificationPaths.Path;
 import com.homeservice.api.training.persistence.CertificationAwardEntity;
 import com.homeservice.api.training.persistence.CertificationAwardRepository;
-import com.homeservice.api.training.persistence.CertificationPathRepository;
 import com.homeservice.api.training.persistence.TrainingCompletionEntity;
 import com.homeservice.api.training.persistence.TrainingCompletionRepository;
 
@@ -64,9 +67,9 @@ class CertificationAwards {
 
 	static final String EXPIRED_ACTION = "training.certification-award.expired";
 
-	private final CertificationPaths paths;
+	static final String GRACE_ENDED_ACTION = "training.certification-award.grace-period-ended";
 
-	private final CertificationPathRepository storedPaths;
+	private final CertificationPaths paths;
 
 	private final CertificationAwardRepository awards;
 
@@ -78,23 +81,25 @@ class CertificationAwards {
 
 	private final Timers timers;
 
-	CertificationAwards(CertificationPaths paths, CertificationPathRepository storedPaths,
+	private final TrainingStage stage;
+
+	CertificationAwards(CertificationPaths paths,
 			CertificationAwardRepository awards, TrainingCompletionRepository completions,
-			ProviderCertifications certifications, TrainingRecords records, Timers timers) {
+			ProviderCertifications certifications, TrainingRecords records, Timers timers, TrainingStage stage) {
 		this.paths = paths;
-		this.storedPaths = storedPaths;
 		this.awards = awards;
 		this.completions = completions;
 		this.certifications = certifications;
 		this.records = records;
 		this.timers = timers;
+		this.stage = stage;
 	}
 
 	/** Evaluates every path of the market for the provider, after a new completion. */
 	@Transactional(propagation = Propagation.MANDATORY)
 	List<CertificationAwardEntity> evaluate(UUID providerId) {
 		List<CertificationAwardEntity> made = new ArrayList<>();
-		for (Path path : this.paths.all()) {
+		for (Path path : this.paths.allForAwarding()) {
 			made.addAll(evaluate(providerId, path));
 		}
 		return made;
@@ -103,9 +108,7 @@ class CertificationAwards {
 	/** Evaluates one skill's path for the provider, after the path changed. */
 	@Transactional(propagation = Propagation.MANDATORY)
 	List<CertificationAwardEntity> evaluate(UUID providerId, String skillCode) {
-		return this.paths.skill(skillCode)
-			.map(skill -> evaluate(providerId, this.paths.path(skill, this.storedPaths.findBySkillCode(skillCode).orElse(null))))
-			.orElse(List.of());
+		return this.paths.forAwarding(skillCode).map(path -> evaluate(providerId, path)).orElse(List.of());
 	}
 
 	private List<CertificationAwardEntity> evaluate(UUID providerId, Path path) {
@@ -119,12 +122,20 @@ class CertificationAwards {
 		String skillCode = path.skill().code();
 		List<CertificationAwardEntity> existing = this.awards
 			.findByProviderIdAndSkillCodeOrderByAwardedAtDescIdDesc(providerId, skillCode);
+		// Q12, decided: a module counts only while its current version has every certification
+		// language of the market, each reviewed by a native speaker. A level resting on one that does
+		// not is not awarded, and neither is any level above it (fail closed).
+		Set<UUID> counting = this.paths.counting(path.levels()
+			.stream()
+			.flatMap(level -> level.requiredModuleIds().stream())
+			.collect(Collectors.toSet()));
 		List<CertificationAwardEntity> made = new ArrayList<>();
 		for (Level level : path.levels()) {
 			if (!level.awardable()) {
 				continue;
 			}
-			if (!completedModules.keySet().containsAll(level.cumulativeModuleIds())) {
+			if (!completedModules.keySet().containsAll(level.cumulativeModuleIds())
+					|| !counting.containsAll(level.cumulativeModuleIds())) {
 				break;
 			}
 			String levelCode = level.level().code();
@@ -148,6 +159,8 @@ class CertificationAwards {
 		// The provider record's row before any AuditLog entry (lock order above).
 		applyHighest(providerId, path.skill(), made);
 		made.forEach(this::recordAwarded);
+		// Q8: the TRAINING stage, once every skill with a path has its level.
+		this.stage.awarded(providerId, made.getLast().id());
 		return made;
 	}
 
@@ -162,11 +175,13 @@ class CertificationAwards {
 	 * module the level rests on, or (c) a dedicated refresher module. Fail-closed placeholder (b),
 	 * so one refresher never gives back the levels above it, nor a level of several modules.
 	 * <p>
-	 * OPEN-QUESTION (P1.T0-C, Q1 and Q14; https://github.com/zekariass/home-service/pull/94): how a
-	 * revocation is lifted, and what a path change does to a level that was taken away, are not
-	 * settled. Fail-closed placeholder: only evidence that is newer than the end earns the level
-	 * again (a retake, once T1b-2 can withdraw a completion); dropping a module from the path or
-	 * adding one the provider had already completed does not.
+	 * OPEN-QUESTION (P1.T0-C, Q1; https://github.com/zekariass/home-service/pull/94): how a
+	 * revocation is lifted is not settled (Q1's decision covers sign-offs and path approvals). Fail-
+	 * closed placeholder: only evidence that is newer than the end earns the level again (a retake);
+	 * dropping a module from the path or adding one the provider had already completed does not.
+	 * OPEN-QUESTION (Q14, same link): how a level that lapsed at the end of a path change's grace
+	 * period comes back is not settled. Fail-closed placeholder: as any EXPIRED award, every module
+	 * it rests on needs a completion newer than the lapse.
 	 */
 	private static boolean newerThanEveryEnd(List<CertificationAwardEntity> existing, String levelCode,
 			List<TrainingCompletionEntity> evidence) {
@@ -276,8 +291,105 @@ class CertificationAwards {
 		else {
 			award.expired(now);
 		}
-		end(award, result, actor, (result.to() == CertificationAwardStatus.REVOKED) ? REVOKED_ACTION : EXPIRED_ACTION);
+		end(award, result, actor, switch (event) {
+			case REVOKE -> REVOKED_ACTION;
+			case EXPIRE -> EXPIRED_ACTION;
+			case GRACE_END -> GRACE_ENDED_ACTION;
+		});
 		return award;
+	}
+
+	/**
+	 * Q14, decided: the grace periods an approved path change gives the skill's ACTIVE awards, for
+	 * the modules it adds to their level (its cumulative modules) that the provider has not
+	 * COMPLETED: one timer per award, due {@code graceDays} after {@code approvedAt}, with those
+	 * modules as its payload ({@link CertificationGrace}). Existing awards stay ACTIVE. Reads only,
+	 * without locking the awards or completions; the caller schedules the timers last, after its
+	 * AuditLog entry. The caller holds the path's row, which every award evaluation reads with a
+	 * share lock ({@link CertificationPaths#allForAwarding}), so no award is made under the old path
+	 * after this has looked.
+	 * @param before every configured level of the skill as the path required before the change
+	 * @param after every configured level as the change makes it
+	 * @param pathVersion the path version the change makes
+	 * @param graceDays the market's {@code certificationGraceDays}, or null when not configured
+	 * @throws TrainingStateConflictException when an award needs a grace period and the market has no
+	 * {@code certificationGraceDays}
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	List<TimerRequest> gracePeriods(String skillCode, List<Level> before, List<Level> after, int pathVersion,
+			@Nullable Integer graceDays, Instant approvedAt) {
+		Map<String, List<UUID>> added = new HashMap<>();
+		for (Level level : after) {
+			List<UUID> previous = before.stream()
+				.filter(old -> old.level().code().equals(level.level().code()))
+				.findFirst()
+				.map(Level::cumulativeModuleIds)
+				.orElse(List.of());
+			List<UUID> newlyRequired = level.cumulativeModuleIds().stream().filter(id -> !previous.contains(id)).toList();
+			if (!newlyRequired.isEmpty()) {
+				added.put(level.level().code(), newlyRequired);
+			}
+		}
+		if (added.isEmpty()) {
+			return List.of();
+		}
+		List<TimerRequest> timers = new ArrayList<>();
+		Map<UUID, Set<UUID>> completedByProvider = new HashMap<>();
+		for (CertificationAwardEntity award : this.awards.findBySkillCodeAndStatusOrderByIdAsc(skillCode,
+				CertificationAwardStatus.ACTIVE)) {
+			List<UUID> newlyRequired = added.get(award.getLevelCode());
+			if (newlyRequired == null) {
+				continue;
+			}
+			Set<UUID> completed = completedByProvider.computeIfAbsent(award.getProviderId(), this::completedModules);
+			List<UUID> missing = newlyRequired.stream().filter(id -> !completed.contains(id)).sorted().toList();
+			if (missing.isEmpty()) {
+				continue;
+			}
+			if (graceDays == null) {
+				throw new TrainingStateConflictException("No certification grace period configured for the market");
+			}
+			timers.add(CertificationGrace.timer(award.id(), pathVersion, approvedAt.plus(Duration.ofDays(graceDays)),
+					missing));
+		}
+		return timers;
+	}
+
+	/**
+	 * Ends a grace period (Q14): the award becomes EXPIRED, through the table, when the deadline is
+	 * reached and one of the modules still counts against it: still required for the award's level
+	 * by the skill's path as it is now, and not COMPLETED by the provider. Otherwise nothing changes.
+	 * The caller holds the provider's lock and the award's row.
+	 * @return whether the award expired
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	boolean endGracePeriod(CertificationAwardEntity award, Collection<UUID> moduleIds, Instant dueAt) {
+		if (award.getStatus() != CertificationAwardStatus.ACTIVE) {
+			return false;
+		}
+		List<UUID> required = this.paths.forAwarding(award.getSkillCode())
+			.flatMap(path -> path.levels()
+				.stream()
+				.filter(level -> level.level().code().equals(award.getLevelCode()))
+				.findFirst())
+			.map(Level::cumulativeModuleIds)
+			.orElse(List.of());
+		Set<UUID> completed = completedModules(award.getProviderId());
+		boolean unmet = moduleIds.stream().anyMatch(id -> required.contains(id) && !completed.contains(id));
+		boolean reached = !this.records.now().isBefore(dueAt);
+		if (!unmet) {
+			return false;
+		}
+		change(award, Event.GRACE_END, TrainingRecords.system(),
+				new CertificationAwardLifecycle.Context(false, reached && unmet), null);
+		return true;
+	}
+
+	private Set<UUID> completedModules(UUID providerId) {
+		return this.completions.findByProviderIdAndStatus(providerId, TrainingCompletionStatus.COMPLETED)
+			.stream()
+			.map(TrainingCompletionEntity::getModuleId)
+			.collect(Collectors.toSet());
 	}
 
 	private void end(CertificationAwardEntity award, TransitionResult<CertificationAwardStatus, Event> result,
@@ -294,6 +406,9 @@ class CertificationAwards {
 						award.getLevelCode()));
 		if (result.sideEffects().contains(CertificationAwardLifecycle.CANCEL_EXPIRY_TIMER)) {
 			CertificationExpiry.cancel(this.timers, award.id());
+		}
+		if (result.sideEffects().contains(CertificationAwardLifecycle.CANCEL_GRACE_TIMERS)) {
+			this.timers.cancel(CertificationGrace.target(award.id()), CertificationGrace.ACTION);
 		}
 		this.records.publish(new CertificationAwardEnded(UuidV7.next(), MarketScope.require(), award.getProviderId(),
 				award.getSkillCode(), award.getLevelCode(), award.id()));

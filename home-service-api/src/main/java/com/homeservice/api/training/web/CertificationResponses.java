@@ -3,6 +3,7 @@ package com.homeservice.api.training.web;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -12,6 +13,8 @@ import com.homeservice.api.training.CertificationAwardPage;
 import com.homeservice.api.training.CertificationAwardStatus;
 import com.homeservice.api.training.CertificationAwardView;
 import com.homeservice.api.training.CertificationLevelView;
+import com.homeservice.api.training.CertificationPathChangeStatus;
+import com.homeservice.api.training.CertificationPathChangeView;
 import com.homeservice.api.training.CertificationPathView;
 import com.homeservice.api.training.MyCertificationView;
 import com.homeservice.api.training.TrainingActorView;
@@ -85,6 +88,38 @@ final class CertificationResponses {
 
 		static CertificationPathListResponse from(List<CertificationPathView> views) {
 			return new CertificationPathListResponse(views.stream().map(CertificationPathResponse::from).toList());
+		}
+
+	}
+
+	/** training.yaml CertificationPathChange. The note and rejection reason are staff's, never logged. */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record CertificationPathChangeResponse(UUID id, String skillCode, CertificationPathChangeStatus status,
+			int basedOnPathVersion, List<CertificationPathLevelResponse> levels, @Nullable String note,
+			TrainingActorResponse proposedBy, Instant proposedAt, @Nullable TrainingActorResponse decidedBy,
+			@Nullable Instant decidedAt, @Nullable String rejectionReason, @Nullable Integer appliedPathVersion) {
+
+		static CertificationPathChangeResponse from(CertificationPathChangeView view) {
+			return new CertificationPathChangeResponse(view.id(), view.skillCode(), view.status(),
+					view.basedOnPathVersion(), view.levels().stream().map(CertificationPathLevelResponse::from).toList(),
+					view.note(), Objects.requireNonNull(TrainingActorResponse.from(view.proposedBy())), view.proposedAt(),
+					TrainingActorResponse.from(view.decidedBy()), view.decidedAt(), view.rejectionReason(),
+					view.appliedPathVersion());
+		}
+
+		@Override
+		public String toString() {
+			return "CertificationPathChangeResponse[id=" + this.id + ", status=" + this.status + "]";
+		}
+
+	}
+
+	/** training.yaml CertificationPathChangeList. */
+	record CertificationPathChangeListResponse(List<CertificationPathChangeResponse> items) {
+
+		static CertificationPathChangeListResponse from(List<CertificationPathChangeView> views) {
+			return new CertificationPathChangeListResponse(
+					views.stream().map(CertificationPathChangeResponse::from).toList());
 		}
 
 	}
