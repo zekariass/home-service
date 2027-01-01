@@ -4,12 +4,14 @@ import static com.homeservice.api.assignment.AssignmentTestData.ETHIOPIA;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -32,6 +34,7 @@ import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.timers.Timer;
 import com.homeservice.api.shared.timers.TimerHandler;
+import com.homeservice.api.shared.timers.TimerStatus;
 import com.homeservice.api.shared.timers.TimerTarget;
 import com.homeservice.api.shared.timers.Timers;
 import com.homeservice.api.shared.time.TestClock;
@@ -46,11 +49,13 @@ import com.homeservice.api.support.SafeguardingTestData;
 /**
  * The safeguarding rules of Plan P1.S1-2 with assignment (support.yaml IMPLEMENTATION STATUS
  * P1.S1-2): the first three enhanced-tier visits of a provider with a household each get a review
- * due 24 hours after the visit (Q7); a review more than 48 hours overdue blocks the provider's next
- * visit with that household (Q7); a CONCERNS finding hides the provider from new enhanced-tier work
- * until the officer acts (Q8); and a check lapsing by time releases the provider from the visits
- * from the lapse date on, keeping earlier ones, with the provider reminded once 30 days before
- * (owner decision 2027-01-01). Fake data only.
+ * due 24 hours after the visit, counted by visit order (Q7); a review more than 48 hours overdue
+ * blocks the provider's next visit with that household and releases the one already accepted (Q7,
+ * decided 2027-01-01); a CONCERNS finding hides the provider from new enhanced-tier work until the
+ * officer approves it or the finding done again has no concerns (Q8); and a check lapsing by time
+ * releases the provider from the visits from the lapse date on, keeping earlier ones, with the
+ * provider reminded once 30 days before and a daily sweep scheduling missing timers (owner decision
+ * 2027-01-01). Fake data only.
  */
 @IntegrationTest
 class SafeguardingReviewsIntegrationTest {
@@ -165,18 +170,40 @@ class SafeguardingReviewsIntegrationTest {
 		assertThat(found).extracting(FirstVisitReviewView::assignmentId).doesNotContain(accepted.get(3));
 	}
 
-	// Q7: more than 48 hours overdue blocks the next visit
+	@Test
+	void aVisitAcceptedLaterButEarlierInTimeIsReviewedToo() {
+		// Thursday, Friday and Monday accepted first, then the Wednesday before them (weekdays only).
+		UUID thursday = visit(this.household, VISIT_DAY.plusDays(1));
+		UUID friday = visit(this.household, VISIT_DAY.plusDays(2));
+		UUID monday = visit(this.household, VISIT_DAY.plusDays(5));
+		UUID wednesday = visit(this.household, VISIT_DAY);
+		this.safeguarding.approved(this.provider, agreementOf(thursday), RECORDER, OFFICER);
+		awaitListeners(List.of(accept(thursday), accept(friday), accept(monday)));
+		assertThat(reviewsOf(this.provider)).hasSize(3);
+
+		awaitListeners(List.of(accept(wednesday)));
+
+		assertThat(reviewsOf(this.provider)).extracting(FirstVisitReviewView::occurrenceId)
+			.as("the earliest visit is among the first three by time")
+			.contains(wednesday);
+	}
+
+	// Q7: more than 48 hours overdue blocks the next visit, and releases the visits already accepted
 
 	@Test
-	void aReviewMoreThan48HoursOverdueBlocksTheProvidersNextVisitWithTheHousehold() {
+	void aReviewMoreThan48HoursOverdueBlocksAndReleasesTheProvidersNextVisitWithTheHousehold() {
 		UUID first = visit(this.household, VISIT_DAY);
 		UUID next = visit(this.household, VISIT_DAY.plusDays(10));
 		UUID later = visit(this.household, VISIT_DAY.plusDays(11));
 		this.safeguarding.approved(this.provider, agreementOf(first), RECORDER, OFFICER);
 		awaitListeners(List.of(accept(first)));
 		FirstVisitReviewView review = reviewsOf(this.provider).getFirst();
+		Timer overdue = reviewTimer(review, "support.first-visit-review-overdue:");
+		claim(reviewTimer(review, "support.first-visit-review-due:"));
+		claim(overdue);
 		Instant blocks = review.dueBy().plus(Duration.ofHours(48));
 		assertThat(review.dueBy()).isEqualTo(ENDS.plus(Duration.ofHours(24)));
+		assertThat(overdue.dueAt()).isEqualTo(blocks);
 
 		this.clock.fixAt(blocks.minus(Duration.ofMinutes(1)));
 		assertThat(cleared(this.household)).as("overdue, but not yet 48 hours").isTrue();
@@ -192,10 +219,41 @@ class SafeguardingReviewsIntegrationTest {
 			.contains(StaffingAttention.PROVIDER_NOT_ELIGIBLE);
 		assertThat(inMarket(() -> this.jobs.job(this.account, nextAssignment)).detailsStatus())
 			.isEqualTo(MyJobDetailsStatus.WITHHELD);
-		assertThat(status(nextAssignment)).as("nothing is released").isEqualTo(AssignmentStatus.ACCEPTED);
+
+		fire(overdue);
+		awaitListeners(List.of(review.id()));
+
+		AssignmentView released = inMarket(() -> this.assignments.get(nextAssignment));
+		assertThat(released.status()).isEqualTo(AssignmentStatus.RELEASED);
+		assertThat(released.ended().reason()).isEqualTo(AssignmentEndReason.FIRST_VISIT_REVIEW_OVERDUE);
+		assertThat(inMarket(() -> this.agreements.occurrence(next)).status().isOpen())
+			.as("the visit stays open, nothing is cancelled")
+			.isTrue();
 
 		recordFinding(review, FirstVisitReviewResult.NO_CONCERNS);
 		assertThat(cleared(this.household)).as("recording the finding lifts the block").isTrue();
+		assertThat(status(nextAssignment)).as("but restores nothing").isEqualTo(AssignmentStatus.RELEASED);
+	}
+
+	@Test
+	void aReviewRecordedInTimeKeepsTheNextVisit() {
+		UUID first = visit(this.household, VISIT_DAY);
+		UUID next = visit(this.household, VISIT_DAY.plusDays(10));
+		this.safeguarding.approved(this.provider, agreementOf(first), RECORDER, OFFICER);
+		awaitListeners(List.of(accept(first)));
+		FirstVisitReviewView review = reviewsOf(this.provider).getFirst();
+		Timer overdue = reviewTimer(review, "support.first-visit-review-overdue:");
+		claim(reviewTimer(review, "support.first-visit-review-due:"));
+		claim(overdue);
+		UUID nextAssignment = accept(next);
+		this.clock.fixAt(ENDS.plus(Duration.ofHours(1)));
+		recordFinding(review, FirstVisitReviewResult.NO_CONCERNS);
+
+		this.clock.fixAt(overdue.dueAt().plus(Duration.ofMinutes(1)));
+		fire(overdue);
+
+		assertThat(published("FirstVisitReviewOverdue", review.id())).isZero();
+		assertThat(status(nextAssignment)).isEqualTo(AssignmentStatus.ACCEPTED);
 	}
 
 	// Q8: concerns hide the provider from new enhanced-tier work until the officer acts
@@ -224,11 +282,45 @@ class SafeguardingReviewsIntegrationTest {
 					FirstVisitReviewDecision.APPROVE, null)));
 		assertRefused(elsewhere, "safeguarding_requirement_not_met");
 
-		FirstVisitReviewView decided = inMarket(() -> this.reviews.decide(OFFICER, concerns.id(),
-				concerns.lockVersion(), FirstVisitReviewDecision.ESCALATE, null));
+		FirstVisitReviewView escalated = decide(OFFICER, concerns, FirstVisitReviewDecision.ESCALATE);
 
-		assertThat(decided.status()).isEqualTo(FirstVisitReviewStatus.ESCALATED);
-		assertThat(offer(elsewhere).providerId()).as("the officer has acted").isEqualTo(this.provider);
+		assertThat(escalated.status()).isEqualTo(FirstVisitReviewStatus.ESCALATED);
+		assertRefused(elsewhere, "safeguarding_requirement_not_met");
+		assertThatExceptionOfType(AccessNotPermittedException.class)
+			.as("nor can they approve it once escalated")
+			.isThrownBy(() -> decide(RECORDER, escalated, FirstVisitReviewDecision.APPROVE));
+
+		FirstVisitReviewView approved = decide(OFFICER, escalated, FirstVisitReviewDecision.APPROVE);
+
+		assertThat(approved.status()).isEqualTo(FirstVisitReviewStatus.APPROVED);
+		assertThat(offer(elsewhere).providerId()).as("the officer has approved it").isEqualTo(this.provider);
+	}
+
+	@Test
+	void aReturnedConcernHoldsUntilTheFindingDoneAgainHasNoConcerns() {
+		UUID first = visit(this.household, VISIT_DAY);
+		UUID otherHousehold = UuidV7.next();
+		UUID elsewhere = visit(otherHousehold, VISIT_DAY.plusDays(2));
+		this.safeguarding.approved(this.provider, agreementOf(first), RECORDER, OFFICER);
+		this.safeguarding.approved(this.provider, agreementOf(elsewhere), RECORDER, OFFICER);
+		UUID firstAssignment = accept(first);
+		awaitListeners(List.of(firstAssignment));
+		FirstVisitReviewView review = reviewOf(firstAssignment);
+		this.clock.fixAt(ENDS.plus(Duration.ofHours(1)));
+		FirstVisitReviewView concerns = recordFinding(review, FirstVisitReviewResult.CONCERNS);
+
+		FirstVisitReviewView returned = decide(OFFICER, concerns, FirstVisitReviewDecision.RETURN);
+
+		assertThat(returned.status()).isEqualTo(FirstVisitReviewStatus.PENDING);
+		assertThat(returned.decision()).isNotNull();
+		assertRefused(elsewhere, "safeguarding_requirement_not_met");
+
+		FirstVisitReviewView redone = recordFinding(returned, FirstVisitReviewResult.NO_CONCERNS);
+
+		assertThat(redone.status()).isEqualTo(FirstVisitReviewStatus.AWAITING_APPROVAL);
+		assertThat(redone.decision()).as("the returned decision is not the new finding's").isNull();
+		assertThat(offer(elsewhere).providerId()).as("the finding done again has no concerns")
+			.isEqualTo(this.provider);
 	}
 
 	// Lapse by time: released from the visits from the lapse date on; reminded once
@@ -249,6 +341,10 @@ class SafeguardingReviewsIntegrationTest {
 		UUID keptAssignment = accept(lapsing, lapsingAccount, before);
 		UUID releasedAssignment = accept(lapsing, lapsingAccount, onTheDay);
 		UUID elsewhereAssignment = accept(lapsing, lapsingAccount, elsewhere);
+		// An offer not yet answered, on a visit that starts before the lapse (its expiry left alone).
+		UUID offeredBefore = visit(otherHousehold, VISIT_DAY.minusDays(1), LocalTime.of(16, 0));
+		UUID pendingOffer = offer(lapsing, offeredBefore).id();
+		claimAll(pendingOffer);
 		eligibilityChanged(lapsing);
 		Timer lapse = timer(lapsing, "support.clearance-lapse");
 		assertThat(lapse.dueAt()).isEqualTo(lapsesAt);
@@ -266,9 +362,65 @@ class SafeguardingReviewsIntegrationTest {
 		}
 		assertThat(status(keptAssignment)).as("the visit before the lapse date keeps its provider")
 			.isEqualTo(AssignmentStatus.ACCEPTED);
+		assertThat(status(pendingOffer).pending()).as("and so does the offer of a visit before the lapse")
+			.isTrue();
 		assertThat(inMarket(() -> this.agreements.occurrence(onTheDay)).status().isOpen())
 			.as("the visit stays open, nothing is cancelled")
 			.isTrue();
+	}
+
+	@Test
+	void aCheckRenewedBeforeItLapsesReleasesNothingAndGetsATimerOnTheNewDate() {
+		UUID renewing = cleared("Renewing", Instant.parse("2032-05-04T06:00:00Z"));
+		UUID renewingAccount = link(renewing);
+		UUID onTheDay = visit(this.household, VISIT_DAY);
+		this.safeguarding.approved(renewing, agreementOf(onTheDay), RECORDER, OFFICER);
+		UUID keptAssignment = accept(renewing, renewingAccount, onTheDay);
+		eligibilityChanged(renewing);
+		Timer lapse = timer(renewing, "support.clearance-lapse");
+		assertThat(lapse.idempotencyKey()).isEqualTo("support.clearance-lapse:" + renewing + ":2033-05-04");
+
+		// Renewed on 2 May 2033: the checks now lapse on 2 May 2034.
+		this.jdbc.sql("UPDATE provider_stage_records SET recorded_at = :now WHERE provider_id = :id")
+			.param("now", Timestamp.from(NOW))
+			.param("id", renewing)
+			.update();
+		eligibilityChanged(renewing);
+		assertThat(lapseTimers(renewing)).extracting(Timer::idempotencyKey)
+			.contains("support.clearance-lapse:" + renewing + ":2034-05-02");
+		claim(lapse);
+		this.clock.fixAt(lapse.dueAt().plus(Duration.ofMinutes(1)));
+		fire(lapse);
+
+		assertThat(published("SafeguardingClearanceLapsed", renewing)).as("assignment is not told").isZero();
+		assertThat(status(keptAssignment)).isEqualTo(AssignmentStatus.ACCEPTED);
+	}
+
+	@Test
+	void theDailySweepSchedulesTheTimersOfChecksThatHaveNone() {
+		// Checks recorded before the timers existed: no event has scheduled theirs.
+		UUID swept = cleared("Swept", Instant.parse("2032-05-04T06:00:00Z"));
+		assertThat(lapseTimers(swept)).isEmpty();
+		Timer firstPage = new Timer(UuidV7.next(), TimerTarget.of("support.clearance-lapse-sweep", ETHIOPIA),
+				"support.clearance-lapse-sweep", ETHIOPIA, Map.of("lapseDay", "2033-05-02"), "test-sweep-" + UuidV7.next(),
+				NOW, TimerStatus.FIRED, 1, NOW, null, NOW, NOW, null);
+
+		try {
+			fire(firstPage);
+
+			// Later pages, if the market has more providers than one page, run on the scheduler.
+			long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+			while (lapseTimers(swept).isEmpty() && System.nanoTime() < deadline) {
+				pause();
+			}
+			assertThat(lapseTimers(swept)).extracting(Timer::idempotencyKey)
+				.containsExactly("support.clearance-lapse:" + swept + ":2033-05-04");
+		}
+		finally {
+			this.jdbc.sql("""
+					delete from shared_timer where target_type = 'support.clearance-lapse-sweep'
+					and idempotency_key like 'support.clearance-lapse-sweep:2033-%'""").update();
+		}
 	}
 
 	@Test
@@ -299,14 +451,18 @@ class SafeguardingReviewsIntegrationTest {
 	/** An eligible cleaner with the enhanced tier's checks recorded at {@code checked}, and the training. */
 	private UUID cleared(String firstName, Instant checked) {
 		UUID id = this.data.cleaner(firstName, 0, NOW);
+		this.safeguarding.trackProvider(id);
 		this.data.providers.passEnhancedChecks(List.of(id), checked);
 		this.safeguarding.completeTraining(id, NOW);
 		return id;
 	}
 
 	private UUID visit(UUID householdId, LocalDate day) {
-		return this.data.occurrence(this.care, householdId, day, LocalTime.of(10, 0), Duration.ofHours(2), true,
-				"Example", null);
+		return visit(householdId, day, LocalTime.of(10, 0));
+	}
+
+	private UUID visit(UUID householdId, LocalDate day, LocalTime start) {
+		return this.data.occurrence(this.care, householdId, day, start, Duration.ofHours(2), true, "Example", null);
 	}
 
 	private UUID agreementOf(UUID occurrenceId) {
@@ -374,6 +530,53 @@ class SafeguardingReviewsIntegrationTest {
 		return inMarket(() -> this.reviews.recordFinding(RECORDER, review.id(), review.lockVersion(),
 				new FirstVisitReviewView.FindingInput(FirstVisitReviewMethod.SUPERVISOR_VISIT, result,
 						review.visitStartsAt().plus(Duration.ofHours(1)), UUID.fromString(RECORDER.id()), null)));
+	}
+
+	private FirstVisitReviewView decide(Actor actor, FirstVisitReviewView review, FirstVisitReviewDecision decision) {
+		return inMarket(() -> this.reviews.decide(actor, review.id(), review.lockVersion(), decision, null));
+	}
+
+	/** The review's timer whose idempotency key is {@code keyPrefix} and the review's ID. */
+	private Timer reviewTimer(FirstVisitReviewView review, String keyPrefix) {
+		return inMarket(() -> this.timers.findByTarget(TimerTarget.of("support.first-visit-review", review.id())))
+			.stream()
+			.filter(timer -> (keyPrefix + review.id()).equals(timer.idempotencyKey()))
+			.findFirst()
+			.orElseThrow(() -> new AssertionError("no timer " + keyPrefix + review.id()));
+	}
+
+	private List<Timer> lapseTimers(UUID providerId) {
+		return inMarket(() -> this.timers.findByTarget(TimerTarget.of("support.provider-clearance", providerId)))
+			.stream()
+			.filter(timer -> timer.action().equals("support.clearance-lapse"))
+			.toList();
+	}
+
+	/** Claims every timer of the assignment (its offer's expiry), so the scheduler leaves them alone. */
+	private void claimAll(UUID assignmentId) {
+		inMarket(() -> this.timers.findByTarget(TimerTarget.of(AssignmentLifecycle.RECORD_TYPE, assignmentId)))
+			.forEach(this::claim);
+	}
+
+	/** The event publications of the type (simple name) naming the ID. */
+	private long published(String eventType, UUID id) {
+		return this.jdbc.sql("""
+				select count(*) from event_publication
+				where event_type like :type and serialized_event like :id""")
+			.param("type", "%." + eventType)
+			.param("id", "%" + id + "%")
+			.query(Long.class)
+			.single();
+	}
+
+	private static void pause() {
+		try {
+			Thread.sleep(200);
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new AssertionError(ex);
+		}
 	}
 
 	/** The provider module's event after a stage outcome is recorded. */

@@ -17,29 +17,37 @@ public interface FirstVisitReviewRepository extends JpaRepository<FirstVisitRevi
 
 	Optional<FirstVisitReviewEntity> findByAssignmentId(UUID assignmentId);
 
-	/** The visit numbers taken by reviews of the provider with the household in the category that are not CANCELLED. */
+	/**
+	 * How many reviews of the provider with the household in the category, not CANCELLED, are of
+	 * visits starting at or before {@code startsAt} (Q7(c): counted by visit order).
+	 */
 	@Query("""
-			select r.visitNumber from FirstVisitReviewEntity r
+			select count(r) from FirstVisitReviewEntity r
 			where r.providerId = :providerId and r.customerId = :customerId and r.categoryCode = :categoryCode
-			    and r.status <> 'CANCELLED'""")
-	List<Integer> findTakenVisitNumbers(@Param("providerId") UUID providerId, @Param("customerId") UUID customerId,
-			@Param("categoryCode") String categoryCode);
+			    and r.status <> 'CANCELLED' and r.visitStartsAt <= :startsAt""")
+	long countReviewedUpTo(@Param("providerId") UUID providerId, @Param("customerId") UUID customerId,
+			@Param("categoryCode") String categoryCode, @Param("startsAt") Instant startsAt);
 
 	/**
 	 * The providers among {@code providerIds} with a review of the household in the category still
-	 * PENDING at {@code now} past its {@code blocksFrom} (Q7: more than the block hours overdue).
+	 * PENDING at {@code now} at or past its {@code blocksFrom} (Q7: more than the block hours overdue).
 	 */
 	@Query("""
 			select distinct r.providerId from FirstVisitReviewEntity r
 			where r.customerId = :customerId and r.categoryCode = :categoryCode and r.providerId in :providerIds
-			    and r.status = 'PENDING' and r.blocksFrom < :now""")
+			    and r.status = 'PENDING' and r.blocksFrom <= :now""")
 	List<UUID> findBlockedProviders(@Param("customerId") UUID customerId, @Param("categoryCode") String categoryCode,
 			@Param("providerIds") Collection<UUID> providerIds, @Param("now") Instant now);
 
-	/** The providers among {@code providerIds} with a CONCERNS finding waiting for the officer (Q8). */
+	/**
+	 * The providers among {@code providerIds} held back by a CONCERNS finding (Q8): the latest finding
+	 * is CONCERNS and the officer has not approved it (AWAITING_APPROVAL, PENDING after a RETURN, or
+	 * ESCALATED).
+	 */
 	@Query("""
 			select distinct r.providerId from FirstVisitReviewEntity r
-			where r.providerId in :providerIds and r.status = 'AWAITING_APPROVAL' and r.result = 'CONCERNS'""")
+			where r.providerId in :providerIds and r.result = 'CONCERNS'
+			    and r.status in ('AWAITING_APPROVAL', 'PENDING', 'ESCALATED')""")
 	List<UUID> findProvidersWithOpenConcerns(@Param("providerIds") Collection<UUID> providerIds);
 
 	/** Reviews, soonest {@code dueBy} first, with optional filters; {@code overdueOnly} keeps only PENDING ones due before {@code now}. */

@@ -7,7 +7,7 @@
 -- Owner decision 2027-01-01: a safeguarding check that lapses by time is treated like a revocation,
 -- and the provider is reminded 30 days before (ILLUSTRATIVE, per market).
 -- The reminder's texts: notification type support.safeguarding-clearance-lapsing, to the provider,
--- with the argument lapseDate (the market-local date the check lapses on). The Amharic text is
+-- with the argument validUntil (the last market-local day the check is valid; it lapses the day after). The Amharic text is
 -- AI-written and marked needs_review = true until a native speaker checks it.
 
 UPDATE safeguarding_requirement_items
@@ -24,17 +24,17 @@ INSERT INTO notification_templates (id, market_id, notification_type, channel, l
 VALUES
     ('01a2d198-6138-7e99-8751-dee2d170533e', '01a2a257-e900-707e-b680-b0b449442485',
      'support.safeguarding-clearance-lapsing', 'SMS', 'en', 1, NULL,
-     'One of your safeguarding checks expires on {lapseDate}. Renew it before then to keep your childcare and elderly-care visits.',
+     'One of your safeguarding checks is valid until {validUntil}. Renew it before then to keep the visits that need it.',
      false, '2026-12-01T00:00:00Z', 0, '2027-01-02T06:00:00Z', '2027-01-02T06:00:00Z'),
     ('01a2d198-6138-736a-9b96-5d60426dcdb4', '01a2a257-e900-707e-b680-b0b449442485',
      'support.safeguarding-clearance-lapsing', 'SMS', 'am', 1, NULL,
-     'ከደህንነት ማረጋገጫዎችዎ አንዱ {lapseDate} ላይ ያበቃል። የሕጻናት እና የአረጋውያን እንክብካቤ ጉብኝቶችዎን ለመቀጠል ከዚያ በፊት ያድሱት።',
+     'ከደህንነት ማረጋገጫዎችዎ አንዱ እስከ {validUntil} ድረስ ብቻ ያገለግላል። የሚያስፈልጋቸውን ጉብኝቶች ለመቀጠል ከዚያ በፊት ያድሱት።',
      true, '2026-12-01T00:00:00Z', 0, '2027-01-02T06:00:00Z', '2027-01-02T06:00:00Z'),
     ('01a2d198-6138-7114-a98c-10112004ec8e', '01a2a257-e900-707e-b680-b0b449442485',
-     'support.safeguarding-clearance-lapsing', 'IN_APP', 'en', 1, 'A safeguarding check expires soon',
-     'One of your safeguarding checks expires on {lapseDate}. Renew it before then to keep your childcare and elderly-care visits.',
+     'support.safeguarding-clearance-lapsing', 'IN_APP', 'en', 1, 'A safeguarding check needs renewing soon',
+     'One of your safeguarding checks is valid until {validUntil}. Renew it before then to keep the visits that need it.',
      false, '2026-12-01T00:00:00Z', 0, '2027-01-02T06:00:00Z', '2027-01-02T06:00:00Z'),
     ('01a2d198-6138-78dd-b310-c103dfa5cc65', '01a2a257-e900-707e-b680-b0b449442485',
-     'support.safeguarding-clearance-lapsing', 'IN_APP', 'am', 1, 'የደህንነት ማረጋገጫዎ በቅርቡ ያበቃል',
-     'ከደህንነት ማረጋገጫዎችዎ አንዱ {lapseDate} ላይ ያበቃል። የሕጻናት እና የአረጋውያን እንክብካቤ ጉብኝቶችዎን ለመቀጠል ከዚያ በፊት ያድሱት።',
+     'support.safeguarding-clearance-lapsing', 'IN_APP', 'am', 1, 'የደህንነት ማረጋገጫዎ በቅርቡ መታደስ አለበት',
+     'ከደህንነት ማረጋገጫዎችዎ አንዱ እስከ {validUntil} ድረስ ብቻ ያገለግላል። የሚያስፈልጋቸውን ጉብኝቶች ለመቀጠል ከዚያ በፊት ያድሱት።',
      true, '2026-12-01T00:00:00Z', 0, '2027-01-02T06:00:00Z', '2027-01-02T06:00:00Z');

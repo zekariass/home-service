@@ -45,6 +45,7 @@ CREATE TABLE first_visit_reviews (
     performed_by        uuid,
     recorded_by         uuid,
     recorded_at         timestamptz,
+    -- The officer's latest decision; cleared when a new finding is recorded after a RETURN.
     decision            varchar(10) CHECK (decision IN ('APPROVE', 'RETURN', 'ESCALATE')),
     decided_by          uuid,
     decided_at          timestamptz,
@@ -61,13 +62,13 @@ CREATE TABLE first_visit_reviews (
     CONSTRAINT first_visit_reviews_assignment_key UNIQUE (market_id, assignment_id)
 );
 
--- One review per visit number of a provider with a household in a category, among those not
--- CANCELLED (the creation also takes a lock per provider, household and category).
-CREATE UNIQUE INDEX first_visit_reviews_visit_number
-    ON first_visit_reviews (market_id, provider_id, customer_id, category_code, visit_number)
-    WHERE status <> 'CANCELLED';
+-- visit_number is the visit's place among the provider's reviewed visits with the household in the
+-- category when its review was created, counted by visit start (Q7(c)); a visit accepted later but
+-- earlier in time gets a review too, so numbers may repeat. The creation takes a lock per provider,
+-- household and category.
 CREATE INDEX first_visit_reviews_household ON first_visit_reviews (market_id, customer_id, category_code, provider_id);
 CREATE INDEX first_visit_reviews_open ON first_visit_reviews (market_id, status, due_by);
--- Q8: a concern waiting for the officer holds the provider back from new enhanced-tier work.
+-- Q8: a CONCERNS finding the officer has not approved (waiting, returned or escalated) holds the
+-- provider back from new enhanced-tier work.
 CREATE INDEX first_visit_reviews_concerns ON first_visit_reviews (market_id, provider_id)
-    WHERE status = 'AWAITING_APPROVAL' AND result = 'CONCERNS';
+    WHERE result = 'CONCERNS' AND status IN ('AWAITING_APPROVAL', 'PENDING', 'ESCALATED');

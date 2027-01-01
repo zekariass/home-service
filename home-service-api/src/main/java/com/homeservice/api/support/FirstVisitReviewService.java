@@ -37,6 +37,7 @@ import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.AgreementView;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 import com.homeservice.api.scheduling.agreement.OccurrenceView;
+import com.homeservice.api.shared.access.FirstVisitReviewOverdue;
 import com.homeservice.api.shared.access.SensitiveDetailsAccess;
 import com.homeservice.api.shared.access.SensitiveDetailsAccessLog;
 import com.homeservice.api.shared.id.UuidV7;
@@ -67,8 +68,8 @@ import com.homeservice.api.support.persistence.SafeguardingStaffNoteRepository;
  * <li>when an assignment of a provider to a visit of a service whose requirements include
  * FIRST_VISIT_REVIEW becomes ACCEPTED, a PENDING review is created if fewer than
  * {@code reviewedVisitCount} (3) reviews of that provider, household (the recipient customer, Q5) and
- * category exist that are not CANCELLED ({@link #accepted}, under a lock per provider, household and
- * category);</li>
+ * category for visits starting at or before this one exist that are not CANCELLED ({@link #accepted},
+ * under a lock per provider, household and category);</li>
  * <li>it is due {@code reviewDueHoursAfterVisit} (24) after the visit's end ({@code dueBy}); from
  * {@code blocksFrom}, {@code reviewOverdueBlockHours} (48) later, a review still PENDING makes the
  * provider not cleared for the household in the category ({@link SafeguardingClearances}), which
@@ -76,8 +77,10 @@ import com.homeservice.api.support.persistence.SafeguardingStaffNoteRepository;
  * <li>two timers, at {@code dueBy} and at {@code blocksFrom}, cancel a review whose visit did not
  * happen (the occurrence MISSED, NO_ACCESS, SKIPPED, RESCHEDULED or CANCELLED), so such a review
  * never blocks ({@link #check});</li>
- * <li>a CONCERNS finding waiting for the officer holds the provider back from new enhanced-tier work
- * until the officer decides (Q8, owner 2026-12-31).</li>
+ * <li>when the block time comes and the review is still PENDING, the provider's not-yet-begun visits
+ * with the household in the category are released by assignment ({@link #check});</li>
+ * <li>a CONCERNS finding holds the provider back from new enhanced-tier work until the officer
+ * approves it (Q8, owner 2026-12-31; {@link FirstVisitReviewLifecycle}).</li>
  * </ul>
  * A supervisor records the finding; the safeguarding officer ({@link SafeguardingPermissions#APPROVE},
  * checked by the web layer) approves, returns or escalates it, never the one who recorded it and
@@ -234,9 +237,14 @@ public class FirstVisitReviewService {
 
 	/**
 	 * The safeguarding officer's decision on a review AWAITING_APPROVAL: APPROVE, RETURN (back to
-	 * PENDING) or ESCALATE. The caller holds {@link SafeguardingPermissions#APPROVE} (checked by the
-	 * web layer); here: never the staff member who recorded the latest finding and never the one who
-	 * performed it (403). Any decision ends the hold of a CONCERNS finding (Q8).
+	 * PENDING) or ESCALATE; and APPROVE of an ESCALATED one. The caller holds
+	 * {@link SafeguardingPermissions#APPROVE} (checked by the web layer); here: never the staff member
+	 * who recorded the latest finding and never the one who performed it (403). Only APPROVE ends the
+	 * hold of a CONCERNS finding (Q8; {@link FirstVisitReviewLifecycle}).
+	 * <p>
+	 * A returned review keeps its {@code dueBy} and {@code blocksFrom} (fail closed): returned after
+	 * {@code blocksFrom}, it blocks at once, and the provider's not-yet-begun visits with the household
+	 * in the category are released as when the block time comes ({@link FirstVisitReviewOverdue}).
 	 */
 	@Transactional
 	public FirstVisitReviewView decide(Actor staff, UUID reviewId, long lockVersion, FirstVisitReviewDecision decision,
@@ -247,7 +255,9 @@ public class FirstVisitReviewService {
 		MeetAndGreetService.checkNote(note, "/note");
 		UUID staffId = staffId(staff);
 		boolean apart = MeetAndGreetService.apart(found.getRecordedBy(), found.getPerformedBy(), staffId);
-		if (FirstVisitReviewStatus.AWAITING_APPROVAL.name().equals(found.getStatus()) && !apart) {
+		boolean decidable = FirstVisitReviewStatus.AWAITING_APPROVAL.name().equals(found.getStatus())
+				|| FirstVisitReviewStatus.ESCALATED.name().equals(found.getStatus());
+		if (decidable && !apart) {
 			throw new AccessNotPermittedException();
 		}
 		Event event = switch (decision) {
@@ -258,6 +268,9 @@ public class FirstVisitReviewService {
 		TransitionResult<FirstVisitReviewStatus, Event> result = apply(found, event, staff, new Context(apart));
 		found.decide(decision.name(), staffId, now);
 		record(found, result, null, SOURCE, now);
+		if (result.to() == FirstVisitReviewStatus.PENDING && !now.isBefore(found.getBlocksFrom())) {
+			overdue(found);
+		}
 		boolean noteGiven = note(found.id(), SafeguardingStaffNoteKind.DECISION, note, staffId, now);
 		this.reviews.saveAndFlush(found);
 		Map<String, Object> details = new LinkedHashMap<>();
@@ -304,15 +317,14 @@ public class FirstVisitReviewService {
 		UUID customerId = agreement.recipientCustomerId();
 		String categoryCode = service.get().categoryCode();
 		lockHousehold(marketId, providerId, customerId, categoryCode);
-		List<Integer> taken = this.reviews.findTakenVisitNumbers(providerId, customerId, categoryCode);
+		// Q7(c), counted by visit order: a visit earlier than reviewed ones, accepted later, is reviewed too
+		// (a fourth or fifth review is harmless).
+		long earlier = this.reviews.countReviewedUpTo(providerId, customerId, categoryCode, occurrence.startsAt());
 		int count = Objects.requireNonNull(item.get().reviewedVisitCount());
-		if (taken.size() >= count) {
+		if (earlier >= count) {
 			return;
 		}
-		int visitNumber = 1;
-		while (taken.contains(visitNumber)) {
-			visitNumber++;
-		}
+		int visitNumber = (int) earlier + 1;
 		Instant now = this.clock.instant();
 		Instant dueBy = occurrence.endsAt()
 			.plus(Duration.ofHours(Objects.requireNonNull(item.get().reviewDueHoursAfterVisit())));
@@ -334,8 +346,10 @@ public class FirstVisitReviewService {
 	}
 
 	/**
-	 * An assignment was cancelled or released: its PENDING review is CANCELLED [system], with
-	 * OCCURRENCE_ENDED when the occurrence has ended, otherwise ASSIGNMENT_ENDED. Locks the review row.
+	 * An assignment was cancelled or released: its PENDING review without a finding is CANCELLED
+	 * [system], with OCCURRENCE_ENDED when the occurrence has ended, otherwise ASSIGNMENT_ENDED. A
+	 * returned review keeps its finding and stays (a CONCERNS one keeps holding the provider, Q8).
+	 * Locks the review row.
 	 */
 	void assignmentEnded(UUID assignmentId) {
 		Optional<FirstVisitReviewEntity> found = this.reviews.findByAssignmentId(assignmentId);
@@ -343,7 +357,7 @@ public class FirstVisitReviewService {
 			return;
 		}
 		FirstVisitReviewEntity locked = lock(found.get().id(), false);
-		if (!FirstVisitReviewStatus.PENDING.name().equals(locked.getStatus())) {
+		if (!FirstVisitReviewStatus.PENDING.name().equals(locked.getStatus()) || locked.getResult() != null) {
 			return;
 		}
 		boolean ended = !this.agreements.occurrence(locked.getOccurrenceId()).status().isOpen();
@@ -352,11 +366,13 @@ public class FirstVisitReviewService {
 	}
 
 	/**
-	 * The review's due time or block time came (timer {@value #CHECK_ACTION}): a PENDING review whose
-	 * visit did not happen is CANCELLED [system, OCCURRENCE_ENDED], so it never blocks. Otherwise
-	 * nothing is written: the queue lists it as overdue, and from {@code blocksFrom} the clearance
-	 * reads the block from stored data. Takes the review's row lock without waiting (NOWAIT), so a
-	 * staff change holding it makes the handler fail and retry.
+	 * The review's due time or block time came (timer {@value #CHECK_ACTION}): a PENDING review without
+	 * a finding whose visit did not happen is CANCELLED [system, OCCURRENCE_ENDED], so it never blocks.
+	 * Otherwise, from {@code blocksFrom}, a review still PENDING publishes {@link FirstVisitReviewOverdue}
+	 * (decided 2027-01-01, orchestrator, following the owner's lapse decision: the overdue block releases
+	 * the provider's not-yet-begun visits with the household in the category; assignment does it).
+	 * Before then nothing is written: the queue lists it as overdue. Takes the review's row lock
+	 * without waiting (NOWAIT), so a staff change holding it makes the handler fail and retry.
 	 */
 	void check(UUID reviewId) {
 		if (this.reviews.findById(reviewId).isEmpty()) {
@@ -366,9 +382,20 @@ public class FirstVisitReviewService {
 		if (!FirstVisitReviewStatus.PENDING.name().equals(locked.getStatus())) {
 			return;
 		}
-		if (NOT_HAPPENED.contains(this.agreements.occurrence(locked.getOccurrenceId()).status())) {
+		if (locked.getResult() == null
+				&& NOT_HAPPENED.contains(this.agreements.occurrence(locked.getOccurrenceId()).status())) {
 			cancel(locked, FirstVisitReviewCancellationReason.OCCURRENCE_ENDED);
+			return;
 		}
+		if (!this.clock.instant().isBefore(locked.getBlocksFrom())) {
+			overdue(locked);
+		}
+	}
+
+	/** Tells assignment that the review is past its block time and still PENDING (IDs and codes only). */
+	private void overdue(FirstVisitReviewEntity review) {
+		this.events.publishEvent(new FirstVisitReviewOverdue(UuidV7.next(), MarketScope.require(), review.id(),
+				review.getProviderId(), review.getCustomerId(), review.getCategoryCode()));
 	}
 
 	private void cancel(FirstVisitReviewEntity locked, FirstVisitReviewCancellationReason reason) {

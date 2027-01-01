@@ -2,7 +2,7 @@
 -- HERE IS ILLUSTRATIVE (Design §5.2). OPEN-QUESTION (P1.S0-C, Q7): 48 hours after a review's due
 -- time, an unreviewed first visit blocks the provider's visits with the household. Owner decision
 -- 2027-01-01: the provider is reminded 30 days before a safeguarding check lapses by time.
--- Notification type support.safeguarding-clearance-lapsing, argument lapseDate. Uganda's only market
+-- Notification type support.safeguarding-clearance-lapsing, argument validUntil (the last valid day). Uganda's only market
 -- language is English.
 
 UPDATE safeguarding_requirement_items
@@ -19,9 +19,9 @@ INSERT INTO notification_templates (id, market_id, notification_type, channel, l
 VALUES
     ('01a2d198-6138-7be0-a9b9-d3d53e6e6210', '01a2a257-e901-71c7-8714-5553c9e209db',
      'support.safeguarding-clearance-lapsing', 'SMS', 'en', 1, NULL,
-     'One of your safeguarding checks expires on {lapseDate}. Renew it before then to keep your childcare and elderly-care visits.',
+     'One of your safeguarding checks is valid until {validUntil}. Renew it before then to keep the visits that need it.',
      false, '2026-12-01T00:00:00Z', 0, '2027-01-02T06:00:00Z', '2027-01-02T06:00:00Z'),
     ('01a2d198-6138-7398-b7ea-2eff37aea605', '01a2a257-e901-71c7-8714-5553c9e209db',
-     'support.safeguarding-clearance-lapsing', 'IN_APP', 'en', 1, 'A safeguarding check expires soon',
-     'One of your safeguarding checks expires on {lapseDate}. Renew it before then to keep your childcare and elderly-care visits.',
+     'support.safeguarding-clearance-lapsing', 'IN_APP', 'en', 1, 'A safeguarding check needs renewing soon',
+     'One of your safeguarding checks is valid until {validUntil}. Renew it before then to keep the visits that need it.',
      false, '2026-12-01T00:00:00Z', 0, '2027-01-02T06:00:00Z', '2027-01-02T06:00:00Z');

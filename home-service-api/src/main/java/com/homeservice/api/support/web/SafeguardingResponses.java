@@ -337,12 +337,12 @@ final class SafeguardingResponses {
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record QueueItemResponse(SafeguardingQueueItemKind kind, UUID recordId, UUID providerId, UUID customerId,
 			String serviceCode, String categoryCode, @Nullable UUID occurrenceId, Instant dueAt, boolean overdue,
-			long lockVersion) {
+			@Nullable FirstVisitReviewResult result, long lockVersion) {
 
 		static QueueItemResponse from(SafeguardingQueue.Item item) {
 			return new QueueItemResponse(item.kind(), item.recordId(), item.providerId(), item.customerId(),
 					item.serviceCode(), item.categoryCode(), item.occurrenceId(), item.dueAt(), item.overdue(),
-					item.lockVersion());
+					item.result(), item.lockVersion());
 		}
 
 	}

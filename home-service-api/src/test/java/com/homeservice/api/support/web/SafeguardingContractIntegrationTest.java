@@ -288,6 +288,20 @@ class SafeguardingContractIntegrationTest {
 		assertThat(found).containsEntry("status", "AWAITING_APPROVAL");
 		assertThat((Map<String, Object>) found.get("finding")).containsEntry("result", "CONCERNS");
 
+		// The queue puts concerns first, ahead of an overdue review, and shows each review's result.
+		FirstVisitReviewView overdue = this.safeguarding.pendingReview(this.provider, this.household, this.care,
+				NOW.minus(Duration.ofHours(40)));
+		List<Map<String, Object>> ordered = ((List<Map<String, Object>>) call(HttpMethod.GET, BASE + "/queue",
+				BASE + "/queue", null, token(this.officerId), 200)
+			.get("items")).stream()
+			.filter(item -> List.of(pending.id().toString(), overdue.id().toString()).contains(item.get("recordId")))
+			.toList();
+		assertThat(ordered).extracting(item -> item.get("recordId"))
+			.containsExactly(pending.id().toString(), overdue.id().toString());
+		assertThat(ordered.get(0)).containsEntry("result", "CONCERNS");
+		assertThat(ordered.get(1)).containsEntry("overdue", true);
+		assertThat(ordered.get(1).get("result")).isNull();
+
 		// Only the officer decides: staff without the officer's permission, and the supervisor who made
 		// and recorded the call although holding it, get the same generic 403 (Q8).
 		Object lockVersion = found.get("lockVersion");

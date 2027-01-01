@@ -129,6 +129,10 @@ public class FirstVisitReviewEntity extends MarketScopedEntity {
 		this.performedBy = performedBy;
 		this.recordedBy = recordedBy;
 		this.recordedAt = recordedAt;
+		// A finding done again after a RETURN waits for a new decision: the returned one is in the history.
+		this.decision = null;
+		this.decidedBy = null;
+		this.decidedAt = null;
 	}
 
 	/** The officer's latest decision. */

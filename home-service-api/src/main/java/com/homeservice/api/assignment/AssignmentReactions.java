@@ -230,10 +230,26 @@ class AssignmentReactions {
 	}
 
 	/**
+	 * A first-visit review of the provider with the household is past its block time and still PENDING
+	 * (support.yaml Q7). Decided 2027-01-01 (orchestrator, following the owner's lapse decision): the
+	 * overdue block releases the provider's not-yet-begun visits with the household in the category.
+	 * As {@link #safeguardingRevoked}: the work with the household for which the provider is no longer
+	 * cleared (the block is per category, so other categories' work stays) ends [system,
+	 * FIRST_VISIT_REVIEW_OVERDUE]; the visits stay open for staff to staff again, nothing is cancelled,
+	 * and recording the review later restores nothing. A review recorded before this runs leaves the
+	 * provider cleared, so nothing ends.
+	 */
+	void firstVisitReviewOverdue(UUID providerId, UUID customerId) {
+		endUncleared(providerId, customerId, null, AssignmentEndReason.FIRST_VISIT_REVIEW_OVERDUE);
+	}
+
+	/**
 	 * Ends the provider's work, with the household when given and on visits starting at or after
 	 * {@code from} when given, whose visit still needs the safeguarding clearance and for which the
 	 * provider is no longer cleared ({@link SafeguardingGate}), in the CONCURRENCY lock order
-	 * ({@link #end}).
+	 * ({@link #end}). "Not cleared" includes a Q7 overdue-review block with the household, so a
+	 * revocation or a lapse also ends work with a household where a review is overdue: that errs safe,
+	 * and the overdue block releases that work itself ({@link #firstVisitReviewOverdue}).
 	 */
 	private void endUncleared(UUID providerId, @Nullable UUID customerId, @Nullable Instant from,
 			AssignmentEndReason reason) {
