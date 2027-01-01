@@ -1,6 +1,7 @@
 package com.homeservice.api.markets.persistence;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -16,5 +17,12 @@ public interface CityRepository extends JpaRepository<CityEntity, UUID> {
 	List<CityEntity> findByActiveTrueOrderByName();
 
 	boolean existsByIdAndActiveTrue(UUID id);
+
+	/** Every city, active or not, by name (markets.yaml listAdminCities). */
+	@EntityGraph(attributePaths = "names")
+	List<CityEntity> findAllByOrderByName();
+
+	/** The city with this English reference name, unique in the market. */
+	Optional<CityEntity> findByName(String name);
 
 }

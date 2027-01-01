@@ -1,5 +1,6 @@
 package com.homeservice.api.markets.persistence;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Objects;
@@ -58,6 +59,26 @@ public class SubCityEntity extends MarketScopedEntity {
 
 	public boolean isActive() {
 		return active;
+	}
+
+	public void rename(String name) {
+		this.name = Objects.requireNonNull(name, "name");
+	}
+
+	/** Serves the sub-city again (markets.yaml updateAdminSubCity). */
+	public void activate() {
+		this.active = true;
+	}
+
+	/** Stops serving the sub-city (markets.yaml updateAdminSubCity). */
+	public void deactivate() {
+		this.active = false;
+	}
+
+	/** Replaces every translated name. */
+	public void replaceNames(Collection<TranslatedName> translated) {
+		names.clear();
+		names.addAll(translated);
 	}
 
 	/** Names by language, in no particular order. */

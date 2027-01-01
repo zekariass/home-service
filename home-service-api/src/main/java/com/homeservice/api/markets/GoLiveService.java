@@ -1,11 +1,14 @@
 package com.homeservice.api.markets;
 
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -27,6 +30,7 @@ import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.TransitionResult;
 import org.jspecify.annotations.Nullable;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -76,9 +80,12 @@ public class GoLiveService {
 
 	private final TransactionTemplate transactions;
 
+	private final JdbcClient jdbc;
+
 	GoLiveService(MarketRepository markets, GoLiveRequestRepository requests, MarketPackEvaluator evaluator,
 			MarketSetupAccess access, MarketRowLocks locks, MarketSetupIdempotency idempotency, StatusHistory history,
-			AuditLog audit, ApplicationEventPublisher events, Clock clock, TransactionTemplate transactions) {
+			AuditLog audit, ApplicationEventPublisher events, Clock clock, TransactionTemplate transactions,
+			JdbcClient jdbc) {
 		this.markets = markets;
 		this.requests = requests;
 		this.evaluator = evaluator;
@@ -90,6 +97,7 @@ public class GoLiveService {
 		this.events = events;
 		this.clock = clock;
 		this.transactions = transactions;
+		this.jdbc = jdbc;
 	}
 
 	/** The owner's decision: APPROVE with the reviewed fingerprint, or REJECT with a reason. */
@@ -132,6 +140,88 @@ public class GoLiveService {
 	/** A go-live request with whether the caller may decide it. */
 	public record Readable(GoLiveRequestView request, boolean callerCanDecide) {
 
+	}
+
+	/** Where a page of {@link #requests} ends: its last request's time and ID. */
+	public record Position(Instant requestedAt, UUID id) {
+
+	}
+
+	/** A page of go-live requests, newest first; {@code next} is absent on the last page. */
+	public record Page(List<Readable> items, @Nullable Position next) {
+
+	}
+
+	/**
+	 * The go-live requests of the markets of this cell in one status, newest first (markets.yaml
+	 * listAdminGoLiveRequests): the owner account sees every market's, which is how it finds what to
+	 * decide; other staff those of markets in which they hold {@code markets.view-setup}. A
+	 * platform-wide read across the markets of this cell: it needs no current market, and its query
+	 * names the markets the caller may see.
+	 */
+	@Transactional(readOnly = true)
+	public Page requests(GoLiveRequestView.Status status, Optional<String> marketCode, int limit,
+			@Nullable Position after) {
+		UUID caller = this.access.staff();
+		boolean owner = this.access.isOwnerAccount();
+		Map<UUID, MarketStatus> statuses = new LinkedHashMap<>();
+		Map<UUID, String> codes = new LinkedHashMap<>();
+		for (MarketEntity market : this.markets.findAllByOrderByCode()) {
+			if (marketCode.isEmpty() || market.getCode().equals(marketCode.get())) {
+				UUID id = Objects.requireNonNull(market.getId());
+				statuses.put(id, MarketStatus.of(market.isActive()));
+				codes.put(id, market.getCode());
+			}
+		}
+		Set<UUID> visible = owner ? statuses.keySet()
+				: this.access.holdingIn(statuses, MarketSetupAccess.VIEW_SETUP);
+		if (visible.isEmpty()) {
+			return new Page(List.of(), null);
+		}
+		String sql = """
+				select id, market_id, status, version, requested_by, requested_at, note, pack_fingerprint, decided_by,
+				decided_at, decision_reason, withdrawn_by, withdrawn_at, withdrawal_reason from go_live_requests
+				where market_id in (:markets) and status = :status"""
+				+ ((after != null) ? " and (requested_at, id) < (:after, :afterId)" : "")
+				+ " order by requested_at desc, id desc limit :limit";
+		JdbcClient.StatementSpec statement = this.jdbc.sql(sql)
+			.param("markets", List.copyOf(visible))
+			.param("status", status.name())
+			.param("limit", limit + 1);
+		if (after != null) {
+			statement = statement.param("after", Timestamp.from(after.requestedAt())).param("afterId", after.id());
+		}
+		List<GoLiveRequestView> found = statement.query((row, number) -> {
+			UUID marketId = row.getObject("market_id", UUID.class);
+			return new GoLiveRequestView(row.getObject("id", UUID.class), marketId,
+					Objects.requireNonNull(codes.get(marketId)), GoLiveRequestView.Status.valueOf(row.getString("status")),
+					row.getLong("version"), row.getObject("requested_by", UUID.class), instant(row, "requested_at"),
+					row.getString("note"), row.getString("pack_fingerprint"), row.getObject("decided_by", UUID.class),
+					optionalInstant(row, "decided_at"), row.getString("decision_reason"),
+					row.getObject("withdrawn_by", UUID.class), optionalInstant(row, "withdrawn_at"),
+					row.getString("withdrawal_reason"));
+		}).list();
+		List<Readable> items = found.stream()
+			.limit(limit)
+			.map(request -> new Readable(request, owner && request.status() == GoLiveRequestView.Status.PENDING
+					&& !request.requestedBy().equals(caller)))
+			.toList();
+		Position next = null;
+		if (found.size() > limit) {
+			GoLiveRequestView last = items.getLast().request();
+			next = new Position(last.requestedAt(), last.id());
+		}
+		return new Page(items, next);
+	}
+
+	private static Instant instant(java.sql.ResultSet row, String column) throws java.sql.SQLException {
+		return row.getTimestamp(column).toInstant();
+	}
+
+	private static @Nullable Instant optionalInstant(java.sql.ResultSet row, String column)
+			throws java.sql.SQLException {
+		Timestamp at = row.getTimestamp(column);
+		return (at != null) ? at.toInstant() : null;
 	}
 
 	/**

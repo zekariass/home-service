@@ -1880,7 +1880,6 @@ paths:
       - $ref: '#/components/parameters/MarketCode'
     get:
       operationId: listAdminCities
-      x-implementation: planned
       tags: [markets]
       summary: List the market's cities, active or not (staff)
       description: >-
@@ -1916,7 +1915,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     post:
       operationId: createAdminCity
-      x-implementation: planned
       tags: [markets]
       summary: Add a city to the market (staff)
       description: >-
@@ -1967,6 +1965,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/MarketSetupConflict'
+        '413':
+          $ref: '#/components/responses/MarketSetupTooLarge'
         '422':
           $ref: '#/components/responses/MarketSetupInvalidInput'
   /api/v1/admin/markets/{code}/cities/{cityId}:
@@ -1975,7 +1975,6 @@ paths:
       - $ref: '#/components/parameters/AdminCityId'
     put:
       operationId: updateAdminCity
-      x-implementation: planned
       tags: [markets]
       summary: Change or deactivate a city (staff)
       description: >-
@@ -2028,6 +2027,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/MarketSetupConflict'
+        '413':
+          $ref: '#/components/responses/MarketSetupTooLarge'
         '422':
           $ref: '#/components/responses/MarketSetupInvalidInput'
   /api/v1/admin/markets/{code}/cities/{cityId}/sub-cities:
@@ -2036,7 +2037,6 @@ paths:
       - $ref: '#/components/parameters/AdminCityId'
     get:
       operationId: listAdminSubCities
-      x-implementation: planned
       tags: [markets]
       summary: List a city's sub-cities, active or not (staff)
       description: >-
@@ -2073,7 +2073,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     post:
       operationId: createAdminSubCity
-      x-implementation: planned
       tags: [markets]
       summary: Add a sub-city to a city (staff)
       description: >-
@@ -2123,6 +2122,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/MarketSetupConflict'
+        '413':
+          $ref: '#/components/responses/MarketSetupTooLarge'
         '422':
           $ref: '#/components/responses/MarketSetupInvalidInput'
   /api/v1/admin/markets/{code}/cities/{cityId}/sub-cities/{subCityId}:
@@ -2132,7 +2133,6 @@ paths:
       - $ref: '#/components/parameters/AdminSubCityId'
     put:
       operationId: updateAdminSubCity
-      x-implementation: planned
       tags: [markets]
       summary: Change or deactivate a sub-city (staff)
       description: >-
@@ -2183,6 +2183,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/MarketSetupConflict'
+        '413':
+          $ref: '#/components/responses/MarketSetupTooLarge'
         '422':
           $ref: '#/components/responses/MarketSetupInvalidInput'
   /api/v1/admin/markets/{code}/coverage-zones:
@@ -2190,7 +2192,6 @@ paths:
       - $ref: '#/components/parameters/MarketCode'
     get:
       operationId: listAdminCoverageZones
-      x-implementation: planned
       tags: [markets]
       summary: List the market's coverage zones with their boundaries (staff)
       description: >-
@@ -2234,7 +2235,6 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
     post:
       operationId: createAdminCoverageZone
-      x-implementation: planned
       tags: [markets]
       summary: Draw a coverage zone (staff)
       description: >-
@@ -2308,6 +2308,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/MarketSetupConflict'
+        '413':
+          $ref: '#/components/responses/MarketSetupTooLarge'
         '422':
           $ref: '#/components/responses/MarketSetupInvalidInput'
   /api/v1/admin/markets/{code}/coverage-zones/{zoneId}:
@@ -2316,7 +2318,6 @@ paths:
       - $ref: '#/components/parameters/AdminCoverageZoneId'
     put:
       operationId: updateAdminCoverageZone
-      x-implementation: planned
       tags: [markets]
       summary: Redraw, rename or deactivate a coverage zone (staff)
       description: >-
@@ -2379,6 +2380,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/MarketSetupConflict'
+        '413':
+          $ref: '#/components/responses/MarketSetupTooLarge'
         '422':
           $ref: '#/components/responses/MarketSetupInvalidInput'
   /api/v1/admin/markets/{code}/integration-adapters:
@@ -2672,7 +2675,6 @@ paths:
   /api/v1/admin/go-live-requests:
     get:
       operationId: listAdminGoLiveRequests
-      x-implementation: planned
       tags: [markets]
       summary: List the go-live requests of this cell (staff, owner)
       description: >-
@@ -3383,8 +3385,8 @@ components:
     AdminMarketTexts:
       type: array
       description: >-
-        A text in each language it has, at most one per language, each a language of the market's
-        `general` section (422 `language_not_enabled`). A language of the market without an entry is
+        A text in each language it has, at most one per language (422 `duplicate_language`), each a
+        language of the market's `general` section (422 `language_not_enabled`). A language of the market without an entry is
         a missing translation, shown by the Market Pack, not refused.
       items:
         $ref: '#/components/schemas/AdminMarketText'
@@ -4792,7 +4794,9 @@ components:
           $ref: '#/components/schemas/GeoJsonMultiPolygon'
         boundaryHash:
           type: string
-          description: SHA-256 of the boundary's canonical GeoJSON, as the AuditLog records it.
+          description: >-
+            SHA-256 (hex) of the boundary's canonical GeoJSON, as the AuditLog records it: the compact
+            JSON of `boundary` exactly as this response returns it (`type`, then `coordinates`).
           pattern: '^[0-9a-f]{64}$'
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
@@ -5276,6 +5280,23 @@ components:
               $ref: '#/components/examples/MarketStateConflictProblem'
             inProgress:
               $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
+    MarketSetupTooLarge:
+      description: >-
+        The body of a city, sub-city or coverage zone write is longer than 1 MiB (an API limit,
+        ILLUSTRATIVE until load-tested), or does not declare its `Content-Length`. It was not read,
+        and nothing changed.
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          example:
+            title: Content Too Large
+            status: 413
+            detail: The request body is too large.
+            correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
     MarketSetupInvalidInput:
       description: >-
         422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong

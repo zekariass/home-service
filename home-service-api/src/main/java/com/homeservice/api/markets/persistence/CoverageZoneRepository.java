@@ -30,4 +30,12 @@ public interface CoverageZoneRepository extends JpaRepository<CoverageZoneEntity
 	@EntityGraph(attributePaths = "names")
 	List<CoverageZoneEntity> findByActiveTrueOrderByName();
 
+	/** Every zone, active or not, by name (markets.yaml listAdminCoverageZones). */
+	@EntityGraph(attributePaths = "names")
+	List<CoverageZoneEntity> findAllByOrderByName();
+
+	/** Every zone of the city, active or not, by name. */
+	@EntityGraph(attributePaths = "names")
+	List<CoverageZoneEntity> findByCityIdOrderByName(UUID cityId);
+
 }

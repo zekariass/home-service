@@ -64,6 +64,8 @@ class GoLiveIntegrationTest {
 
 	static final String DECISION = "/api/v1/admin/markets/{code}/go-live-requests/{requestId}/decision";
 
+	static final String LIST = "/api/v1/admin/go-live-requests";
+
 	/** The owner account of the test profile (application.yaml, home-service.identity.owner-account). */
 	static final String OWNER_SUBJECT = "test-owner-account";
 
@@ -457,6 +459,63 @@ class GoLiveIntegrationTest {
 			.json()).containsEntry("status", "APPROVED");
 	}
 
+	// --- The list across the markets of this cell ---
+
+	/**
+	 * The owner finds what to decide in the list of this cell's requests (listAdminGoLiveRequests);
+	 * other staff see the requests of the markets in which they hold markets.view-setup, a page at a
+	 * time, newest first.
+	 */
+	@Test
+	@SuppressWarnings("unchecked")
+	void theOwnerListsTheCellsRequestsToDecideAndOtherStaffSeeTheirMarketsOnes() {
+		String code = completeMarket();
+		String first = requestGoLive(code, this.superAdmin, 201).string("id");
+		withdrawRequest(code, first);
+		String second = requestGoLive(code, this.superAdmin, 201).string("id");
+
+		List<Map<String, Object>> owners = listRequests("?market=" + code, this.owner);
+		assertThat(owners).singleElement().satisfies(request -> assertThat(request).containsEntry("id", second)
+			.containsEntry("marketCode", code)
+			.containsEntry("status", "PENDING")
+			.containsEntry("callerCanDecide", true));
+		assertThat(listRequests("", this.owner)).extracting(request -> request.get("id")).contains(second)
+			.doesNotContain(first);
+		assertThat(listRequests("?market=" + code, this.superAdmin)).singleElement()
+			.satisfies(request -> assertThat(request).containsEntry("callerCanDecide", false));
+		String anotherSuperAdmin = token(MarketSetupFixtures.SUPER_ADMIN);
+		assertThat(listRequests("?market=" + code, anotherSuperAdmin)).singleElement()
+			.satisfies(request -> assertThat(request).containsEntry("callerCanDecide", false));
+		String ownCode = newMarket();
+		UUID ownRequest = ownersOwnRequest(this.fixtures.marketId(ownCode), "0".repeat(64));
+		assertThat(listRequests("?market=" + ownCode, this.owner)).singleElement()
+			.satisfies(request -> assertThat(request).containsEntry("id", ownRequest.toString())
+				.containsEntry("callerCanDecide", false));
+		String ethiopiaViewer = token("markets.view-setup");
+		assertThat(listRequests("?market=" + code, ethiopiaViewer)).isEmpty();
+		assertThat(listRequests("", ethiopiaViewer)).extracting(request -> request.get("marketCode"))
+			.doesNotContain(code);
+
+		withdrawRequest(code, second);
+		Map<String, Object> page = this.api
+			.call(HttpMethod.GET, LIST + "?status=WITHDRAWN&limit=1&market=" + code, LIST, null, this.owner, 200)
+			.json();
+		assertThat((List<Map<String, Object>>) page.get("items")).extracting(request -> request.get("id"))
+			.containsExactly(second);
+		Map<String, Object> next = this.api
+			.call(HttpMethod.GET, LIST + "?status=WITHDRAWN&limit=1&market=" + code + "&cursor=" + page.get("nextCursor"),
+					LIST, null, this.owner, 200)
+			.json();
+		assertThat((List<Map<String, Object>>) next.get("items")).extracting(request -> request.get("id"))
+			.containsExactly(first);
+		assertThat(next).doesNotContainKey("nextCursor");
+		assertThat(listRequests("?market=" + code, this.owner)).isEmpty();
+		this.api.call(HttpMethod.GET, LIST + "?cursor=not-a-cursor", LIST, null, this.owner, 400);
+		this.api.call(HttpMethod.GET, LIST + "?limit=0", LIST, null, this.owner, 400);
+		this.api.call(HttpMethod.GET, LIST + "?market=xa", LIST, null, this.owner, 400);
+		this.api.call(HttpMethod.GET, LIST, LIST, null, null, 401);
+	}
+
 	// --- Lock order ---
 
 	/**
@@ -566,6 +625,18 @@ class GoLiveIntegrationTest {
 					Actor.staff(this.ownerId.toString()), "test-fixture", null, NOW));
 		}));
 		return requestId;
+	}
+
+	@SuppressWarnings("unchecked")
+	private List<Map<String, Object>> listRequests(String query, String token) {
+		return (List<Map<String, Object>>) this.api.call(HttpMethod.GET, LIST + query, LIST, null, token, 200)
+			.json()
+			.get("items");
+	}
+
+	private void withdrawRequest(String code, String requestId) {
+		this.api.idempotent(HttpMethod.POST, requestPath(code, requestId) + "/withdrawal", WITHDRAWAL,
+				body("lockVersion", 0, "reason", "Repeat the payout test"), this.superAdmin, 200);
 	}
 
 	private Map<String, Object> record(String code, String item, Map<String, Object> body, int status) {

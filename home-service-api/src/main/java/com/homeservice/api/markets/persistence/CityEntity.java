@@ -1,6 +1,7 @@
 package com.homeservice.api.markets.persistence;
 
 import java.time.ZoneId;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Objects;
@@ -67,6 +68,27 @@ public class CityEntity extends MarketScopedEntity {
 
 	public void rename(String name) {
 		this.name = Objects.requireNonNull(name, "name");
+	}
+
+	/** Moves the city to another IANA time zone. */
+	public void moveToTimeZone(ZoneId timeZone) {
+		this.timeZone = Objects.requireNonNull(timeZone, "timeZone");
+	}
+
+	/** Serves the city again (markets.yaml updateAdminCity). */
+	public void activate() {
+		this.active = true;
+	}
+
+	/** Stops serving the city; records that name it keep it (markets.yaml updateAdminCity). */
+	public void deactivate() {
+		this.active = false;
+	}
+
+	/** Replaces every translated name. */
+	public void replaceNames(Collection<TranslatedName> translated) {
+		names.clear();
+		names.addAll(translated);
 	}
 
 	/** Names by language, in no particular order. */

@@ -5,6 +5,9 @@ import java.util.stream.Stream;
 
 import com.homeservice.api.markets.MarketSetupTables.EvidenceContext;
 import com.homeservice.api.markets.MarketSetupTables.EvidenceEvent;
+import com.homeservice.api.markets.MarketSetupTables.GeographyContext;
+import com.homeservice.api.markets.MarketSetupTables.GeographyEvent;
+import com.homeservice.api.markets.MarketSetupTables.GeographyStatus;
 import com.homeservice.api.markets.MarketSetupTables.GoLiveContext;
 import com.homeservice.api.markets.MarketSetupTables.GoLiveEvent;
 import com.homeservice.api.markets.MarketSetupTables.MarketContext;
@@ -20,7 +23,7 @@ import org.junit.jupiter.api.TestFactory;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The three status domains of market set-up against their tables (markets.yaml MARKET STATUS,
+ * The status domains of market set-up against their tables (markets.yaml MARKET STATUS,
  * GO-LIVE, MARKET PACK): every row, guard, disallowed actor and missing row. The services' own
  * paths are covered by the integration tests.
  */
@@ -103,6 +106,34 @@ class MarketSetupTablesTests {
 
 				})
 			.tests();
+	}
+
+	/** A city, a sub-city and a coverage zone are active or not, and staff change which (CITIES). */
+	@TestFactory
+	Stream<DynamicNode> citiesSubCitiesAndZones() {
+		return Stream.of(MarketSetupTables.CITY, MarketSetupTables.SUB_CITY, MarketSetupTables.ZONE)
+			.flatMap(table -> TransitionTableTestFactory.forTable(table,
+					new TransitionTableTestFactory.Fixtures<GeographyStatus, GeographyEvent, GeographyContext>() {
+
+						@Override
+						public GeographyContext passingContext(
+								Transition<GeographyStatus, GeographyEvent, GeographyContext> row) {
+							return new GeographyContext();
+						}
+
+						@Override
+						public Optional<GeographyContext> failingContext(
+								Transition<GeographyStatus, GeographyEvent, GeographyContext> row) {
+							return Optional.empty();
+						}
+
+						@Override
+						public GeographyContext anyContext(GeographyStatus state, GeographyEvent event) {
+							return new GeographyContext();
+						}
+
+					})
+				.tests());
 	}
 
 	/** Each guard of an approval on its own refuses it (D16: owner only, never their own request). */

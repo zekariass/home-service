@@ -18,18 +18,20 @@ import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.Schema;
 
 /**
- * Test-only: describes the go-live decision (markets.yaml AdminGoLiveDecision), a Jackson union
- * ({@link MarketSetupRequests.AdminGoLiveDecisionInput}), as Jackson reads it, for the API contract
- * check: a {@code oneOf} of plain objects, each with its own discriminator value. A copy of
- * assignment's {@code AssignmentOpenApiCustomizer} (springdoc is a test dependency, so the main code
- * cannot carry its annotations).
+ * Test-only: describes the go-live decision (markets.yaml AdminGoLiveDecision) and a zone's boundary
+ * (GeoJsonPolygon or GeoJsonMultiPolygon), Jackson unions
+ * ({@link MarketSetupRequests.AdminGoLiveDecisionInput}, {@link MarketSetupRequests.BoundaryInput}), as
+ * Jackson reads them, for the API contract check: a {@code oneOf} of plain objects, each with its own
+ * discriminator value. A copy of assignment's {@code AssignmentOpenApiCustomizer} (springdoc is a test
+ * dependency, so the main code cannot carry its annotations).
  */
 @Component
 class MarketsOpenApiCustomizer implements GlobalOpenApiCustomizer {
 
 	private static final String REF = "#/components/schemas/";
 
-	private static final List<Class<?>> UNIONS = List.of(MarketSetupRequests.AdminGoLiveDecisionInput.class);
+	private static final List<Class<?>> UNIONS = List.of(MarketSetupRequests.AdminGoLiveDecisionInput.class,
+			MarketSetupRequests.BoundaryInput.class);
 
 	@Override
 	@SuppressWarnings({ "rawtypes", "unchecked" })
