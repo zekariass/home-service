@@ -30,6 +30,11 @@ public class StepUpVerification {
 		this.clock = clock;
 	}
 
+	/** How recent a sign-in must be. */
+	Duration maxAge() {
+		return this.maxAge;
+	}
+
 	/**
 	 * @throws AuthenticationRequiredException (401) if no one is signed in
 	 * @throws StepUpRequiredException (401, problem type {@value StepUpRequiredException#TYPE}) if

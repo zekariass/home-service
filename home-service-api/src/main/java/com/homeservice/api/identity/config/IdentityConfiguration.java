@@ -22,7 +22,7 @@ import com.homeservice.api.identity.staff.StaffIdentityVerifier;
  * {@code sender: fake} elsewhere fails at start-up for lack of an {@code OtpSender}.
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(IdentityProperties.class)
+@EnableConfigurationProperties({ IdentityProperties.class, OwnerAccountProperties.class })
 class IdentityConfiguration {
 
 	private static final String SENDER = "home-service.identity.otp.sender";

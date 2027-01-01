@@ -192,7 +192,9 @@
 #     requester, decider, fingerprint, reason code; never the free text, which stays on the request)
 #     and `markets.market.went-live`, each in the transaction of the change (AuditLog, market chain).
 #     Refused attempts are SECURITY EVENTS and are audited too: a decision refused with 403
-#     `go-live-owner-only` (someone other than the owner account tried to approve or reject) and a
+#     `go-live-owner-only` (someone other than the owner account who holds `markets.view-setup` in
+#     the market tried to approve or reject; anyone else gets the 403 with no audit entry, so no
+#     signed-in user can flood a market's audit chain) and a
 #     request or decision refused with 403 `go-live-own-request` append
 #     `markets.go-live.decision-refused` or `markets.go-live.request-refused` (caller, request or
 #     market, problem type) to the market's chain in a transaction of their own, because the refused
@@ -1110,7 +1112,6 @@ paths:
   /api/v1/admin/reference/currencies:
     get:
       operationId: listAdminCurrencies
-      x-implementation: planned
       tags: [markets]
       summary: List the currencies a market can use (staff)
       description: >-
@@ -1150,7 +1151,6 @@ paths:
   /api/v1/admin/reference/languages:
     get:
       operationId: listAdminLanguages
-      x-implementation: planned
       tags: [markets]
       summary: List the languages a market can use (staff)
       description: >-
@@ -1187,7 +1187,6 @@ paths:
   /api/v1/admin/markets:
     get:
       operationId: listAdminMarkets
-      x-implementation: planned
       tags: [markets]
       summary: List the markets of this cell, in every status (staff)
       description: >-
@@ -1228,7 +1227,6 @@ paths:
           $ref: './identity.yaml#/components/responses/Forbidden'
     post:
       operationId: createAdminMarket
-      x-implementation: planned
       tags: [markets]
       summary: Create a market, in DRAFT (staff)
       description: >-
@@ -1285,7 +1283,6 @@ paths:
       - $ref: '#/components/parameters/MarketCode'
     get:
       operationId: getAdminMarket
-      x-implementation: planned
       tags: [markets]
       summary: Read a market of this cell, in any status (staff)
       description: >-
@@ -2509,7 +2506,6 @@ paths:
       - $ref: '#/components/parameters/MarketCode'
     get:
       operationId: getAdminMarketPack
-      x-implementation: planned
       tags: [markets]
       summary: The Market Pack checklist with each item's status (staff)
       description: >-
@@ -2551,7 +2547,6 @@ paths:
       - $ref: '#/components/parameters/MarketPackItem'
     put:
       operationId: recordAdminMarketPackEvidence
-      x-implementation: planned
       tags: [markets]
       summary: Record staff evidence for a Market Pack item (staff)
       description: >-
@@ -2620,7 +2615,6 @@ paths:
       - $ref: '#/components/parameters/MarketPackItem'
     post:
       operationId: withdrawAdminMarketPackEvidence
-      x-implementation: planned
       tags: [markets]
       summary: Withdraw the evidence of a Market Pack item (staff)
       description: >-
@@ -2731,7 +2725,6 @@ paths:
       - $ref: '#/components/parameters/MarketCode'
     post:
       operationId: createAdminGoLiveRequest
-      x-implementation: planned
       tags: [markets]
       summary: Request that a draft market goes live (staff, super admin)
       description: >-
@@ -2795,7 +2788,6 @@ paths:
       - $ref: '#/components/parameters/GoLiveRequestId'
     get:
       operationId: getAdminGoLiveRequest
-      x-implementation: planned
       tags: [markets]
       summary: Read a go-live request (staff, owner)
       description: >-
@@ -2836,7 +2828,6 @@ paths:
       - $ref: '#/components/parameters/GoLiveRequestId'
     post:
       operationId: withdrawAdminGoLiveRequest
-      x-implementation: planned
       tags: [markets]
       summary: Withdraw a pending go-live request (staff, super admin)
       description: >-
@@ -2892,7 +2883,6 @@ paths:
       - $ref: '#/components/parameters/GoLiveRequestId'
     post:
       operationId: decideAdminGoLiveRequest
-      x-implementation: planned
       tags: [markets]
       summary: Approve or reject a go-live request (the owner account only)
       description: >-
@@ -2916,7 +2906,9 @@ paths:
         requester, the owner account and the fingerprint); publishes `GoLiveRequestStatusChanged`
         and `MarketWentLive`. A call refused with 403 `go-live-owner-only` or `go-live-own-request`
         is a security event: it is audited as `markets.go-live.decision-refused` (caller, request,
-        problem type) in a transaction of its own, since this one rolls back. It takes the market
+        problem type) in a transaction of its own, since this one rolls back. A `go-live-owner-only`
+        refusal is audited only when the caller holds `markets.view-setup` in the market, so no
+        signed-in user can flood the market's audit chain. It takes the market
         row FOR UPDATE before evaluating anything, so no set-up write can commit between the
         evaluation and LIVE (file header, LOCK ORDER). Idempotency-Key required.
       security:
@@ -4966,7 +4958,9 @@ components:
         (the notification type as `subject`, with `language`), `test_cases_failing` (the service code
         as `subject`, with `count`), `no_holiday_this_year`, `holiday_dates_missing` (the holiday
         code as `subject`), `document_missing` (the section as `section`, with `language`),
-        `check_unavailable` (its source could not answer); placeholders failing closed:
+        `check_unavailable` (its source could not answer), `not_available_yet` (no check exists for the
+        item yet: P1.Y1 adds them module by module, and until then the item fails, so no market goes
+        live without it); placeholders failing closed:
         `zone_illustrative` (the zone's ID as `subject`), `tax_illustrative`, `numbering_illustrative`, `holiday_illustrative` (the holiday code as
         `subject`), `business_hours_illustrative`, `section_illustrative` (a module section, with
         `section`); `scheduled_version` (a PUBLISHED version not yet in effect, with `section` and

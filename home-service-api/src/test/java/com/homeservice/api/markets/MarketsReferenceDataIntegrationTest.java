@@ -50,7 +50,9 @@ class MarketsReferenceDataIntegrationTest {
 		assertThat(currencies.require("ETB")).isEqualTo(new CurrencyDefinition("ETB", 2));
 		assertThat(currencies.require("UGX")).isEqualTo(new CurrencyDefinition("UGX", 0));
 		assertThat(currencies.require("USD")).isEqualTo(new CurrencyDefinition("USD", 2));
-		assertThat(currencies.find("KES")).isEmpty();
+		assertThat(currencies.require("KWD")).isEqualTo(new CurrencyDefinition("KWD", 3));
+		assertThat(currencies.require("JPY")).isEqualTo(new CurrencyDefinition("JPY", 0));
+		assertThat(currencies.find("XAU")).isEmpty();
 		assertThatThrownBy(() -> currencies.require("XXX")).isInstanceOf(UnknownCurrencyException.class);
 	}
 
@@ -141,7 +143,10 @@ class MarketsReferenceDataIntegrationTest {
 
 	@Test
 	void seededIdsAreUuidV7AndEveryTimeZoneIsAValidIanaZone() {
-		List<UUID> ids = jdbc.sql("select id from markets union all select id from cities").query(UUID.class).list();
+		// Only the seeded markets: market set-up tests create markets, which cannot be deleted.
+		String seeded = "(select id from markets where code in ('ET', 'UG'))";
+		List<UUID> ids = jdbc.sql("select id from markets where id in " + seeded
+				+ " union all select id from cities where market_id in " + seeded).query(UUID.class).list();
 		List<String> zones = jdbc.sql("select time_zone from markets union all select time_zone from cities")
 			.query(String.class)
 			.list();

@@ -175,6 +175,13 @@ home-service:
     # bytes, Base64). Without them the API refuses to start. The local and test profiles generate
     # throwaway ones instead (generate-missing-secrets), which is refused in staging and prod.
     generate-missing-secrets: false
+    # The owner account (Plan D16, markets.yaml GO-LIVE): the only staff identity that decides a
+    # market's go-live. Set by whoever operates the cell, from the owner's subject at the staff
+    # identity provider (D5); never through the API. Unset, every go-live decision is refused.
+    # A change is recorded in the platform audit chain at start-up (identity.owner-account.configured).
+    owner-account:
+      identity-provider: ${HOME_SERVICE_OWNER_IDENTITY_PROVIDER:}
+      subject: ${HOME_SERVICE_OWNER_SUBJECT:}
     # OPEN-QUESTION: https://github.com/zekariass/home-service/issues/16 (question 1).
     # Every number below is ILLUSTRATIVE. The design asks for OTP rate limits and lockout,
     # short-lived tokens and fresh verification for sensitive actions (§11, §15.10, §16) but sets
@@ -877,6 +884,10 @@ home-service:
     generate-missing-secrets: true
     otp:
       sender: fake
+    # A fake owner account for the go-live tests (IdentityTestData signs in as it).
+    owner-account:
+      identity-provider: https://idp.example.test
+      subject: test-owner-account
   # The fake payment gateway (billing.payment.gateway.fake) until the real gateways are configured.
   # OPEN-QUESTION (P0.28, https://github.com/zekariass/home-service/pull/41, open question 6): the method codes are ILLUSTRATIVE; which
   # methods each market offers is decided with each gateway (Design §10.3).
