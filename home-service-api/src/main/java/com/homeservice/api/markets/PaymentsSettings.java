@@ -7,8 +7,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The {@code payments} section (markets.yaml PaymentsSettingsContent): gateways with REFERENCES to
- * their credentials, payment methods and their routes. Modelled so versions read back as the
- * contract says; writes are refused until its validation is built (P1.Y1-2b).
+ * their credentials, payment methods and their routes. Checked by {@link MoneySettingsRules}.
  */
 public record PaymentsSettings(String section, FeeTreatment feeTreatment, List<PaymentGateway> gateways,
 		List<PaymentMethodSetting> methods) implements MarketSettingsContent {

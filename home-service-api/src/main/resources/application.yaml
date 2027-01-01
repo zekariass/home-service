@@ -710,6 +710,26 @@ home-service:
   markets:
     geocoding:
       provider: fake
+    # The integration adapters a market's payments, payouts and messaging settings may name
+    # (markets module, IntegrationAdapters): the fakes, which send and collect nothing. PROVISIONAL
+    # (P1.Y1-2b) until billing, the ledger and communications report their adapters through the
+    # markets SPI (Follow-ups). `fake-payout` stands for the payout adapter P1.F2 brings. Staging and
+    # production list none, so their settings name no adapter until a real one is listed.
+    integrations:
+      adapters:
+        - code: fake
+          kind: PAYMENT_GATEWAY
+        - code: fake-payout
+          kind: PAYOUT_CHANNEL
+        - code: fake-sms
+          kind: MESSAGING
+          channels: [SMS]
+        - code: fake-push
+          kind: MESSAGING
+          channels: [PUSH]
+        - code: fake-email
+          kind: MESSAGING
+          channels: [EMAIL]
   # Fake channel adapters and recipient directory (communications module) until the real
   # providers are chosen: they record messages in memory and send nothing.
   communications:
@@ -839,6 +859,26 @@ home-service:
   markets:
     geocoding:
       provider: fake
+    # The integration adapters a market's payments, payouts and messaging settings may name
+    # (markets module, IntegrationAdapters): the fakes, which send and collect nothing. PROVISIONAL
+    # (P1.Y1-2b) until billing, the ledger and communications report their adapters through the
+    # markets SPI (Follow-ups). `fake-payout` stands for the payout adapter P1.F2 brings. Staging and
+    # production list none, so their settings name no adapter until a real one is listed.
+    integrations:
+      adapters:
+        - code: fake
+          kind: PAYMENT_GATEWAY
+        - code: fake-payout
+          kind: PAYOUT_CHANNEL
+        - code: fake-sms
+          kind: MESSAGING
+          channels: [SMS]
+        - code: fake-push
+          kind: MESSAGING
+          channels: [PUSH]
+        - code: fake-email
+          kind: MESSAGING
+          channels: [EMAIL]
   # Fake channel adapters and recipient directory (communications module) until the real
   # providers are chosen: they record messages in memory and send nothing.
   communications:

@@ -9296,7 +9296,7 @@ export interface paths {
         put?: never;
         /**
          * Start the next version of a settings section as a draft (staff)
-         * @description Starts the next version of the section as a DRAFT with its whole content (usually the version in effect, edited). The content's `section` must be the path's (422 `section_mismatch`). The backend validates it against the market and the platform reference data, a module section against its owning module (422, each problem with its pointer, for example `unknown_currency`, `unknown_language`, `unknown_time_zone`, `unknown_numbering_region`, `unknown_adapter` (no adapter of that code in this cell), `adapter_kind_mismatch`, `unknown_gateway` (a route naming no gateway of the section), `duplicate_code`, `currency_mismatch` (an amount not in the market's currency), `rounding_not_aligned`, `language_not_enabled` (a text in a language the market does not have), `invalid_rule` (a holiday rule naming no day), `overlapping_hours`, `not_supported` (Q11), `fixed_when_live` and `fixed_when_issued` (Q3)). Missing translations and unset secrets are not refused here: the Market Pack shows them. The section has at most one open version: another is 409 `config-version-conflict`. Nothing changes until a version is published. Idempotency-Key required. Staff: `markets.manage-setup` and `markets.view-setup` in the market. PROVISIONAL (P1.Y1-2a, fail closed): the content of `tax`, `invoice-numbering`, `payments`, `payouts` and `messaging` is not validated yet, so a draft of those sections is refused with 422 `not_supported` at `/content/section` until their validation is built (P1.Y1-2b). A `general` version keeps the market's name, currency, languages, default language and time zone as the market has them (422 `not_supported` at the field otherwise) until the market's record follows the `general` version in effect (Follow-ups); on a LIVE market a different `defaultCurrency` is 422 `fixed_when_live` (Q3, decided: the currency and the code never change).
+         * @description Starts the next version of the section as a DRAFT with its whole content (usually the version in effect, edited). The content's `section` must be the path's (422 `section_mismatch`). The backend validates it against the market and the platform reference data, a module section against its owning module (422, each problem with its pointer, for example `unknown_currency`, `unknown_language`, `unknown_time_zone`, `unknown_numbering_region`, `unknown_adapter` (no adapter of that code in this cell), `adapter_kind_mismatch`, `unknown_gateway` (a route naming no gateway of the section), `duplicate_code`, `currency_mismatch` (an amount not in the market's currency), `rounding_not_aligned`, `language_not_enabled` (a text in a language the market does not have), `invalid_rule` (a holiday rule naming no day), `overlapping_hours`, `rate_out_of_range` and `rounding_required` (a tax), `secret_outside_market` and `looks_like_secret` (SECRETS), `not_supported` (Q11), `fixed_when_live` and `fixed_when_issued` (Q3), and `invalid` for a value of the wrong form or a list longer than its `maxItems`). Missing translations and unset secrets are not refused here: the Market Pack shows them. The section has at most one open version: another is 409 `config-version-conflict`. Nothing changes until a version is published. Idempotency-Key required. Staff: `markets.manage-setup` and `markets.view-setup` in the market. PROVISIONAL (P1.Y1-2a, fail closed): a `general` version keeps the market's name, currency, languages, default language and time zone as the market has them (422 `not_supported` at the field otherwise) until the market's record follows the `general` version in effect (Follow-ups); on a LIVE market a different `defaultCurrency` is 422 `fixed_when_live` (Q3, decided: the currency and the code never change).
          */
         post: operations["createAdminMarketSettingsDraft"];
         delete?: never;
@@ -21247,7 +21247,7 @@ export interface components {
             legalName: string;
             taxRegistrationNumber?: string;
         };
-        /** @description One tax of the market (Design §13.1, §13.2; OPEN-QUESTION Q6, D6). `ratePercent` is a decimal string, greater than 0 and at most 100; 0, or a value above 100, is 422 `rate_out_of_range` (whether a zero rate is a tax is Q6). `appliesTo` CUSTOMER_CHARGES: charged on invoices, `includedInPrice` saying whether prices already include it; PROVIDER_PAYOUTS: withheld from provider earnings (Design §10.8), the ledger's withholding (it replaces `homeservice.ledger.markets.*.withholdingRate` and `.withholdingRounding`). `roundingMode` rounds the tax amount to the currency's minor unit; it is required for PROVIDER_PAYOUTS (422 `rounding_required`), and for CUSTOMER_CHARGES pricing's TAX rule rounds (Q6). No default mode (AGENTS.md). Pricing's TAX rule names a tax by `code` (Follow-ups). */
+        /** @description One tax of the market (Design §13.1, §13.2; OPEN-QUESTION Q6, D6). `ratePercent` is a decimal string, greater than 0 and at most 100; 0, or a value above 100, is 422 `rate_out_of_range` (whether a zero rate is a tax is Q6). `appliesTo` CUSTOMER_CHARGES: charged on invoices, `includedInPrice` saying whether prices already include it; PROVIDER_PAYOUTS: withheld from provider earnings (Design §10.8), the ledger's withholding (it replaces `homeservice.ledger.markets.*.withholdingRate` and `.withholdingRounding`). `roundingMode` rounds the tax amount to the currency's minor unit; it is required for PROVIDER_PAYOUTS (422 `rounding_required`), and for CUSTOMER_CHARGES pricing's TAX rule rounds (Q6). No default mode (AGENTS.md). `includedInPrice` true on a PROVIDER_PAYOUTS tax is 422 `invalid`. The rates are the market's configuration (D6: configurable per country), never a rule of the backend, which checks only their form. Pricing's TAX rule names a tax by `code` (Follow-ups). */
         AdminTax: {
             code: string;
             /** @enum {string} */
@@ -21271,9 +21271,10 @@ export interface components {
             section: "tax";
             illustrative: boolean;
             seller: components["schemas"]["TaxSeller"];
+            /** @description At most 20 (an API limit, ILLUSTRATIVE); codes unique (422 `duplicate_code`). */
             taxes: components["schemas"]["AdminTax"][];
         };
-        /** @description One document number series (Design §10.11; OPEN-QUESTION Q7, D6): a number is the prefix and the sequence padded to `minimumDigits`, taken only when a document is issued, with no gaps (as billing does on main; a placeholder, the gap rules are Q7). `firstNumber` is where a new series starts and is fixed once a document of the series is issued (422 `fixed_when_issued`); billing keeps the counters, which never move back. */
+        /** @description One document number series (Design §10.11; OPEN-QUESTION Q7, D6): a number is the prefix and the sequence padded to `minimumDigits`, taken only when a document is issued, with no gaps (as billing does on main; a placeholder, the gap rules are Q7). `firstNumber` is where a new series starts and is fixed once a document of the series is issued (422 `fixed_when_issued`); billing keeps the counters, which never move back. PROVISIONAL (P1.Y1-2b): billing still numbers from its own series and does not read this section yet, so `fixed_when_issued` is checked once it does (Follow-ups). A number has at most billing's 32 characters: the prefix (at most 16) and at least `minimumDigits` digits, from a `firstNumber` of at most 999999999999. */
         AdminNumberSeries: {
             /** @enum {string} */
             series: "INVOICE" | "CREDIT_NOTE";
@@ -21281,7 +21282,7 @@ export interface components {
             minimumDigits: number;
             firstNumber: number;
         };
-        /** @description The `invoice-numbering` section: exactly one INVOICE and one CREDIT_NOTE series. A new version changes the format of documents issued after its `effectiveFrom`; issued numbers are never renumbered. `illustrative` is true until D6 confirms the format. */
+        /** @description The `invoice-numbering` section: exactly one INVOICE and one CREDIT_NOTE series (422 `duplicate_code` at the second of a kind). The two prefixes never give the same number: the longer is not the shorter followed by digits only (422 `duplicate_code` at `/content/series/1/prefix`). A new version changes the format of documents issued after its `effectiveFrom`; issued numbers are never renumbered. `illustrative` is true until D6 confirms the format. */
         InvoiceNumberingSettingsContent: {
             /** @enum {string} */
             section: "invoice-numbering";
@@ -21307,7 +21308,7 @@ export interface components {
          */
         SettingCode: string;
         /**
-         * @description The code of an adapter of this cell (`listAdminIntegrationAdapters`), for example the fake gateway's `fake`. A code no adapter of this cell has is 422 `unknown_adapter`.
+         * @description The code of an adapter of this cell (`listAdminIntegrationAdapters`), for example the fake gateway's `fake`. A code no adapter of this cell has is 422 `unknown_adapter`; an adapter of another kind (a messaging adapter as a gateway, or one that does not send on the sender's channel) is 422 `adapter_kind_mismatch`. PROVISIONAL (P1.Y1-2b): the cell's adapters are listed in its configuration until billing, the ledger and communications report them through the SPI (Follow-ups); staging and production list none yet, so no section there can name an adapter (fail closed).
          * @example fake
          */
         AdapterCode: string;
@@ -21337,23 +21338,26 @@ export interface components {
             gateway: components["schemas"]["SettingCode"];
             gatewayMethod?: string;
         };
-        /** @description A payment method of the market (Design §10.2, §10.3, §10.5), as billing's `PaymentMethod` shows it to customers, plus `enabled` and its `routes` in failover order (Q11: the first route whose gateway is enabled and available is used). Amounts are in the market's currency with its exact decimals (422 `currency_mismatch`). Checkout renders whatever methods this returns, in this order; nothing hardcodes a list (§10.3). */
+        /** @description A payment method of the market (Design §10.2, §10.3, §10.5), as billing's `PaymentMethod` shows it to customers, plus `enabled` and its `routes` in failover order (Q11: the first route whose gateway is enabled and available is used). Amounts are greater than 0, in the market's currency (422 `currency_mismatch`) with exactly its decimals (422 `invalid`), and the minimum is not above the maximum (422 `invalid` at `maximumAmount`). As billing needs them: at least one name, and `customerActionTimeoutSeconds` for APPROVE_ON_PHONE methods only (422 `invalid`). Codes unique in the section, and each route's gateway once (422 `duplicate_code`). Checkout renders whatever methods this returns, in this order; nothing hardcodes a list (§10.3). */
         AdminPaymentMethodSetting: {
             code: components["schemas"]["PaymentMethodCode"];
             enabled: boolean;
             group: components["schemas"]["PaymentMethodGroup"];
             names: components["schemas"]["AdminMarketTexts"];
-            /** Format: uri */
+            /**
+             * Format: uri
+             * @description An absolute `https` URL (422 `invalid` otherwise).
+             */
             iconUrl?: string;
             customerAction: components["schemas"]["PaymentCustomerAction"];
             requiresPhoneNumber: boolean;
-            /** @description For APPROVE_ON_PHONE methods. */
+            /** @description Required for APPROVE_ON_PHONE methods, absent for the others. */
             customerActionTimeoutSeconds?: number;
             minimumAmount?: components["schemas"]["MoneyAmount"];
             maximumAmount?: components["schemas"]["MoneyAmount"];
             routes: components["schemas"]["AdminPaymentRoute"][];
         };
-        /** @description The `payments` section (Design §10.2, §13.1 "Payment gateways, methods, routing"): gateways, methods in display order with their routing, and whether gateway fees are absorbed or passed on. PASSED_ON is refused with 422 `not_supported` until the fee rule is decided (Q11). */
+        /** @description The `payments` section (Design §10.2, §13.1 "Payment gateways, methods, routing"): gateways, methods in display order with their routing, and whether gateway fees are absorbed or passed on. Fees are absorbed (checkout Q5, accepted), so PASSED_ON is refused with 422 `not_supported` (Q11). Gateways name this cell's PAYMENT_GATEWAY adapters (D14: an international gateway is one more gateway here). At most 20 gateways and 50 methods (API limits, ILLUSTRATIVE); gateway codes unique (422 `duplicate_code`). */
         PaymentsSettingsContent: {
             /** @enum {string} */
             section: "payments";
@@ -21362,7 +21366,7 @@ export interface components {
             gateways: components["schemas"]["AdminPaymentGateway"][];
             methods: components["schemas"]["AdminPaymentMethodSetting"][];
         };
-        /** @description A payout channel (Design §10.8, §13.1): how provider payouts are paid. A BANK_FILE channel may have no credentials (the file is uploaded to the bank by finance). */
+        /** @description A payout channel (Design §10.8, §13.1): how provider payouts are paid, through one of this cell's PAYOUT_CHANNEL adapters. A BANK_FILE channel may have no credentials (the file is uploaded to the bank by finance); any other kind needs them (422 `invalid` at `credentials`). Codes unique in the section (422 `duplicate_code`). */
         AdminPayoutChannel: {
             code: components["schemas"]["SettingCode"];
             /** @enum {string} */
@@ -21372,22 +21376,23 @@ export interface components {
             enabled: boolean;
             credentials?: components["schemas"]["SecretReference"];
         };
-        /** @description The `payouts` section. Payout schedules and limits are the ledger's (P1.F). */
+        /** @description The `payouts` section. Payout schedules and limits are the ledger's (P1.F). At most 20 channels (an API limit, ILLUSTRATIVE). */
         PayoutsSettingsContent: {
             /** @enum {string} */
             section: "payouts";
             channels: components["schemas"]["AdminPayoutChannel"][];
         };
-        /** @description A messaging sender (Design §11, §13.4 item 8): the channel, the cell's adapter, the public sender identity (an SMS sender ID, a WhatsApp business number, an email sender address: the business's, never a person's) and references to the provider's credentials. At most one enabled sender per channel (placeholder, Q16). */
+        /** @description A messaging sender (Design §11, §13.4 item 8): the channel, the cell's adapter, the public sender identity (an SMS sender ID, a WhatsApp business number, an email sender address: the business's, never a person's) and references to the provider's credentials. The adapter is one of this cell's MESSAGING adapters that sends on the channel. At most one enabled sender per channel (Q16, accepted; 422 `duplicate_code` at the second one's `channel`), with no failover between providers. */
         AdminMessagingSender: {
             /** @enum {string} */
             channel: "SMS" | "WHATSAPP" | "TELEGRAM" | "EMAIL" | "PUSH";
             adapter: components["schemas"]["AdapterCode"];
+            /** @description In the channel's form (422 `invalid` otherwise): SMS an international number (`+` and 7 to 15 digits), a short code (3 to 8 digits) or an alphanumeric ID of at most 11 letters, digits and spaces; WHATSAPP an international number; EMAIL an address; TELEGRAM a bot name (`@` optional, 5 to 32 characters); PUSH the app's sender ID (letters, digits, `.`, `_`, `:` and `-`). */
             senderId?: string;
             enabled: boolean;
             credentials: components["schemas"]["SecretReference"];
         };
-        /** @description The `messaging` section. Templates are communications' (P0.14). */
+        /** @description The `messaging` section. Templates are communications' (P0.14). At most 20 senders (an API limit, ILLUSTRATIVE). */
         MessagingSettingsContent: {
             /** @enum {string} */
             section: "messaging";

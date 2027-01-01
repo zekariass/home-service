@@ -11,38 +11,36 @@ import java.util.Optional;
  * market, {@code general}, {@code tax}, {@code invoice-numbering}, {@code payments} and
  * {@code payouts} are published through maker-checker; in a DRAFT market no section is.</li>
  * <li>{@link #requiredForGoLive}: a Market Pack item needs a version of it in effect.</li>
- * <li>{@link #validated}: its content is validated, so drafts of it can be written. The others are
- * refused fail-closed (422 {@code not_supported}) until their validation is built (P1.Y1-2b).</li>
  * </ul>
  * Module sections (registered through an SPI) are a Follow-up: no module registers one yet.
  */
 enum MarketSettingsSection {
 
-	GENERAL("general", true, true, true),
+	GENERAL("general", true, true),
 
-	PHONE("phone", false, false, true),
+	PHONE("phone", false, false),
 
-	ADDRESS("address", false, true, true),
+	ADDRESS("address", false, true),
 
-	ID_TYPES("id-types", false, true, true),
+	ID_TYPES("id-types", false, true),
 
-	CALENDAR("calendar", false, true, true),
+	CALENDAR("calendar", false, true),
 
-	TAX("tax", true, true, false),
+	TAX("tax", true, true),
 
-	INVOICE_NUMBERING("invoice-numbering", true, true, false),
+	INVOICE_NUMBERING("invoice-numbering", true, true),
 
-	LEGAL_TERMS("legal-terms", false, true, true),
+	LEGAL_TERMS("legal-terms", false, true),
 
-	LEGAL_PRIVACY_NOTICE("legal-privacy-notice", false, true, true),
+	LEGAL_PRIVACY_NOTICE("legal-privacy-notice", false, true),
 
-	LEGAL_PROVIDER_AGREEMENT("legal-provider-agreement", false, true, true),
+	LEGAL_PROVIDER_AGREEMENT("legal-provider-agreement", false, true),
 
-	PAYMENTS("payments", true, true, false),
+	PAYMENTS("payments", true, true),
 
-	PAYOUTS("payouts", true, true, false),
+	PAYOUTS("payouts", true, true),
 
-	MESSAGING("messaging", false, true, false);
+	MESSAGING("messaging", false, true);
 
 	/** The module that owns every section of this enum. */
 	static final String OWNER_MODULE = "markets";
@@ -53,13 +51,10 @@ enum MarketSettingsSection {
 
 	private final boolean requiredForGoLive;
 
-	private final boolean validated;
-
-	MarketSettingsSection(String code, boolean approvalWhenLive, boolean requiredForGoLive, boolean validated) {
+	MarketSettingsSection(String code, boolean approvalWhenLive, boolean requiredForGoLive) {
 		this.code = code;
 		this.approvalWhenLive = approvalWhenLive;
 		this.requiredForGoLive = requiredForGoLive;
-		this.validated = validated;
 	}
 
 	String code() {
@@ -73,10 +68,6 @@ enum MarketSettingsSection {
 
 	boolean requiredForGoLive() {
 		return this.requiredForGoLive;
-	}
-
-	boolean validated() {
-		return this.validated;
 	}
 
 	/** Whether publishing a version needs a checker's approval in a market of this status (Q4). */

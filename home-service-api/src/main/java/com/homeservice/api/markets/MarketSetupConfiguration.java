@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.homeservice.api.administration.versioning.ConfigContent;
 import com.homeservice.api.administration.versioning.ConfigType;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -19,6 +20,7 @@ import org.springframework.context.annotation.Configuration;
  * languages, its status) run in {@link MarketSettingsService} under the market row lock.
  */
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(IntegrationAdapters.class)
 class MarketSetupConfiguration {
 
 	static final String GENERAL_TYPE = "markets." + GeneralSettings.SECTION;
