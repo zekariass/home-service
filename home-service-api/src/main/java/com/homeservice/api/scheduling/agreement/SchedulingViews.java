@@ -52,7 +52,7 @@ final class SchedulingViews {
 				occurrence.getStatus(), occurrence.getSlot(), occurrence.getStartsAt(), occurrence.getEndsAt(),
 				occurrence.getTimeZone(), occurrence.isOnPublicHoliday(), occurrence.getExtension(),
 				occurrence.getLocks(), occurrence.isLockedAt(now, lockWindow), occurrence.getReplacesOccurrenceId(),
-				occurrence.isHeldUnpaid());
+				occurrence.isHeldUnpaid(), occurrence.getHeldUnpaidAt());
 	}
 
 	/** @param proposed the proposed schedule of a scope change, else {@code null} */

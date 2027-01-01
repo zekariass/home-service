@@ -20617,10 +20617,10 @@ export interface components {
             expiresAt: string;
         };
         /**
-         * @description Where a grant came from. `REFERRAL_REFERRER` and `REFERRAL_REFERRED`: the two rewards of a qualified referral. `GOODWILL`: staff. `GUARANTEE`: a guarantee claim's SERVICE_CREDIT remedy, granted by support through promotions' published API (P1.V0-C). `RESTORED`: an applied credit discount given back (Q12).
+         * @description Where a grant came from. `REFERRAL_REFERRER` and `REFERRAL_REFERRED`: the two rewards of a qualified referral. `GOODWILL`: staff. `GUARANTEE`: a guarantee claim's SERVICE_CREDIT remedy, granted by support through promotions' published API (P1.V0-C). `RESTORED`: an applied credit discount given back (Q12). `HELD_VISIT`: a paid visit of a recurring plan that its unpaid hold took away, at the plan's per-visit price, granted by promotions once per visit when the hold has ended (P1.R1-3; billing.yaml has no operation for it).
          * @enum {string}
          */
-        ServiceCreditSource: "REFERRAL_REFERRER" | "REFERRAL_REFERRED" | "GOODWILL" | "GUARANTEE" | "RESTORED";
+        ServiceCreditSource: "REFERRAL_REFERRER" | "REFERRAL_REFERRED" | "GOODWILL" | "GUARANTEE" | "RESTORED" | "HELD_VISIT";
         /**
          * @description The grant's lifecycle (file header, STATE MACHINES).
          * @enum {string}

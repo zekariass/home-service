@@ -122,7 +122,7 @@ class UnpaidHoldTests {
 	private static OccurrenceEntity held(Instant startsAt) {
 		OccurrenceEntity visit = visit(startsAt);
 		visit.moveTo(OccurrenceStatus.SKIPPED);
-		visit.holdUnpaid(true);
+		visit.holdUnpaid(startsAt.minus(Duration.ofDays(7)));
 		return visit;
 	}
 

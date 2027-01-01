@@ -45,6 +45,12 @@ public class ServiceCredits {
 	static final Set<ServiceCreditGrantStatus> SHOWN_TO_CUSTOMER = EnumSet.of(ServiceCreditGrantStatus.ACTIVE,
 			ServiceCreditGrantStatus.EXHAUSTED, ServiceCreditGrantStatus.EXPIRED, ServiceCreditGrantStatus.REVOKED);
 
+	/**
+	 * The idempotency key of the credit for a paid visit an unpaid hold took away: one grant per
+	 * visit (Plan P1.R1-3).
+	 */
+	static final String HELD_VISIT_KEY_PREFIX = "unpaid-hold:";
+
 	private static final int MAX_KEY_LENGTH = 100;
 
 	private final ServiceCreditGrantRepository grants;
@@ -86,12 +92,36 @@ public class ServiceCredits {
 	@Transactional
 	public ServiceCreditGrantView grant(UUID customerId, Money amount, ServiceCreditSource source,
 			UUID sourceReference, String idempotencyKey) {
-		MarketScope.require();
-		Objects.requireNonNull(customerId, "customerId");
-		Objects.requireNonNull(sourceReference, "sourceReference");
 		if (!PUBLISHED_SOURCES.contains(source)) {
 			throw new IllegalArgumentException("Another module grants " + PUBLISHED_SOURCES + " credit only");
 		}
+		return systemGrant(customerId, amount, source, sourceReference, idempotencyKey);
+	}
+
+	/**
+	 * Grants the credit for a paid visit of a recurring plan that its unpaid hold took away
+	 * ({@code HeldVisitCredits}; decided by the owner, 2027-01-01, PR #128 open question 2), once per
+	 * visit: the key is {@value #HELD_VISIT_KEY_PREFIX} and the visit's ID, and the visit is the
+	 * grant's source reference.
+	 * <p>
+	 * OPEN-QUESTION (Plan P1.R1-3, https://github.com/zekariass/home-service/pull/128; Q17: "expiry
+	 * depends on the source"): no expiry is decided for this credit. Placeholder: it expires after
+	 * the market's {@code guaranteeCreditExpiryDays} (ILLUSTRATIVE, 90 days), the period of the
+	 * other credit the system grants for a service the customer did not get.
+	 * @param amount the plan's per-visit price, in the market's currency at its exact decimals
+	 * @throws IllegalArgumentException and IllegalStateException as {@link #grant}
+	 */
+	@Transactional
+	ServiceCreditGrantView grantHeldVisit(UUID customerId, Money amount, UUID occurrenceId) {
+		return systemGrant(customerId, amount, ServiceCreditSource.HELD_VISIT, occurrenceId,
+				HELD_VISIT_KEY_PREFIX + occurrenceId);
+	}
+
+	private ServiceCreditGrantView systemGrant(UUID customerId, Money amount, ServiceCreditSource source,
+			UUID sourceReference, String idempotencyKey) {
+		MarketScope.require();
+		Objects.requireNonNull(customerId, "customerId");
+		Objects.requireNonNull(sourceReference, "sourceReference");
 		if (idempotencyKey.isBlank() || idempotencyKey.length() > MAX_KEY_LENGTH) {
 			throw new IllegalArgumentException("An idempotency key is 1 to " + MAX_KEY_LENGTH + " characters");
 		}
@@ -113,6 +143,7 @@ public class ServiceCredits {
 			}
 			return PromotionViews.grant(first);
 		}
+		// GUARANTEE, and HELD_VISIT until its own period is decided (grantHeldVisit).
 		ServiceCreditGrantEntity grant = new ServiceCreditGrantEntity(accountId, customerId, source, amount, currency,
 				market.guaranteeCreditExpiryDays(), now, null, null, sourceReference, idempotencyKey, null);
 		return PromotionViews.grant(this.lifecycle.create(grant, PromotionRecords.system(), PromotionRecords.SYSTEM_SOURCE));

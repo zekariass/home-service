@@ -412,6 +412,46 @@ class OccurrenceGenerator {
 					&& !this.occurrences.existsByAgreementIdAndSlot(agreement.id(), planned.slot()));
 	}
 
+	/**
+	 * Records the visits that a recurring plan's unpaid hold took away without a row: the slots the
+	 * schedule planned from {@code heldFrom} to {@code heldUntil} (both passed or ending now) that
+	 * were never generated, because generation makes none while the hold lasts. Each gets its
+	 * occurrence, at once SKIPPED with the reason {@value AgreementService#UNPAID_HOLD} and marked
+	 * held since now, like the visits the hold skipped (Plan P1.R1-3: a paid one is credited). A slot
+	 * that has an occurrence, in any status, is left alone. Not reported: they are past.
+	 * @param heldFrom the start of the first local date the hold covered
+	 * @param heldUntil the end of the dates it no longer covers, at the latest now
+	 * @param actor the system, which releases the hold
+	 * @return the occurrences made
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	List<UUID> holdPassedSlots(AgreementEntity agreement, Instant heldFrom, Instant heldUntil, Actor actor,
+			String source) {
+		Instant now = this.clock.instant();
+		if (!heldFrom.isBefore(heldUntil) || heldUntil.isAfter(now)) {
+			return List.of();
+		}
+		ZoneId zone = agreement.getTimeZone();
+		int moveDays = this.properties.holidayMoveDays();
+		OccurrencePlanner.Plan plan = OccurrencePlanner.plan(spans(agreement.id()), zone,
+				heldFrom.minus(Duration.ofDays(moveDays + 1L)), heldUntil, this.calendar.calendar()::isHoliday,
+				agreement.getHolidayRule(), pauses(agreement.id()), moveDays, OccurrencePlanner.NOTHING_TAKEN);
+		List<UUID> made = new ArrayList<>();
+		for (OccurrencePlanner.Planned planned : plan.planned()) {
+			if (planned.startsAt().isBefore(heldFrom) || !planned.startsAt().isBefore(heldUntil)
+					|| this.occurrences.existsByAgreementIdAndSlot(agreement.id(), planned.slot())) {
+				continue;
+			}
+			OccurrenceEntity occurrence = this.occurrences.save(new OccurrenceEntity(agreement.id(), planned.scheduleId(),
+					planned.slot(), planned.startsAt(), planned.endsAt(), zone, planned.onPublicHoliday(), null));
+			this.transitions.recordCreated(occurrence, "GENERATE", actor, source, null);
+			this.transitions.apply(occurrence, OccurrenceEvent.SKIP, actor, source, AgreementService.UNPAID_HOLD, null);
+			occurrence.holdUnpaid(now);
+			made.add(occurrence.id());
+		}
+		return made;
+	}
+
 	/** A one-time order's rescheduled visit takes the times a scope change planned, if unlocked. */
 	private static void replanRescheduled(OccurrenceEntity visit, OccurrencePlanner.Planned planned, Instant now,
 			Duration lockWindow, List<UUID> retimed, Set<UUID> keptLocked) {

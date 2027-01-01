@@ -19,6 +19,8 @@ public class BillingEventRecorder {
 
 	private final List<InvoiceStatusChanged> statusChanges = new CopyOnWriteArrayList<>();
 
+	private final List<HeldVisitsCreditDue> heldVisitCredits = new CopyOnWriteArrayList<>();
+
 	@EventListener
 	void on(InvoicePaymentReminderDue event) {
 		this.reminders.add(event);
@@ -29,6 +31,11 @@ public class BillingEventRecorder {
 		this.statusChanges.add(event);
 	}
 
+	@EventListener
+	void on(HeldVisitsCreditDue event) {
+		this.heldVisitCredits.add(event);
+	}
+
 	/** The reminders published for one invoice. */
 	public List<InvoicePaymentReminderDue> remindersFor(UUID invoiceId) {
 		return this.reminders.stream().filter(event -> event.invoiceId().equals(invoiceId)).toList();
@@ -37,6 +44,11 @@ public class BillingEventRecorder {
 	/** The status changes published for one invoice. */
 	public List<InvoiceStatusChanged> statusChangesFor(UUID invoiceId) {
 		return this.statusChanges.stream().filter(event -> event.invoiceId().equals(invoiceId)).toList();
+	}
+
+	/** The held visits published for service credit for one agreement. */
+	public List<HeldVisitsCreditDue> heldVisitCreditsFor(UUID agreementId) {
+		return this.heldVisitCredits.stream().filter(event -> event.agreementId().equals(agreementId)).toList();
 	}
 
 }

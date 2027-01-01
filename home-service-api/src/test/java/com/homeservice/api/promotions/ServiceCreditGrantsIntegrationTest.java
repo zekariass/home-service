@@ -441,7 +441,7 @@ class ServiceCreditGrantsIntegrationTest {
 		UUID payer = this.fixtures.newPayer();
 
 		for (ServiceCreditSource source : List.of(ServiceCreditSource.GOODWILL, ServiceCreditSource.REFERRAL_REFERRER,
-				ServiceCreditSource.REFERRAL_REFERRED, ServiceCreditSource.RESTORED)) {
+				ServiceCreditSource.REFERRAL_REFERRED, ServiceCreditSource.RESTORED, ServiceCreditSource.HELD_VISIT)) {
 			assertThatThrownBy(() -> inEthiopia(
 					() -> this.credits.grant(payer, etb("10.00"), source, UuidV7.next(), "test-" + UuidV7.next())))
 				.as("%s", source)
@@ -454,6 +454,32 @@ class ServiceCreditGrantsIntegrationTest {
 				"test-" + UuidV7.next()))
 			.isInstanceOf(MarketScopeRequiredException.class);
 		assertThat(grantCount(payer)).isZero();
+	}
+
+	/**
+	 * Credit for a paid visit an unpaid hold took away (Plan P1.R1-3): one HELD_VISIT grant per
+	 * visit, the visit as its reference, expiring after the guarantee period for now (OPEN-QUESTION).
+	 */
+	@Test
+	void aHeldVisitIsCreditedOnceWithTheGuaranteeExpiry() {
+		UUID payer = this.fixtures.newPayer();
+		UUID visit = UuidV7.next();
+
+		ServiceCreditGrantView grant = inEthiopia(() -> this.credits.grantHeldVisit(payer, etb("1250.00"), visit));
+		ServiceCreditGrantView again = inEthiopia(() -> this.credits.grantHeldVisit(payer, etb("1250.00"), visit));
+
+		assertThat(grant.source()).isEqualTo(ServiceCreditSource.HELD_VISIT);
+		assertThat(grant.status()).isEqualTo(ServiceCreditGrantStatus.ACTIVE);
+		assertThat(grant.sourceReference()).isEqualTo(visit);
+		assertThat(grant.amount()).isEqualTo(etb("1250.00"));
+		assertThat(grant.expiresAt()).isEqualTo(NOW.plus(EXPIRY));
+		assertThat(again.id()).isEqualTo(grant.id());
+		assertThat(this.jdbc.sql("select idempotency_key from service_credit_grants where id = :id")
+			.param("id", grant.id())
+			.query(String.class)
+			.single()).isEqualTo("unpaid-hold:" + visit);
+		assertThat(grantCount(payer)).isEqualTo(1);
+		assertThat(inEthiopia(() -> this.credits.available(payer))).isEqualTo(etb("1250.00"));
 	}
 
 	// --- What the customer and staff see ---
