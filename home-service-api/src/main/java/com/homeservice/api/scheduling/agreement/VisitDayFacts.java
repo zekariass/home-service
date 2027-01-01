@@ -12,10 +12,17 @@ package com.homeservice.api.scheduling.agreement;
  * @param evidenceAccepted the event's evidence was accepted: a check-in code, QR value, GPS fix or
  * staff confirmation for {@link VisitDayEvent#CHECK_IN}, the completion photos for
  * {@link VisitDayEvent#COMPLETE}
+ * @param noAccessReportPending the lead's no-access report is PENDING, which staff confirm with
+ * {@link VisitDayEvent#CONFIRM_NO_ACCESS}
  */
-public record VisitDayFacts(boolean windowOpen, boolean evidenceAccepted) {
+public record VisitDayFacts(boolean windowOpen, boolean evidenceAccepted, boolean noAccessReportPending) {
 
 	/** No fact holds: for the events that read none. */
-	public static final VisitDayFacts NONE = new VisitDayFacts(false, false);
+	public static final VisitDayFacts NONE = new VisitDayFacts(false, false, false);
+
+	/** The facts of the events that read the window or the evidence, without a pending report. */
+	public VisitDayFacts(boolean windowOpen, boolean evidenceAccepted) {
+		this(windowOpen, evidenceAccepted, false);
+	}
 
 }

@@ -19,18 +19,24 @@ import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
  * @param completionPhotoCount photos named at completion, or uploaded so far (always 0 in P1.E1a)
  * @param completionPhotosAllowed whether completion photos are allowed (always false in P1.E1a: no
  * service is configured for them, Q9)
+ * @param noAccessReport the lead's latest no-access report, if any
  * @param allowedActions what the provider can do now (only the lead can do anything)
  */
 public record ProviderVisitView(UUID occurrenceId, OccurrenceStatus occurrenceStatus, Instant startsAt, Instant endsAt,
 		ZoneId timeZone, AssignmentRole role, Instant checkInOpensAt, Instant checkInClosesAt,
 		@Nullable Instant departedAt, @Nullable CheckIn checkIn, @Nullable Instant startedAt,
 		@Nullable Instant completedAt, int completionPhotoCount, boolean completionPhotosAllowed,
-		Set<VisitAction> allowedActions) {
+		@Nullable NoAccess noAccessReport, Set<VisitAction> allowedActions) {
 
 	public ProviderVisitView {
 		// In the enum's order, so that answers are stable.
 		allowedActions = allowedActions.isEmpty() ? Set.of()
 				: Collections.unmodifiableSet(EnumSet.copyOf(allowedActions));
+	}
+
+	/** The latest no-access report as the provider sees it. */
+	public record NoAccess(NoAccessReason reason, Instant reportedAt, NoAccessReportStatus decision) {
+
 	}
 
 	/** The accepted check-in as the provider sees it. */

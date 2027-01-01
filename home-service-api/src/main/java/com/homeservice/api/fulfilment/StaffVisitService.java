@@ -23,6 +23,7 @@ import com.homeservice.api.fulfilment.persistence.CheckInRepository;
 import com.homeservice.api.fulfilment.persistence.FulfilmentQueries;
 import com.homeservice.api.fulfilment.persistence.GpsFixEntity;
 import com.homeservice.api.fulfilment.persistence.GpsFixRepository;
+import com.homeservice.api.fulfilment.persistence.NoAccessReportEntity;
 import com.homeservice.api.fulfilment.persistence.VisitAlertEntity;
 import com.homeservice.api.fulfilment.persistence.VisitAlertRepository;
 import com.homeservice.api.fulfilment.persistence.VisitEntity;
@@ -70,6 +71,8 @@ public class StaffVisitService {
 
 	private final VisitAlerts alerts;
 
+	private final NoAccessReports noAccess;
+
 	private final VisitViews views;
 
 	private final VisitSettings settings;
@@ -84,7 +87,7 @@ public class StaffVisitService {
 
 	StaffVisitService(VisitRepository visits, CheckInRepository checkIns, GpsFixRepository fixes,
 			VisitAlertRepository alertRows, FulfilmentQueries queries, VisitTeams teams, VisitSteps steps,
-			VisitAlerts alerts, VisitViews views, VisitSettings settings, AuditLog audit,
+			VisitAlerts alerts, NoAccessReports noAccess, VisitViews views, VisitSettings settings, AuditLog audit,
 			Timers timers, PlatformTransactionManager transactionManager) {
 		this.visits = visits;
 		this.checkIns = checkIns;
@@ -94,6 +97,7 @@ public class StaffVisitService {
 		this.teams = teams;
 		this.steps = steps;
 		this.alerts = alerts;
+		this.noAccess = noAccess;
 		this.views = views;
 		this.settings = settings;
 		this.audit = audit;
@@ -203,6 +207,61 @@ public class StaffVisitService {
 	}
 
 	/**
+	 * Confirms or rejects the visit's PENDING no-access report ({@code decideAdminNoAccessReport}; Q8).
+	 * CONFIRM moves the occurrence to NO_ACCESS and raises NO_ACCESS_CHARGE_UNDECIDED for finance: it
+	 * creates no customer fee and no provider share until the owner decides how no access is charged.
+	 * REJECT changes nothing else, so the lead can still check in or report again. Either resolves the
+	 * NO_ACCESS_REPORTED alert and brings the report's GPS purge forward (step 0, as a check-in
+	 * decision).
+	 * @throws FulfilmentStateConflictException without a PENDING report, or when the occurrence is no
+	 * longer PROVIDER_CONFIRMED or EN_ROUTE
+	 */
+	public StaffVisitView decideNoAccess(UUID occurrenceId, long lockVersion, NoAccessDecision decision, String note,
+			UUID staffUserId) {
+		write(occurrenceId, () -> {
+			Instant now = this.steps.now();
+			Instant purgeAt = now.plus(this.settings.current().gpsLocationRetention());
+			// (0) the report's fix's purge timer, read by ID only and checked again under the lock.
+			Optional<UUID> fixId = this.queries.pendingNoAccessGpsFixOf(occurrenceId);
+			fixId.ifPresent(id -> bringPurgeForward(id, purgeAt));
+			// (V), (5), then the visit's rows.
+			VisitEntity visit = this.steps.lockVisit(occurrenceId, lockVersion);
+			OccurrenceView occurrence = this.steps.lockOccurrence(occurrenceId);
+			if (occurrence.status() != OccurrenceStatus.PROVIDER_CONFIRMED
+					&& occurrence.status() != OccurrenceStatus.EN_ROUTE) {
+				throw new FulfilmentStateConflictException("no-access decision from " + occurrence.status());
+			}
+			NoAccessReportEntity report = this.noAccess.pending(visit)
+				.orElseThrow(() -> new FulfilmentStateConflictException("no pending no-access report"));
+			if (!Objects.equals(report.getGpsFixId(), fixId.orElse(null))) {
+				throw new OptimisticLockingFailureException("Visit " + occurrenceId + " no-access report changed");
+			}
+			Actor actor = staff(staffUserId);
+			Runnable decided;
+			try {
+				decided = this.noAccess.decideLater(visit, report, decision, actor, staffUserId, SOURCE, now);
+			}
+			catch (TransitionRejectedException ex) {
+				throw new FulfilmentStateConflictException("no-access report " + report.getStatus());
+			}
+			fixId.flatMap(this.fixes::findById).ifPresent(fix -> fix.retainUntil(purgeAt));
+			this.steps.bump(visit);
+			UUID noteId = this.queries.addNote(visit.id(), "no-access-decided", staffUserId, note, now);
+			if (decision == NoAccessDecision.CONFIRM) {
+				this.steps.apply(occurrenceId, VisitDayEvent.CONFIRM_NO_ACCESS, actor,
+						new VisitDayFacts(false, false, true), SOURCE, "no-access-confirmed");
+			}
+			// StatusHistory and the AuditLog last.
+			decided.run();
+			audit(actor,
+					(decision == NoAccessDecision.CONFIRM) ? "fulfilment.no-access-confirmed"
+							: "fulfilment.no-access-rejected",
+					visit, details("reportId", report.id(), "noteId", noteId));
+		});
+		return get(occurrenceId);
+	}
+
+	/**
 	 * A step recorded for the provider ({@code recordAdminVisitProgress}). A check-in is recorded with
 	 * {@link #recordCheckIn}, never here. Completion recorded by staff has no photos.
 	 * @throws InvalidFulfilmentInputException for an {@code occurredAt} in the future or before the
@@ -267,7 +326,8 @@ public class StaffVisitService {
 
 	/**
 	 * A provider no-show ({@code markAdminVisitMissed}): PROVIDER_CONFIRMED or EN_ROUTE to MISSED, once
-	 * {@code lateCheckInAlertMinutes} after the start have passed (Q2: never automatically).
+	 * {@code lateCheckInAlertMinutes} after the start have passed (Q2: never automatically), and only
+	 * while no no-access report is PENDING (staff decide it first).
 	 */
 	public StaffVisitView markMissed(UUID occurrenceId, long lockVersion, String note, UUID staffUserId) {
 		write(occurrenceId, () -> {
@@ -281,6 +341,11 @@ public class StaffVisitService {
 			}
 			if (!this.settings.windows(occurrence).missedOpen(now)) {
 				throw new CheckInWindowException();
+			}
+			// A PENDING no-access report is decided first: MISSED would leave it PENDING for good (no
+			// decision is possible from MISSED), and the two outcomes differ for the customer.
+			if (this.noAccess.pending(visit).isPresent()) {
+				throw new FulfilmentStateConflictException("a no-access report is pending");
 			}
 			Actor actor = staff(staffUserId);
 			this.steps.bump(visit);
@@ -354,6 +419,11 @@ public class StaffVisitService {
 				.orElseThrow(() -> new VisitAlertNotFoundException(alertId));
 			boolean financeKind = alert.getKind() == VisitAlertKind.NO_ACCESS_CHARGE_UNDECIDED;
 			if (financeKind ? !decideNoAccess : !manageVisits) {
+				throw new AccessNotPermittedException();
+			}
+			// Q1 placeholder: the staff user who confirmed the no-access is not also its finance reviewer.
+			if (financeKind && outcome == VisitAlertOutcome.FINANCE_REVIEWED
+					&& this.noAccess.confirmedBy(alert.getVisitId()).filter(staffUserId::equals).isPresent()) {
 				throw new AccessNotPermittedException();
 			}
 			VisitSteps.requireVersion(alert.getVersion(), lockVersion, "Visit alert " + alertId);
