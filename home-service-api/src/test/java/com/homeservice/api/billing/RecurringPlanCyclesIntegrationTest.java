@@ -19,7 +19,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.communications.DeliveryStatus;
@@ -87,6 +89,12 @@ class RecurringPlanCyclesIntegrationTest {
 
 	@Autowired
 	JdbcClient jdbc;
+
+	@Autowired
+	TransactionTemplate transactions;
+
+	@Autowired
+	ApplicationEventPublisher publisher;
 
 	@Autowired
 	TestClock clock;
@@ -160,6 +168,15 @@ class RecurringPlanCyclesIntegrationTest {
 		awaitStatus(second, InvoiceStatus.DUE);
 		assertThat(hold(plan)).isNull();
 		assertThat(openVisitsFrom(plan, SECOND_CYCLE)).isNotEmpty();
+		// A reminder delivered late (a resubmitted event) says nothing once the due time has passed.
+		InvoicePaymentReminderDue late = new InvoicePaymentReminderDue(UuidV7.next(), BillingFixtures.ETHIOPIA,
+				second.id(), plan.id(), 2, second.dueAt());
+		inEthiopia(() -> this.transactions.executeWithoutResult(status -> this.publisher.publishEvent(late)));
+		await().during(Duration.ofSeconds(3))
+			.atMost(TIMEOUT)
+			.until(() -> inEthiopia(() -> this.notifications.find(late.eventId(), PaymentReminderNotices.TYPE,
+					Recipient.customer(PAYER)))
+				.isEmpty());
 
 		// Unpaid past the grace period: every visit from the unpaid cycle on pauses. (The step before
 		// lets the day's generation run first, so it does not run together with the hold.)
@@ -175,7 +192,7 @@ class RecurringPlanCyclesIntegrationTest {
 		List<OccurrenceView> paused = visitsFrom(plan, SECOND_CYCLE);
 		assertThat(paused).isNotEmpty().allSatisfy(visit -> {
 			assertThat(visit.status()).isEqualTo(OccurrenceStatus.SKIPPED);
-			assertThat(visit.slot()).as("its slot is free again").isNull();
+			assertThat(visit.slot()).as("it keeps its row and slot").isNotNull();
 			assertThat(inEthiopia(() -> this.agreements.occurrenceHistory(visit.id())).getLast().reason())
 				.isEqualTo("unpaid-hold");
 		});
@@ -199,7 +216,15 @@ class RecurringPlanCyclesIntegrationTest {
 		await().atMost(TIMEOUT).until(() -> hold(plan) == null);
 		awaitHoldDecided(second, InvoiceStatus.PAID);
 		List<OccurrenceView> resumed = openVisitsFrom(plan, SECOND_CYCLE);
-		// Friday 10 August to Friday 31 August: 10 visits, each a new scheduled occurrence.
+		// Friday 10 August to Friday 31 August: 10 visits, the held ones restored (the same rows),
+		// and none twice.
+		assertThat(resumed).extracting(OccurrenceView::id)
+			.containsAll(paused.stream().filter(visit -> visit.startsAt().isAfter(paidAt)).map(OccurrenceView::id).toList());
+		assertThat(resumed).extracting(visit -> visit.localStart().toLocalDate()).doesNotHaveDuplicates();
+		assertThat(resumed).filteredOn(visit -> paused.stream().anyMatch(skipped -> skipped.id().equals(visit.id())))
+			.isNotEmpty()
+			.allSatisfy(visit -> assertThat(inEthiopia(() -> this.agreements.occurrenceHistory(visit.id())).getLast()
+				.reason()).isEqualTo("unpaid-hold-released"));
 		assertThat(resumed).hasSize(10).allSatisfy(visit -> {
 			assertThat(visit.status()).isEqualTo(OccurrenceStatus.SCHEDULED);
 			assertThat(visit.startsAt()).isAfter(paidAt);
@@ -229,6 +254,63 @@ class RecurringPlanCyclesIntegrationTest {
 		inEthiopia(() -> this.billing.issuePeriod(schedule.id(), 1));
 		assertThat(periodInvoices(plan)).extracting(InvoiceView::periodNumber).containsExactly(0, 1);
 		assertThat(inEthiopia(() -> this.billing.findSchedule(plan.id())).orElseThrow().endedAt()).isNotNull();
+	}
+
+	/** The first invoice is the first payment: overdue, it holds no visit (the agreement waits for it). */
+	@Test
+	void anOverdueFirstInvoiceHoldsNoVisit() {
+		AgreementView plan = this.fixtures.plan(PLAN_STARTS, 8);
+		this.planId = plan.id();
+		inEthiopia(() -> this.billing.startBilling(plan.id(), "customer-app"));
+		InvoiceView first = periodInvoices(plan).getFirst();
+		step(first.overdueAt().minus(Duration.ofDays(1)).plusSeconds(2));
+		step(first.overdueAt().plusSeconds(1));
+		awaitStatus(first, InvoiceStatus.OVERDUE);
+		awaitHoldDecided(first, InvoiceStatus.OVERDUE);
+		assertThat(hold(plan)).isNull();
+		assertThat(visitsFrom(plan, PLAN_STARTS)).isNotEmpty()
+			.noneSatisfy(visit -> assertThat(visit.status()).isEqualTo(OccurrenceStatus.SKIPPED));
+	}
+
+	/**
+	 * Two cycles overdue: the hold starts with the earlier one, and paying it moves the hold to the
+	 * later one.
+	 */
+	@Test
+	void withTwoCyclesOverdueTheHoldStartsAtTheEarlierAndMovesOnWhenItIsPaid() {
+		// Twelve weeks: cycles from 9 July, 6 August and 3 September.
+		AgreementView plan = this.fixtures.plan(PLAN_STARTS, 12);
+		this.planId = plan.id();
+		inEthiopia(() -> this.billing.startBilling(plan.id(), "customer-app"));
+		InvoiceView first = periodInvoices(plan).getFirst();
+		pay(first, first.balance());
+		await().atMost(TIMEOUT)
+			.until(() -> inEthiopia(() -> this.agreements.get(plan.id())).status() == AgreementStatus.ACTIVE);
+
+		step(SECOND_CYCLE.minusDays(7).atStartOfDay(ADDIS_ABABA).toInstant().plusSeconds(1));
+		await().atMost(TIMEOUT).until(() -> periodInvoices(plan).size() == 2);
+		InvoiceView second = periodInvoices(plan).getLast();
+		step(second.overdueAt().minus(Duration.ofDays(1)).plusSeconds(2));
+		step(second.overdueAt().plusSeconds(1));
+		awaitStatus(second, InvoiceStatus.OVERDUE);
+		awaitHoldDecided(second, InvoiceStatus.OVERDUE);
+		assertThat(hold(plan)).isEqualTo(SECOND_CYCLE);
+
+		LocalDate thirdCycle = SECOND_CYCLE.plusDays(28);
+		step(thirdCycle.minusDays(7).atStartOfDay(ADDIS_ABABA).toInstant().plusSeconds(1));
+		await().atMost(TIMEOUT).until(() -> periodInvoices(plan).size() == 3);
+		InvoiceView third = periodInvoices(plan).getLast();
+		step(third.overdueAt().minus(Duration.ofDays(1)).plusSeconds(2));
+		step(third.overdueAt().plusSeconds(1));
+		awaitStatus(third, InvoiceStatus.OVERDUE);
+		awaitHoldDecided(third, InvoiceStatus.OVERDUE);
+		assertThat(hold(plan)).as("the earlier cycle still overdue").isEqualTo(SECOND_CYCLE);
+
+		pay(second, second.balance());
+		awaitStatus(second, InvoiceStatus.PAID);
+		awaitHoldDecided(second, InvoiceStatus.PAID);
+		assertThat(hold(plan)).as("the later cycle, still overdue").isEqualTo(thirdCycle);
+		assertThat(openVisitsFrom(plan, thirdCycle)).isEmpty();
 	}
 
 	// --- Helpers ---

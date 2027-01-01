@@ -12,12 +12,15 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * <pre>
  * | From                          | Event      | Guard | To          | Side effects | Actors        |
  * | SCHEDULED, PROVIDER_CONFIRMED | SKIP       |       | SKIPPED     |              | STAFF, SYSTEM |
+ * | SKIPPED                       | RESTORE    |       | SCHEDULED   |              | SYSTEM        |
  * | SCHEDULED, PROVIDER_CONFIRMED | RESCHEDULE |       | RESCHEDULED |              | STAFF, SYSTEM |
  * | SCHEDULED, PROVIDER_CONFIRMED | CANCEL     |       | CANCELLED   |              | STAFF, SYSTEM |
  * </pre>
  * Every event comes from an applied change request (decided by operations, or by the system once
  * automatic approval exists), a plan change or a cancelled agreement, so the actor is staff or
- * the system.
+ * the system. Only the system restores a skipped visit: when a recurring plan's unpaid hold is
+ * released, the visits the hold skipped that are still ahead come back
+ * ({@link AgreementService#setUnpaidHold}); a visit skipped for any other reason never does.
  * <p>
  * The lead rows (assignment.yaml STATUS DOMAINS; Plan P1.C1), which only the assignment module
  * applies, through {@link OccurrenceLeads}, from its ACCEPTED lead:
@@ -80,6 +83,9 @@ final class OccurrenceLifecycle {
 		.add()
 		.transition(OccurrenceStatus.PROVIDER_CONFIRMED, OccurrenceEvent.SKIP, OccurrenceStatus.SKIPPED)
 		.allowedActors(STAFF, SYSTEM)
+		.add()
+		.transition(OccurrenceStatus.SKIPPED, OccurrenceEvent.RESTORE, OccurrenceStatus.SCHEDULED)
+		.allowedActors(SYSTEM)
 		.add()
 		.transition(OccurrenceStatus.SCHEDULED, OccurrenceEvent.RESCHEDULE, OccurrenceStatus.RESCHEDULED)
 		.allowedActors(STAFF, SYSTEM)

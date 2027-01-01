@@ -1,6 +1,7 @@
 package com.homeservice.api.billing;
 
 import java.math.RoundingMode;
+import java.time.Clock;
 import java.time.ZonedDateTime;
 import java.util.Map;
 import java.util.Objects;
@@ -26,7 +27,8 @@ import com.homeservice.api.shared.money.Money;
  * <p>
  * Runs after the reminder timer's commit, in the event's market. The dispatch is idempotent per
  * reminder event, so a redelivered event sends once; each reminder of an invoice is its own event.
- * Nothing is sent for an invoice that was settled, voided or written off in the meantime. The texts
+ * Nothing is sent for an invoice that was settled, voided or written off in the meantime, that is
+ * due or overdue already, or whose due time has passed. The texts
  * are each market's notification templates (seeded by billing's market migrations).
  * <p>
  * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/128, open question
@@ -48,18 +50,24 @@ class PaymentReminderNotices {
 
 	private final CurrencyDefinitions currencies;
 
+	private final Clock clock;
+
 	PaymentReminderNotices(InvoiceService invoices, AgreementService agreements, NotificationService notifications,
-			CurrencyDefinitions currencies) {
+			CurrencyDefinitions currencies, Clock clock) {
 		this.invoices = invoices;
 		this.agreements = agreements;
 		this.notifications = notifications;
 		this.currencies = currencies;
+		this.clock = clock;
 	}
 
 	@ApplicationModuleListener
 	void on(InvoicePaymentReminderDue event) {
 		InvoiceView invoice = this.invoices.get(event.invoiceId());
-		if (!invoice.status().acceptsPayment() || !invoice.balance().isPositive()) {
+		// As InvoiceService.remind decides it: before the due date only, so a late or resubmitted
+		// event never sends "due on" a date that has passed.
+		boolean beforeDue = invoice.status() == InvoiceStatus.ISSUED || invoice.status() == InvoiceStatus.PARTLY_PAID;
+		if (!beforeDue || !invoice.balance().isPositive() || !event.dueAt().isAfter(this.clock.instant())) {
 			return;
 		}
 		AgreementView agreement = this.agreements.get(invoice.agreementId());

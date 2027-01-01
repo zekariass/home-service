@@ -490,12 +490,18 @@ public class ChangeRequestService {
 	 * when it is applied: not another open visit's start (two open visits of one agreement never
 	 * start at once; the database refuses it too), and not the start of a visit the schedule plans
 	 * but has not generated yet (beyond the horizon), which would otherwise give way to the
-	 * rescheduled visit when it is generated, and the customer would lose it unannounced.
+	 * rescheduled visit when it is generated, and the customer would lose it unannounced. Nor a
+	 * date a recurring plan's unpaid hold covers ({@link Reason#INVALID_TIME};
+	 * {@link AgreementService#setUnpaidHold}): the visit would be made while the cycle is unpaid.
 	 */
 	private void requireFreeStart(AgreementEntity agreement, OccurrenceEntity rescheduled, Instant newStart) {
 		if (newStart.equals(rescheduled.getStartsAt())) {
 			throw new ChangeRequestRefusedException(Reason.INVALID_TIME,
 					"The new start is the visit's start: nothing to reschedule");
+		}
+		if (UnpaidHold.covers(agreement.getUnpaidHoldFrom(), newStart, agreement.getTimeZone())) {
+			throw new ChangeRequestRefusedException(Reason.INVALID_TIME,
+					"The plan's visits from " + agreement.getUnpaidHoldFrom() + " are on hold for an unpaid cycle");
 		}
 		boolean taken = this.occurrences
 			.findByAgreementIdAndStatusInOrderByStartsAtAscIdAsc(agreement.id(),

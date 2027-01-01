@@ -2,6 +2,7 @@ package com.homeservice.api.scheduling.agreement;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -9,6 +10,9 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 
 import org.junit.jupiter.api.Test;
+
+import com.homeservice.api.scheduling.persistence.OccurrenceEntity;
+import com.homeservice.api.shared.id.UuidV7;
 
 /**
  * Which visits an unpaid hold covers ({@link UnpaidHold}): by the visit's local date in the service
@@ -74,6 +78,32 @@ class UnpaidHoldTests {
 		LocalDate newYear = LocalDate.of(2030, 1, 1);
 		assertThat(UnpaidHold.covers(newYear, at(2029, 12, 31, 23, 59, ADDIS_ABABA), ADDIS_ABABA)).isFalse();
 		assertThat(UnpaidHold.covers(newYear, at(2030, 1, 1, 0, 0, ADDIS_ABABA), ADDIS_ABABA)).isTrue();
+	}
+
+	@Test
+	void theHoldSkipsOnlyScheduledVisitsAfterTheLockWindowWithNoLockButTheirInvoices() {
+		Instant now = Instant.parse("2029-08-04T06:00:00Z");
+		Duration window = Duration.ofHours(48);
+		assertThat(UnpaidHold.holds(visit(now.plus(window).plusSeconds(1)), now, window)).isTrue();
+		assertThat(UnpaidHold.holds(visit(now.plus(window)), now, window)).as("inside the lock window").isFalse();
+		OccurrenceEntity invoiced = visit(now.plus(Duration.ofDays(3)));
+		invoiced.lock(LockReason.INVOICED);
+		assertThat(UnpaidHold.holds(invoiced, now, window)).as("the unpaid invoice's own lock").isTrue();
+		OccurrenceEntity assigned = visit(now.plus(Duration.ofDays(3)));
+		assigned.lock(LockReason.INVOICED);
+		assigned.lock(LockReason.ASSIGNED);
+		assertThat(UnpaidHold.holds(assigned, now, window)).isFalse();
+		OccurrenceEntity notified = visit(now.plus(Duration.ofDays(3)));
+		notified.lock(LockReason.CUSTOMER_NOTIFIED);
+		assertThat(UnpaidHold.holds(notified, now, window)).isFalse();
+		OccurrenceEntity confirmed = visit(now.plus(Duration.ofDays(3)));
+		confirmed.moveTo(OccurrenceStatus.PROVIDER_CONFIRMED);
+		assertThat(UnpaidHold.holds(confirmed, now, window)).as("provider confirmed").isFalse();
+	}
+
+	private static OccurrenceEntity visit(Instant startsAt) {
+		return new OccurrenceEntity(UuidV7.next(), UuidV7.next(), null, startsAt, startsAt.plus(Duration.ofHours(3)),
+				ADDIS_ABABA, false, null);
 	}
 
 	private static Instant at(int year, int month, int day, int hour, int minute, ZoneId zone) {

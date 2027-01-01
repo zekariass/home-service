@@ -282,12 +282,20 @@ public class BillingService {
 	 * <p>
 	 * Decided from the invoices as they are now, not from the event that caused it, so events handled
 	 * in any order, and again, end in the same hold. <b>Lock order</b>: the plan's billing schedule
-	 * first (pessimistic write), which serialises every decision for one plan; then the invoices are
-	 * read, as committed by then; then scheduling locks the agreement and changes its occurrences. The
-	 * issue timer ({@link #issuePeriod}) takes the schedule first too.
+	 * first (pessimistic write), which serialises every decision for one plan, as the issue timer
+	 * ({@link #issuePeriod}) and {@link #catchUpAfterConfirmation} take it first too; then the
+	 * invoices are read, as committed by then; then scheduling changes the agreement and its
+	 * occurrences under their optimistic versions, like every other scheduling change. If a
+	 * concurrent change of the agreement wins, this transaction fails at commit, the listener
+	 * ({@code UnpaidPlanHolds}) is retried, and it decides again from the invoices.
 	 * <p>
 	 * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/128, open question
 	 * 3): an invoice written off or voided by credit stops holding the plan's visits, like a paid one.
+	 * <p>
+	 * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/128, open question
+	 * 6): while a plan is on hold, its later cycles are still invoiced on the normal schedule (and
+	 * their visits held with the rest). Whether a held plan's next cycle should be invoiced, or
+	 * deferred until the plan is paid up, is not decided.
 	 */
 	@Transactional
 	void holdUnpaidVisits(UUID agreementId) {
