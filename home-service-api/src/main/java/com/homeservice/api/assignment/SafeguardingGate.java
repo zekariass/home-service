@@ -115,6 +115,41 @@ class SafeguardingGate {
 		return verdicts;
 	}
 
+	/**
+	 * Each provider's verdict for taking on NEW work (the candidate search and every assignment step):
+	 * as {@link #verdicts}, and REQUIREMENT_NOT_MET for a provider the source holds back from new
+	 * enhanced-tier work (support.yaml Q8: a concern waiting for the safeguarding officer). Fail-closed
+	 * as {@link #verdicts}: when the source throws outside a transaction, everyone is held back; inside
+	 * one, the exception is thrown on.
+	 */
+	Map<UUID, Verdict> verdictsForNewWork(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId,
+			boolean forPlacement, Collection<UUID> providerIds) {
+		Map<UUID, Verdict> verdicts = verdicts(serviceCode, recordedRiskTierCode, customerId, forPlacement, providerIds);
+		SafeguardingClearanceSource source = this.sources.getIfUnique();
+		if (source == null || providerIds.isEmpty()) {
+			return verdicts;
+		}
+		java.util.Set<UUID> held;
+		try {
+			held = source.heldFromNewWork(providerIds);
+		}
+		catch (RuntimeException ex) {
+			if (TransactionSynchronizationManager.isActualTransactionActive()) {
+				throw ex;
+			}
+			log.warn("Holding {} providers back from new work: the safeguarding hold could not be checked ({})",
+					providerIds.size(), ex.getClass().getName());
+			held = java.util.Set.copyOf(providerIds);
+		}
+		for (UUID id : held) {
+			if (verdicts.containsKey(id)) {
+				verdicts.merge(id, Verdict.REQUIREMENT_NOT_MET,
+						(current, hold) -> (current == Verdict.CLEARED) ? hold : current);
+			}
+		}
+		return verdicts;
+	}
+
 	/** Whether one provider is cleared, fail-closed. */
 	boolean cleared(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId, boolean forPlacement,
 			UUID providerId) {

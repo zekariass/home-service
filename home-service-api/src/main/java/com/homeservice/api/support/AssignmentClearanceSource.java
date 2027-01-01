@@ -2,6 +2,7 @@ package com.homeservice.api.support;
 
 import java.util.Collection;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.jspecify.annotations.Nullable;
@@ -27,6 +28,11 @@ class AssignmentClearanceSource implements SafeguardingClearanceSource {
 	public Map<UUID, Verdict> verdicts(String serviceCode, String recordedRiskTierCode, @Nullable UUID customerId,
 			boolean forPlacement, Collection<UUID> providerIds) {
 		return this.clearances.verdicts(serviceCode, recordedRiskTierCode, customerId, forPlacement, providerIds);
+	}
+
+	@Override
+	public Set<UUID> heldFromNewWork(Collection<UUID> providerIds) {
+		return this.clearances.heldFromNewWork(providerIds);
 	}
 
 }

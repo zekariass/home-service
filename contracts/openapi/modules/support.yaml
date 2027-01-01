@@ -4,9 +4,9 @@
 # safeguarding queue, and the access log of sensitive household details (Design §3.2, §4.2 step 3,
 # §7.3, §7.4, §8.1, §8.2, §8.5, §9.1, §9.2, §12.2, §12.4, §15.2, §15.5, §15.8, §16, §19 items 7, 8
 # and 18; Plan P1.S0-C). Owned by the support module. P1.S1-1 implements the requirements, the
-# clearance, the meet-and-greets and the access log (IMPLEMENTATION STATUS, below); the queue and
-# the first-visit reviews stay `x-implementation: planned` for P1.S1-2. P1.S2 (Admin) builds the
-# planned ones against the mock server meanwhile. Cases (complaints, incidents, safety, safeguarding,
+# clearance, the meet-and-greets and the access log; P1.S1-2 the queue, the first-visit reviews
+# and the lapse timers (IMPLEMENTATION STATUS, below). The guarantee claims stay
+# `x-implementation: planned` for P1.S1-3. Cases (complaints, incidents, safety, safeguarding,
 # disputes) and provider SOS alerts (P1.G0-C, for P1.G3) are in the section CASES AND PROVIDER SOS at
 # the end of this header; unsafe-household flags (P1.G3) are still to come.
 # Service-guarantee claims (P1.V0-C) are in the section GUARANTEE CLAIMS at the end of this header.
@@ -29,9 +29,7 @@
 #   visits not yet begun with that household that the clearance no longer covers, as the system,
 #   with AssignmentEndReason SAFEGUARDING_REVOKED. The visits stay, unstaffed, for staff to staff
 #   again. A lapse by time (police clearance, health check or training expiring) is treated like a
-#   revocation: decided 2027-01-01: yes, built in P1.S1-2 with the lapse timers (release from that
-#   household's enhanced-tier visits dated on or after the lapse date, a reminder 30 days before,
-#   ILLUSTRATIVE and per market). Until then a lapse ends nothing.
+#   revocation (owner decision 2027-01-01): see IMPLEMENTATION STATUS (P1.S1-2), below.
 # - The access log is written through the shared `SensitiveDetailsAccessRecorder`. Booking's staff
 #   reads of `child_or_elderly` answers (they no longer go to the AuditLog) and the assigned
 #   provider's enhanced-tier job details (`getMyJob`, `listMyJobs`, `acceptMyJobOffer`) are
@@ -48,6 +46,52 @@
 #   `oneOf`; a status change's `reasonCode` is a code string, and its `noteRecorded` is dropped
 #   (the notes show their `kind`); a meet-and-greet's decision is APPROVE or REJECT only. A
 #   meet-and-greet's `validUntil` is not sent: no market sets `reverifyAfterMonths` on it (Q3).
+#
+# IMPLEMENTATION STATUS (P1.S1-2). Owner decisions Q7, Q8 and the lapse by time (2027-01-01,
+# https://github.com/zekariass/home-service/pull/122). Kept simple; where the text below proposes
+# more, this is what runs:
+# - FIRST-VISIT REVIEWS as described below, with (a) to (d) as proposed and (e) decided: "block the
+#   next visit when a review is more than 48 hours overdue". The FIRST_VISIT_REVIEW item carries
+#   `reviewOverdueBlockHours` (seeded 48, ILLUSTRATIVE, per market). A PENDING review whose `dueBy`
+#   plus `reviewOverdueBlockHours` has passed makes the provider NOT CLEARED for that household
+#   and category: the clearance read by assignment (SAFEGUARDING_REQUIREMENT_NOT_MET) refuses new
+#   work with the household, and ACCEPTED later visits are flagged PROVIDER_NOT_ELIGIBLE with their
+#   job details withheld, exactly as for any clearance not met. Nothing is released or cancelled;
+#   the block lifts as soon as the finding is recorded. It is computed when read, from the stored
+#   deadline; the timers `support.first-visit-review-due:<id>` (at `dueBy`) and
+#   `support.first-visit-review-overdue:<id>` (at the block time) re-check the visit (a review of a
+#   visit that did not happen is CANCELLED) and publish `FirstVisitReviewStatusChanged` consumers
+#   can use. A returned review is PENDING again with its original `dueBy`, so a returned review
+#   that is already past its block time blocks at once.
+# - Q8, decided: "also hide the provider from new enhanced-tier work until the officer has acted".
+#   While a review with result CONCERNS is AWAITING_APPROVAL, the provider is not offered or
+#   assigned any new enhanced-tier work (every household; the candidate search and every
+#   assignment step refuse with SAFEGUARDING_REQUIREMENT_NOT_MET); work already ACCEPTED stays. Any
+#   decision of the officer (APPROVE, RETURN or ESCALATE, only staff with
+#   `support.approve-safeguarding`, never the recorder or the performer) ends the hold. ESCALATED
+#   has no further automatic effect (Q8 placeholder, below).
+# - `getAdminSafeguardingClearance` does not show the overdue block or the concerns hold; the queue
+#   and the reviews do.
+# - LAPSE BY TIME: every PROVIDER_CHECK and TRAINING_MODULE item with `reverifyAfterMonths`, and a
+#   check's own `validUntil`, lapses at the start of the day after the earlier of the two, in the
+#   market's time zone. When the provider module's `ProviderEligibilityChanged` or training's
+#   `TrainingModuleCompleted` is heard, support schedules a timer
+#   `support.clearance-lapse:<providerId>:<lapseDate>` for each lapse date (one key per provider
+#   and date, not per basis; a renewal moves the date, and the timer of the old date finds nothing
+#   lapsed when it fires, so nothing is cancelled). When it fires and the provider's clearance
+#   does lapse that day, support publishes `SafeguardingClearanceLapsed` (shared.access, IDs only)
+#   and assignment releases the provider from every ACCEPTED enhanced-tier visit that starts on or
+#   after the lapse instant and that the clearance no longer covers, with AssignmentEndReason
+#   SAFEGUARDING_REVOKED, as for a revocation. Visits stay open for staff to staff again; earlier
+#   visits are kept; nothing is cancelled. A timer
+#   `support.clearance-lapse-reminder:<providerId>:<lapseDate>:<days>` at
+#   `clearanceLapseReminderDays` (seeded 30, ILLUSTRATIVE, per market) before sends the provider
+#   the notification `support.safeguarding-clearance-lapsing` through the communications module,
+#   once (its source event ID is the idempotency key).
+#   OPEN-QUESTION (P1.S1-2): the staff reminder and the officer's notifications are not sent: the
+#   communications module has no staff recipients yet. The events are published for them.
+#   A meet-and-greet's own expiry is not timed: no market sets `reverifyAfterMonths` on it (Q3).
+#   Checks recorded before this was deployed get no timer until their next change (Follow-ups).
 #
 # MODULE OWNERSHIP (proposed by P1.S0-C, for the owner to confirm in review)
 # - The support module owns: the market's SAFEGUARDING REQUIREMENTS (seeded configuration, below),
@@ -1005,7 +1049,6 @@ paths:
   /api/v1/admin/safeguarding/queue:
     get:
       operationId: listAdminSafeguardingQueue
-      x-implementation: planned
       tags: [support]
       summary: List the safeguarding work waiting for staff (staff)
       description: >-
@@ -1498,7 +1541,6 @@ paths:
   /api/v1/admin/safeguarding/first-visit-reviews:
     get:
       operationId: listAdminFirstVisitReviews
-      x-implementation: planned
       tags: [support]
       summary: List first-visit reviews (staff)
       description: >-
@@ -1543,7 +1585,6 @@ paths:
       - $ref: '#/components/parameters/ReviewId'
     get:
       operationId: getAdminFirstVisitReview
-      x-implementation: planned
       tags: [support]
       summary: Get a first-visit review (staff)
       description: >-
@@ -1589,7 +1630,6 @@ paths:
       - $ref: '#/components/parameters/ReviewId'
     post:
       operationId: recordAdminFirstVisitReviewFinding
-      x-implementation: planned
       tags: [support]
       summary: Record the supervisor's review or check-in call of a first visit (staff)
       description: >-
@@ -1650,7 +1690,6 @@ paths:
       - $ref: '#/components/parameters/ReviewId'
     post:
       operationId: decideAdminFirstVisitReview
-      x-implementation: planned
       tags: [support]
       summary: Approve, return or escalate a first-visit review as the safeguarding officer (staff)
       description: >-
@@ -2970,6 +3009,13 @@ components:
           uniqueItems: true
           items:
             $ref: './catalogue.yaml#/components/schemas/Code'
+        clearanceLapseReminderDays:
+          type: integer
+          minimum: 1
+          description: >-
+            How many days before a PROVIDER_CHECK or TRAINING_MODULE item lapses by time (its
+            `validUntil` passes, or its re-verification falls due) the provider is reminded (owner
+            decision 2027-01-01; ILLUSTRATIVE, seeded 30). Absent: no reminder. Added by P1.S1-2.
     RiskTierSafeguardingRequirements:
       type: object
       description: The safeguarding requirement set of one risk tier in the market (Q2).
@@ -3038,6 +3084,14 @@ components:
           type: integer
           minimum: 1
           description: 'FIRST_VISIT_REVIEW: hours after the visit''s end by which the review is due (Q7).'
+        reviewOverdueBlockHours:
+          type: integer
+          minimum: 0
+          description: >-
+            FIRST_VISIT_REVIEW: hours after a review's `dueBy` from which a review still PENDING
+            blocks the provider's visits with the household in the category (Q7, owner 2026-12-31:
+            "block the next visit when a review is more than 48 hours overdue"; ILLUSTRATIVE, seeded
+            48). Absent counts as 0 (fail closed). Added by P1.S1-2.
         illustrative:
           type: boolean
     SafeguardingRequirementCode:
@@ -4947,7 +5001,7 @@ components:
     SafeguardingRequirements:
       summary: The ILLUSTRATIVE placeholder sets (Q2, Q3, Q4, Q7, Q10)
       value:
-        version: 1
+        version: 2
         riskTiers:
           - riskTierCode: standard
             requirements: []
@@ -4975,11 +5029,13 @@ components:
                 kind: FIRST_VISIT_REVIEW
                 reviewedVisitCount: 3
                 reviewDueHoursAfterVisit: 24
+                reviewOverdueBlockHours: 48
                 illustrative: true
             illustrative: true
         serviceOverrides: []
         accessLogRetentionIllustrative: true
         inPersonFirstPlacementCategoryCodes: [childcare]
+        clearanceLapseReminderDays: 30
     SafeguardingClearanceMet:
       summary: Every item met, for a caller who may see vetting checks
       value:

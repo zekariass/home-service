@@ -3734,8 +3734,11 @@ components:
         SLOT_REMOVED, SAFEGUARDING_REVOKED. RELEASED: RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED,
         OCCURRENCE_ENDED, PROVIDER_OFFBOARDED, SAFEGUARDING_REVOKED. SAFEGUARDING_REVOKED: the
         officer revoked the provider's meet-and-greet with the household, and the provider's pending
-        work and accepted work of visits that have not begun with that household ended [system]; the
-        visits stay, for staff to staff again (support.yaml Q9, P1.S1-1; OPEN-QUESTION).
+        work and accepted work of visits that have not begun with that household ended [system]; or
+        the provider's safeguarding clearance lapsed by time (a check or training past its
+        re-verification date), and their pending work and accepted enhanced-tier work of visits
+        from the lapse date on, with every household, ended [system]. The visits stay, for staff to
+        staff again (support.yaml, IMPLEMENTATION STATUS P1.S1-1 and P1.S1-2).
       enum: [PROVIDER_DECLINED, RESPONSE_WINDOW_PASSED, CANDIDATE_HOLD_LAPSED, NO_RESPONSE_RECORDED, WITHDRAWN_BY_STAFF, RELEASED_BY_STAFF, PROVIDER_WITHDREW, REPLACED, OCCURRENCE_ENDED, OCCURRENCE_RETIMED, AGREEMENT_ENDED, PROVIDER_NOT_ELIGIBLE, PROVIDER_SUSPENDED, PROVIDER_OFFBOARDED, SLOT_REMOVED, SAFEGUARDING_REVOKED]
     StaffEndReasonCode:
       type: string
