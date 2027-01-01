@@ -274,9 +274,11 @@ public class BillingService {
 	 * Holds or releases a recurring plan's visits after one of its invoices became overdue or stopped
 	 * being overdue (Design §6.3; Plan P1.R1; {@code UnpaidPlanHolds}): the plan's visits are on hold
 	 * from the first day of its earliest cycle invoice that is overdue, and not at all when none is
-	 * ({@link AgreementService#setUnpaidHold}). Only cycle invoices count: an overdue additional
-	 * charge (an extension, a late-cancellation fee) holds nothing. Does nothing for an agreement that
-	 * is not a recurring plan, or has no billing schedule.
+	 * ({@link AgreementService#setUnpaidHold}). Only cycle invoices after the first count: an overdue
+	 * additional charge (an extension, a late-cancellation fee) holds nothing, and the first invoice
+	 * (period 0) is the first payment, which confirms the agreement ({@link #confirmFirstPayment})
+	 * rather than holding its visits. Does nothing for an agreement that is not a recurring plan, or
+	 * has no billing schedule.
 	 * <p>
 	 * Decided from the invoices as they are now, not from the event that caused it, so events handled
 	 * in any order, and again, end in the same hold. <b>Lock order</b>: the plan's billing schedule
@@ -294,7 +296,8 @@ public class BillingService {
 		if (found.isEmpty() || found.get().getCadence() != BillingCadence.CYCLE) {
 			return;
 		}
-		LocalDate from = this.invoices.findEarliestPeriodStart(agreementId, InvoiceKind.PERIOD, InvoiceStatus.OVERDUE);
+		LocalDate from = this.invoices.findEarliestLaterPeriodStart(agreementId, InvoiceKind.PERIOD,
+				InvoiceStatus.OVERDUE);
 		try {
 			this.agreements.setUnpaidHold(agreementId, from, UNPAID_HOLD, "system");
 		}

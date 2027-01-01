@@ -36,12 +36,12 @@ public interface InvoiceRepository extends JpaRepository<InvoiceEntity, UUID> {
 	List<UUID> findAgreementIdsWithPaymentsByPayer(UUID payer);
 
 	/**
-	 * The first local date of the agreement's earliest period in {@code status}, for example the
-	 * earliest cycle still overdue; {@code null} if none is.
+	 * The first local date of the agreement's earliest period after its first (period 0) in
+	 * {@code status}, for example the earliest later cycle still overdue; {@code null} if none is.
 	 */
 	@Query("select min(i.periodStartsOn) from InvoiceEntity i where i.agreementId = :agreementId "
-			+ "and i.kind = :kind and i.status = :status")
-	@Nullable LocalDate findEarliestPeriodStart(UUID agreementId, InvoiceKind kind, InvoiceStatus status);
+			+ "and i.kind = :kind and i.status = :status and i.periodNumber > 0")
+	@Nullable LocalDate findEarliestLaterPeriodStart(UUID agreementId, InvoiceKind kind, InvoiceStatus status);
 
 	/** The invoice, locked until the transaction ends. */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
