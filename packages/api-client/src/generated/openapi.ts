@@ -10006,7 +10006,7 @@ export interface paths {
         };
         /**
          * List the signed-in provider's earnings
-         * @description The signed-in provider's earnings in the market, newest work first (by `workCompletedAt`), optionally only those in the given states. `availableAt` is given while an earning is PENDING; `onHold` says it will not move on until the hold ends. Providers only (403 for customer and staff tokens).
+         * @description The signed-in provider's earnings in the market, newest work first (by `workCompletedAt`, then ID), optionally only those in the given states. `availableAt` is given while an earning is PENDING; `onHold` says it will not move on until the hold ends. Providers only (403 for customer and staff tokens).
          */
         get: operations["listMyEarnings"];
         put?: never;
@@ -10029,7 +10029,7 @@ export interface paths {
         };
         /**
          * Get one of the signed-in provider's earnings with its breakdown
-         * @description One earning of the signed-in provider: its state, dispute window and breakdown. `lines` add up to `net` exactly (file header, AMOUNTS). `tips` are the provider's tip shares for the same visit, paid with the next payout and never part of `net` (file header, TIPS). Another provider's earning, or one in another market, is answered with 404. Providers only (403 for customer and staff tokens).
+         * @description One earning of the signed-in provider: its state, dispute window and breakdown. `lines` add up to `net` exactly (file header, AMOUNTS). A tip is never part of an earning: the visit's tip is fulfilment's `getMyProviderVisitTip` (file header, TIPS). Another provider's earning, or one in another market, is answered with 404. Providers only (403 for customer and staff tokens).
          */
         get: operations["getMyEarning"];
         put?: never;
@@ -10115,7 +10115,7 @@ export interface paths {
         };
         /**
          * List earnings in the market (staff)
-         * @description Earnings in the market named by `X-Market` (400 without the header), newest work first, optionally only one provider's, one visit's, those in the given states, or those held or not. Staff: `ledger.view-earnings` in that market.
+         * @description Earnings in the market named by `X-Market` (400 without the header), newest work first (by `workCompletedAt`, then ID), optionally only one provider's, one visit's, those in the given states, or those held or not. Staff: `ledger.view-earnings` in that market.
          */
         get: operations["listAdminEarnings"];
         put?: never;
@@ -10232,7 +10232,7 @@ export interface paths {
         put?: never;
         /**
          * Approve or reject an earning's reversal (checker)
-         * @description The checker's decision on the earning's waiting reversal request (file header, REVERSAL). APPROVE: PENDING|AVAILABLE -reverse-> REVERSED with the maker's reason, the ledger transaction and the audit entry in one transaction. REJECT: the earning stays as it was, and moves on again unless another hold stops it. The checker holds `ledger.approve-earning-reversals` and `ledger.view-earnings` in the market named by `X-Market`, and is not the maker (403 otherwise). The `lockVersion` is the one they reviewed, so a change since is a 409 `concurrent-change`; no request waiting is a 409 `earning-state-conflict`. 422 codes: `/note` `note_required` (a rejection needs a note).
+         * @description The checker's decision on the earning's waiting reversal request (file header, REVERSAL). APPROVE: PENDING|AVAILABLE -reverse-> REVERSED with the maker's reason, the ledger transaction and the audit entry in one transaction. REJECT: the earning stays as it was, and moves on again unless another hold stops it; a PENDING earning past `availableAt` is released (PENDING -release-> AVAILABLE) in the same transaction. Only this operation decides the request: identity's `decideApproval` answers 409 for its mirror (file header, ONE DECISION CHANNEL). The checker holds `ledger.approve-earning-reversals` and `ledger.view-earnings` in the market named by `X-Market`, and is not the maker (403 otherwise). The `lockVersion` is the one they reviewed, so a change since is a 409 `concurrent-change`; no request waiting is a 409 `earning-state-conflict`. 422 codes: `/note` `note_required` (a rejection needs a note).
          */
         post: operations["decideAdminEarningReversal"];
         delete?: never;
@@ -10252,7 +10252,7 @@ export interface paths {
         };
         /**
          * List a provider's pay statements (staff)
-         * @description The provider's pay statements in the market named by `X-Market`, newest period first, as the provider sees them (`listMyPayStatements`). A provider with none gets an empty list. Staff: `ledger.view-earnings` in that market.
+         * @description The provider's pay statements in the market named by `X-Market`, newest period first, as the provider sees them (`listMyPayStatements`). A provider with none gets an empty list; a provider that does not exist in the market is answered with 404. Staff: `ledger.view-earnings` in that market.
          */
         get: operations["listAdminProviderPayStatements"];
         put?: never;
@@ -10279,7 +10279,7 @@ export interface paths {
         };
         /**
          * Get a provider's pay statement (staff)
-         * @description The provider's pay statement for the period starting on `periodStart`, as the provider sees it (`getMyPayStatement`; 404 on the same terms). Staff: `ledger.view-earnings` in the market named by `X-Market`.
+         * @description The provider's pay statement for the period starting on `periodStart`, as the provider sees it (`getMyPayStatement`; 404 on the same terms, and for a provider that does not exist in the market). Staff: `ledger.view-earnings` in the market named by `X-Market`.
          */
         get: operations["getAdminProviderPayStatement"];
         put?: never;
@@ -21889,17 +21889,6 @@ export interface components {
             paidMinutes?: number;
             amount: components["schemas"]["MoneyAmount"];
         };
-        /** @description The provider's share of a tip for the same visit (fulfilment.yaml TIPS). Paid with the next payout, in full, and never part of the earning's `net` (file header, TIPS). A refunded tip is not listed. */
-        EarningTip: {
-            /** Format: uuid */
-            tipShareId: string;
-            amount: components["schemas"]["MoneyAmount"];
-            /**
-             * Format: date-time
-             * @description When the tip's payment was received and credited to the provider's tips.
-             */
-            receivedAt: string;
-        };
         /** @description One of the signed-in provider's earnings with its breakdown. `lines` add up to `net`; `gross - withheld = net`. */
         MyEarning: {
             /** Format: uuid */
@@ -21912,13 +21901,11 @@ export interface components {
             status: components["schemas"]["EarningStatus"];
             /** @description The pay book's result, before withholding. */
             gross: components["schemas"]["MoneyAmount"];
-            /** @description The tax withheld from it (zero when nothing is withheld). */
+            /** @description The tax withheld from it (zero when nothing is withheld). A reversal hands it back; the earning keeps showing what was withheld at accrual. */
             withheld: components["schemas"]["MoneyAmount"];
             /** @description What the provider is owed for it. */
             net: components["schemas"]["MoneyAmount"];
             lines: components["schemas"]["EarningLine"][];
-            /** @description The provider's tip shares for the same visit, not part of `net`. */
-            tips: components["schemas"]["EarningTip"][];
             /** Format: date-time */
             workCompletedAt: string;
             /**
@@ -21947,7 +21934,7 @@ export interface components {
             inPayout: components["schemas"]["MoneyAmount"];
             /** @description Tips received and not yet paid out, paid with the next payout. */
             tips: components["schemas"]["MoneyAmount"];
-            /** @description Everything paid out to the provider to date. */
+            /** @description Everything paid out to the provider to date: earnings and, once payouts pay them (P1.F2), tips. */
             paid: components["schemas"]["MoneyAmount"];
         };
         EarningBalanceList: {
@@ -21992,7 +21979,7 @@ export interface components {
             /** @description Pass it as `cursor` for the next page. Absent on the last page. */
             nextCursor?: string;
         };
-        /** @description One change to what the provider is owed, recorded in the period (file header, PAY STATEMENTS). EARNING: an earning recorded, with its breakdown; `amount` is its net. EARNING_REVERSED: an earning reversed, possibly from an earlier period; `amount` is minus its net. TIP: a tip share received; TIP_REFUNDED: a tip share refunded before payout, a negative amount. */
+        /** @description One change to what the provider is owed, recorded in the period (file header, PAY STATEMENTS). EARNING: an earning recorded, with its breakdown; `amount` is its net. EARNING_REVERSED: an earning reversed, possibly from an earlier period; `amount` is minus its net. TIP: a tip share received; TIP_REFUNDED: a tip share refunded before payout, a negative amount. P1.F2 adds PAYOUT: clients skip a `kind` they do not know. */
         PayStatementLine: {
             /** @enum {string} */
             kind: "EARNING" | "EARNING_REVERSED" | "TIP" | "TIP_REFUNDED";
@@ -22022,7 +22009,7 @@ export interface components {
             lines?: components["schemas"]["EarningLine"][];
             /** @description For EARNING, its gross pay. */
             gross?: components["schemas"]["MoneyAmount"];
-            /** @description For EARNING, the tax withheld; for EARNING_REVERSED, minus the tax handed back. */
+            /** @description For EARNING, the tax withheld; for EARNING_REVERSED, minus the tax handed back with the reversal (so `amount` is minus the earning's net, not its gross). */
             withheld?: components["schemas"]["MoneyAmount"];
             /**
              * Format: uuid
@@ -22080,7 +22067,7 @@ export interface components {
             /** @enum {string} */
             kind: "STAFF" | "RECORD";
             reference?: components["schemas"]["EarningReference"];
-            /** @description For STAFF, the reason given. Staff-facing only; never shown to the provider. */
+            /** @description For STAFF, the reason given, kept on the hold and never copied to the audit log. Staff-facing only; never shown to the provider. */
             reason?: string;
             /**
              * Format: uuid
@@ -22094,7 +22081,7 @@ export interface components {
         AdminEarningReversal: {
             /** @enum {string} */
             status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
-            /** @description The maker's reason, kept in the status history and on the ledger transaction. */
+            /** @description The maker's reason, kept on this request only: the audit log and the status history record the request's ID, never the text. */
             reason: string;
             /** Format: uuid */
             requestedBy: string;
@@ -22123,20 +22110,23 @@ export interface components {
             occurrenceId?: string;
             /** Format: uuid */
             assignmentId?: string;
-            /** @description The pay-rule version it was calculated with (Design §10.8), if known. */
+            /**
+             * @description The pay-rule version it was calculated with (Design §10.8), if known, as the pay rules name it: `ledger.pay-book/<key>/<version>`.
+             * @example ledger.pay-book/standard/3
+             */
             payRuleVersion?: string;
             status: components["schemas"]["EarningStatus"];
             gross: components["schemas"]["MoneyAmount"];
             withheld: components["schemas"]["MoneyAmount"];
             net: components["schemas"]["MoneyAmount"];
             lines: components["schemas"]["EarningLine"][];
-            tips: components["schemas"]["EarningTip"][];
             /** Format: date-time */
             workCompletedAt: string;
             /** Format: date-time */
             availableAt: string;
             holds: components["schemas"]["AdminEarningHold"][];
             reversal?: components["schemas"]["AdminEarningReversal"];
+            /** @description Rises with every change to the earning: a state change (the timer's release included), a hold placed or released, a reversal requested or decided. */
             lockVersion: components["schemas"]["LockVersion"];
             /** Format: date-time */
             createdAt: string;
@@ -45413,7 +45403,7 @@ export interface operations {
                 /**
                  * @example {
                  *       "lockVersion": 2,
-                 *       "reason": "Recorded twice for the same visit; the other earning stands."
+                 *       "reason": "The visit did not take place and was completed in error; see operations ticket OPS-0000."
                  *     }
                  */
                 "application/json": components["schemas"]["AdminEarningReversalInput"];
@@ -45511,6 +45501,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getAdminProviderPayStatement: {
