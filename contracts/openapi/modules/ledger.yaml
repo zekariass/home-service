@@ -1,0 +1,1886 @@
+# Contract of the ledger module (ledger and payouts, Design §15.2), its PROVIDER EARNINGS part:
+# a provider's earnings with their states and dispute window, their balances and their pay
+# statements, and the staff views and actions on earnings (hold, release the hold, reversal with a
+# second approver) (Design §7.2, §7.5, §8.5, §9.1, §9.2, §10.8, §15.2, §15.5; Plan P1.F0-C). Owned
+# by the ledger module. Not implemented yet: every operation is `x-implementation: planned` until
+# P1.F1 implements it and removes the marker. The provider app (P1.K3) and Admin build against the
+# mock server meanwhile. Payout batches, payout methods and payout reconciliation (P1.F2) are the
+# same module's and are added to this file by their own contract work; nothing here defines them.
+#
+# WHAT EXISTS (P0.24, P0.27). The ledger already records an earning (`EarningsService`), moves it
+# through the transition table `EarningTransitions` and keeps one provider payable account per
+# state, so an earning's money is always in exactly one of them. The pay rules (`PayRuleService`,
+# `ledger.payrules`) calculate the pay. This contract exposes that; the implementation notes at the
+# end of this header say what P1.F1 adds.
+#
+# EARNING STATES (Design §10.8: "pending (work not yet completed or still in a dispute window),
+# available (eligible for payout), in payout, paid and reversed"). The names are the ledger's
+# `EarningStatus`, unchanged:
+#   PENDING    recorded for completed work and still in its dispute window, or held
+#   AVAILABLE  eligible for payout
+#   IN_PAYOUT  in a payout that is not confirmed yet (P1.F2)
+#   PAID       paid out to the provider; final
+#   REVERSED   cancelled before payout, with a reason; final
+# Transitions (EarningTransitions, unchanged):
+#   PENDING   -release->        AVAILABLE  [system, staff; guard hold-period-elapsed]
+#   AVAILABLE -add-to-payout->  IN_PAYOUT  [system, staff] (P1.F2)
+#   IN_PAYOUT -payout-failed->  AVAILABLE  [system, staff, gateway] (P1.F2)
+#   IN_PAYOUT -confirm-paid->   PAID       [staff, gateway] (P1.F2)
+#   PENDING   -reverse->        REVERSED   [system, staff; guard reason-given; audited]
+#   AVAILABLE -reverse->        REVERSED   [system, staff; guard reason-given; audited]
+# Customers and providers never move an earning. An earning is recorded when the work is completed,
+# so "work not yet completed" has no earning yet: what a provider will earn for an accepted job is
+# the job's pay in the assignment contract (assignment.yaml JobPay), not a balance here.
+# Holds are not a state: a held earning stays PENDING (or AVAILABLE) and does not move on until
+# every hold on it is released (HOLDS below).
+#
+# THE DISPUTE WINDOW (the ledger's "earnings hold period"). An earning is recorded when its visit
+# is COMPLETED (fulfilment's `completeMyVisit`, or a staff completion), or for a placement shift
+# when its attendance is final (scheduling.yaml Q10). `workCompletedAt` is that moment, and the
+# window starts there: `availableAt = workCompletedAt + earningsHoldPeriod`. The customer's
+# completion confirmation (fulfilment's `confirmMyVisitCompletion`) changes nothing here
+# (fulfilment Q10, accepted: it changes no status).
+#   OPEN-QUESTION (P1.F0-C, Q2): whether a missing confirmation, or an issue the customer reports,
+#   should start the window later or hold the earning. Placeholder: no; only the holds below do.
+# The length is per-market configuration: `homeservice.ledger.markets.<id>.earningsHoldPeriod`
+# (LedgerProperties), moving to the ledger's section of the market settings (markets.yaml). It is
+# read when the earning is recorded and stored as `availableAt`, so changing it later never moves
+# an earning already recorded.
+#   OPEN-QUESTION (P1.F0-C, Q1): THE LENGTH OF THE DISPUTE WINDOW. Neither the design nor the owner
+#   sets it. Placeholder: the ledger's ILLUSTRATIVE policy (LedgerPolicy.ILLUSTRATIVE), a zero hold
+#   until a market configures one. Payouts are still batched and approved by a second person
+#   (P1.F2), so a zero hold does not pay anyone out by itself.
+# At `availableAt` a timer releases the earning (PENDING -release-> AVAILABLE, as SYSTEM) unless it
+# is held or has a reversal waiting for approval.
+#
+# HOLDS. A hold stops an earning from moving on: a held PENDING earning is not released at
+# `availableAt`, and a held AVAILABLE earning is not put in a payout. Two kinds:
+#   STAFF   one per earning, placed and released by staff during a dispute (`holdAdminEarning`,
+#           `releaseAdminEarningHold`), with a reason.
+#   RECORD  placed and released by another module through the ledger's published service, naming
+#           the record that holds it: support's open guarantee claim (support.yaml PROVIDER PAY AND
+#           RATING: earnings still PENDING are held while a claim is SUBMITTED) and fulfilment's
+#           check-in still PENDING_VERIFICATION or REJECTED (fulfilment.yaml Q5). Staff see them,
+#           and cannot release them here: they end with their record.
+# A reversal waiting for approval stops the earning in the same way (REVERSAL below).
+# When the last hold is released after `availableAt`, the earning is released in the same
+# transaction. Releasing a hold never skips the window: before `availableAt` the timer still
+# releases it then.
+#   OPEN-QUESTION (P1.F0-C, Q8): WHICH EARNINGS A STAFF HOLD MAY COVER, AND FOR HOW LONG.
+#   Placeholder: PENDING and AVAILABLE earnings (not IN_PAYOUT, not PAID: 409
+#   `earning-state-conflict`), with no time limit; a hold never changes the amount.
+#
+# REVERSAL (MAKER-CHECKER). Reversing an earning takes money the platform owes a provider away, a
+# high-impact financial action (Design §15.5). A staff member asks for it with a reason
+# (`requestAdminEarningReversal`, the maker), and another staff member decides it
+# (`decideAdminEarningReversal`, the checker, never the maker). APPROVE applies
+# PENDING|AVAILABLE -reverse-> REVERSED with the maker's reason, posts the reversal to the ledger
+# (the accrual and its withholding are undone) and appends the action to the audit log, in one
+# transaction; REJECT leaves the earning as it was. The request is mirrored in identity's approval
+# queue (`listPendingApprovals`, action `ledger.reverse-earning`), as promotions and pricing do, and
+# is decided here. One request at a time per earning; after a rejection a new one may be made.
+# Tips are never reversed with an earning: a tip is not part of it (TIPS below).
+#   OPEN-QUESTION (P1.F0-C, Q3): WHETHER A REVERSAL NEEDS A SECOND APPROVER. Design §9.2 lists
+#   maker-checker for refunds and payout batches above a threshold, pricing changes, enhanced-tier
+#   overrides and manual payment-status changes, but not earning reversals. Placeholder: every staff
+#   reversal needs a second approver, whatever the amount (the cautious choice). Whether a threshold
+#   applies, and its amount, is open. System reversals by other modules through the published
+#   service are not affected; none is defined yet.
+#   OPEN-QUESTION (P1.F0-C, Q4): REVERSAL IN OR AFTER A PAYOUT. An earning IN_PAYOUT must leave the
+#   payout first (P1.F2), and a PAID earning is never reversed (EarningTransitions; PostingRules'
+#   open question "recovering pay already paid out"). Placeholder: both are 409
+#   `earning-state-conflict`, and nothing already paid is recovered. How money paid out in error is
+#   recovered (from later earnings, by a separate debt, or not at all) is a money and legal question
+#   (D1: providers are contractors) for the owner.
+#
+# AMOUNTS. Every amount is a MoneyAmount (shared.yaml): a decimal string with exactly the currency's
+# decimals, never a number. The backend calculates every amount; clients only display them. An
+# earning's `gross` is the pay book's result (Design §10.8: the pay book, separate from the price
+# book), `withheld` is the market's withholding (LedgerPolicy; D6: tax is configured per market,
+# the rate is still ILLUSTRATIVE zero, P0.27 open questions 1 and 2), and `net = gross - withheld`
+# is what the provider is owed. An earning's `lines` add up to `net` exactly: one PAY line per pay
+# rule that applied (base pay, holiday premium, allowances, late-cancellation share) and a
+# WITHHOLDING line (negative) when anything is withheld. A provider never sees the customer's price
+# (Design §7.5), so a pay line shows no basis or percentage. There are no other deductions or fees
+# today: a correction is a reversal and, if needed, a new earning; fees on payouts are P1.F2's open
+# question (PostingRules).
+#
+# TIPS (fulfilment.yaml TIPS, fulfilment Q8, Q9, Q11). A tip share is never an earning: no pay rule,
+# withholding or hold touches it, it goes in full to the provider's TIPS_PAYABLE, it is paid with
+# the next payout and it can be refunded only before it is paid out (Q11, accepted). So a tip is
+# shown beside the earnings, never inside them: as `tips` on the earning of the same visit (for
+# information, not part of its `net`), as `tips` in the balances, and as TIP lines (and a negative
+# TIP_REFUNDED line) on the pay statement.
+#
+# BALANCES. What the platform owes the provider by state, per currency: the sums of the provider's
+# payable accounts (LedgerService `providerBalances`) plus what has been paid out to date. A ledger
+# balance is a statement of what is owed, never a wallet (Design §10.8); clients never call it a
+# wallet or an account balance the provider can spend.
+#
+# PAY STATEMENTS (Design §7.5: "a pay statement for each period that lists every job, allowance,
+# tip and deduction"). A statement covers one period of the market's time zone and lists every
+# ledger change to what the provider is owed that was recorded in it, in the order recorded: each
+# earning (with its pay lines, gross, withholding and net), each reversal, each tip share and each
+# tip refund. It is built from the immutable ledger entries, so a CLOSED period's statement never
+# changes; an OPEN period's grows until the period ends. A reversal or tip refund of an earlier
+# period's item appears in the period it is recorded in, with a negative amount. One currency per
+# statement: the market's. P1.F2 adds the period's payouts to it.
+#   OPEN-QUESTION (P1.F0-C, Q6): THE STATEMENT PERIOD. Design §10.8 gives payouts "for example weekly
+#   or monthly" and leaves the period open. Placeholder: the calendar month in the market's time
+#   zone, a per-market setting `payStatementPeriod` (ILLUSTRATIVE). Whether it follows the payout
+#   schedule of P1.F2 is open.
+#
+# AUDIENCES.
+# - PROVIDERS in the provider app, under /api/v1/provider/..., their own earnings only, in the market
+#   named by `X-Market`. Another provider's earning is answered with 404, never 403. Customer and
+#   staff tokens are answered with 403.
+#   OPEN-QUESTION (P1.F0-C, Q7): WHAT A PROVIDER SEES OF A HOLD OR A REVERSAL. Placeholder: only
+#   `onHold` and, for a reversed earning, `reversedAt`; never the staff reason or the record that
+#   holds it (they may hold a customer's complaint). The provider hears of a reversal through the
+#   communications module (Follow-ups).
+# - STAFF in Admin, under /api/v1/admin/..., in the market named by `X-Market` (required: a missing
+#   header is answered with 400), with the permission each operation names (403 without it).
+#   Permissions are limited to a market (Design §9.2). Provider and customer tokens get 403.
+#   OPEN-QUESTION (P1.F0-C, Q5): which roles hold these permissions (identity seeds no roles; Design
+#   §9.2 is illustrative: "Finance: payments, refunds, reconciliation, payouts"). Placeholder: nobody
+#   holds them until identity's roles are seeded. Proposed codes:
+#     ledger.view-earnings              earnings, their holds and reversals, pay statements
+#     ledger.hold-earnings              place and release a staff hold
+#     ledger.reverse-earnings           ask for a reversal (maker)
+#     ledger.approve-earning-reversals  decide a reversal (checker; never one they asked for)
+#   An operation that returns an earning also needs `ledger.view-earnings`.
+#
+# RETRIES. Every change is to an existing earning and sends the earning's `lockVersion` it read; a
+# stale one is a 409 `concurrent-change` (reload and retry), so a repeated request after a lost
+# response is refused rather than applied twice. No operation creates a record without a natural
+# key (one staff hold and one open reversal per earning), so none carries an `Idempotency-Key`
+# (support's and promotions' convention).
+#
+# PROBLEMS. 409: `urn:home-service:problem:earning-state-conflict` (the earning's state, a hold or a
+# reversal does not allow this; retrying does not help) and `urn:home-service:problem:concurrent-change`
+# (shared.yaml ConcurrentChange). 422: booking's InvalidInputProblem, with one code per problem
+# (each operation lists its codes).
+#
+# EVENTS AND AUDIT (Design §8.5, §15.5, §15.8). Every state change is recorded in StatusHistory
+# (record type `ledger.earning`) and posts its ledger transaction in the same database transaction.
+# Staff holds, their release, reversal requests and decisions are appended to the AuditLog with the
+# actor, the earning's ID and reference, and the reason. The ledger publishes
+# `EarningStatusChanged` (earning ID, provider ID, market ID, from, to; no amounts) so the
+# communications module can tell the provider (Follow-ups).
+#
+# IMPLEMENTATION NOTES FOR P1.F1 (not contract, recorded so the contract can be checked against
+# them). The earning stores its pay lines (PayResult), its occurrence and assignment IDs when it is
+# for a visit, and its holds; the ledger never calls fulfilment, assignment or support to build a
+# response (they call the ledger). RELEASE and ADD_TO_PAYOUT gain a guard `not-held` (no hold, no
+# reversal waiting). The release timer is scheduled with `Timers.schedule` in the transaction that
+# records the earning, keyed by the earning's ID, due at `availableAt`. `LedgerService.recordTip`
+# gains the tip share's occurrence ID, so a tip can be shown with its visit's earning.
+#
+# CONFIGURATION (per market; every value ILLUSTRATIVE until the owner sets it):
+#   earningsHoldPeriod   the dispute window; today zero (Q1)
+#   payStatementPeriod   calendar month in the market's time zone (Q6)
+#   withholding          the market's WITHHOLDING tax (markets.yaml `tax`); today a zero rate
+# API limits (not business rules): a page holds at most 100 items, 50 by default.
+#
+# Reused from other modules rather than redeclared: Unauthorized and Forbidden from identity;
+# InvalidInputProblem, LockVersion, Limit and Cursor from booking. PayRuleType mirrors the ledger's
+# own `PayRuleType` (assignment.yaml's JobPayLineType copied it before this contract existed;
+# Follow-ups: refer to this one).
+#
+# Examples use the currency code XTS (ISO 4217's code for testing) with two decimals, obviously fake
+# IDs and ILLUSTRATIVE amounts (Design §5.2): no market, currency or value is decided here. They hold
+# no personal data: records name people only by ID.
+openapi: 3.1.1
+info:
+  title: home-service ledger module
+  version: 0.1.0
+paths:
+  /api/v1/provider/earnings:
+    get:
+      operationId: listMyEarnings
+      x-implementation: planned
+      tags: [ledger]
+      summary: "List the signed-in provider's earnings"
+      description: >-
+        The signed-in provider's earnings in the market, newest work first (by `workCompletedAt`),
+        optionally only those in the given states. `availableAt` is given while an earning is
+        PENDING; `onHold` says it will not move on until the hold ends. Providers only (403 for
+        customer and staff tokens).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/EarningStatusFilter'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of the provider's earnings.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyEarningList'
+              examples:
+                earnings:
+                  $ref: '#/components/examples/MyEarningList'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/provider/earnings/{earningId}:
+    parameters:
+      - $ref: '#/components/parameters/EarningId'
+    get:
+      operationId: getMyEarning
+      x-implementation: planned
+      tags: [ledger]
+      summary: "Get one of the signed-in provider's earnings with its breakdown"
+      description: >-
+        One earning of the signed-in provider: its state, dispute window and breakdown. `lines`
+        add up to `net` exactly (file header, AMOUNTS). `tips` are the provider's tip shares for
+        the same visit, paid with the next payout and never part of `net` (file header, TIPS).
+        Another provider's earning, or one in another market, is answered with 404. Providers only
+        (403 for customer and staff tokens).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The earning.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyEarning'
+              examples:
+                pending:
+                  $ref: '#/components/examples/MyEarningPending'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/provider/earning-balances:
+    get:
+      operationId: getMyEarningBalances
+      x-implementation: planned
+      tags: [ledger]
+      summary: "Get the signed-in provider's balances by earning state"
+      description: >-
+        What the platform owes the signed-in provider in the market, by earning state, one item
+        per currency the provider has earned in, plus tips owed and what has been paid out to date
+        (file header, BALANCES). A provider with no earnings gets an empty list. Never presented as
+        a wallet. Providers only (403 for customer and staff tokens).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The balances.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EarningBalanceList'
+              examples:
+                balances:
+                  $ref: '#/components/examples/EarningBalanceList'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/provider/pay-statements:
+    get:
+      operationId: listMyPayStatements
+      x-implementation: planned
+      tags: [ledger]
+      summary: "List the signed-in provider's pay statements"
+      description: >-
+        The signed-in provider's pay statements in the market, newest period first, with their
+        totals: one per period in which anything was recorded for them (file header, PAY
+        STATEMENTS; the period is Q6's placeholder). The current period is OPEN. Providers only
+        (403 for customer and staff tokens).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of pay statements.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayStatementList'
+              examples:
+                statements:
+                  $ref: '#/components/examples/PayStatementList'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/provider/pay-statements/{periodStart}:
+    parameters:
+      - $ref: '#/components/parameters/PeriodStart'
+    get:
+      operationId: getMyPayStatement
+      x-implementation: planned
+      tags: [ledger]
+      summary: "Get one of the signed-in provider's pay statements"
+      description: >-
+        The signed-in provider's pay statement for the period starting on `periodStart` (a local
+        date in the market's time zone), with every line and its totals (file header, PAY
+        STATEMENTS). A date that does not start a period, or a period with nothing recorded for the
+        provider, is answered with 404. Providers only (403 for customer and staff tokens).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The pay statement.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayStatement'
+              examples:
+                closed:
+                  $ref: '#/components/examples/PayStatement'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/earnings:
+    get:
+      operationId: listAdminEarnings
+      x-implementation: planned
+      tags: [ledger]
+      summary: "List earnings in the market (staff)"
+      description: >-
+        Earnings in the market named by `X-Market` (400 without the header), newest work first,
+        optionally only one provider's, one visit's, those in the given states, or those held or
+        not. Staff: `ledger.view-earnings` in that market.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: '#/components/parameters/ProviderIdFilter'
+        - $ref: '#/components/parameters/OccurrenceIdFilter'
+        - $ref: '#/components/parameters/EarningStatusFilter'
+        - $ref: '#/components/parameters/OnHoldFilter'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of earnings.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminEarningList'
+              examples:
+                earnings:
+                  $ref: '#/components/examples/AdminEarningList'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/earnings/{earningId}:
+    parameters:
+      - $ref: '#/components/parameters/EarningId'
+    get:
+      operationId: getAdminEarning
+      x-implementation: planned
+      tags: [ledger]
+      summary: "Get an earning with its holds and reversal (staff)"
+      description: >-
+        One earning in the market named by `X-Market`: its state, dispute window, breakdown, holds,
+        latest reversal request and `lockVersion` (send it with a change). Staff:
+        `ledger.view-earnings` in that market.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The earning.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminEarning'
+              examples:
+                held:
+                  $ref: '#/components/examples/AdminEarningHeld'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+  /api/v1/admin/earnings/{earningId}/hold:
+    parameters:
+      - $ref: '#/components/parameters/EarningId'
+    post:
+      operationId: holdAdminEarning
+      x-implementation: planned
+      tags: [ledger]
+      summary: "Hold an earning during a dispute (staff)"
+      description: >-
+        Places the earning's staff hold with a reason (file header, HOLDS): a PENDING earning is not
+        released at `availableAt`, and an AVAILABLE one is not put in a payout, until it is
+        released. The state and amounts do not change. An earning IN_PAYOUT, PAID or REVERSED, or
+        one that already has a staff hold, is a 409 `earning-state-conflict` (Q8). Audited. Staff:
+        `ledger.hold-earnings` and `ledger.view-earnings` in the market named by `X-Market`.
+        422 codes: `/reason` `reason_required`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminEarningHoldInput'
+            example:
+              lockVersion: 1
+              reason: The household disputes the hours of this visit; checking with operations.
+      responses:
+        '200':
+          description: The earning with its staff hold.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminEarning'
+              examples:
+                held:
+                  $ref: '#/components/examples/AdminEarningHeld'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/LedgerConflict'
+        '422':
+          $ref: '#/components/responses/LedgerInvalidInput'
+  /api/v1/admin/earnings/{earningId}/hold/release:
+    parameters:
+      - $ref: '#/components/parameters/EarningId'
+    post:
+      operationId: releaseAdminEarningHold
+      x-implementation: planned
+      tags: [ledger]
+      summary: "Release the staff hold on an earning (staff)"
+      description: >-
+        Removes the earning's staff hold. If no other hold or reversal request stops it and
+        `availableAt` has passed, a PENDING earning becomes AVAILABLE in the same transaction;
+        before `availableAt` it is released then, as usual (file header, HOLDS). Holds of other
+        records (RECORD) are not released here. No staff hold is a 409 `earning-state-conflict`.
+        Audited. Staff: `ledger.hold-earnings` and `ledger.view-earnings` in the market named by
+        `X-Market`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminEarningHoldReleaseInput'
+            example:
+              lockVersion: 2
+              note: Hours confirmed with the household.
+      responses:
+        '200':
+          description: The earning without its staff hold.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminEarning'
+              examples:
+                released:
+                  $ref: '#/components/examples/AdminEarningAvailable'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/LedgerConflict'
+        '422':
+          $ref: '#/components/responses/LedgerInvalidInput'
+  /api/v1/admin/earnings/{earningId}/reversal:
+    parameters:
+      - $ref: '#/components/parameters/EarningId'
+    post:
+      operationId: requestAdminEarningReversal
+      x-implementation: planned
+      tags: [ledger]
+      summary: "Ask for an earning to be reversed (maker)"
+      description: >-
+        The maker's request to reverse a PENDING or AVAILABLE earning, with a reason (file header,
+        REVERSAL; Q3: every staff reversal needs a second approver). The earning's state does not
+        change yet, but it is not released or put in a payout while the request waits. The request
+        appears in identity's approval queue as `ledger.reverse-earning`. An earning IN_PAYOUT or
+        PAID (Q4), already REVERSED, or with a request already waiting is a 409
+        `earning-state-conflict`. Audited. Staff: `ledger.reverse-earnings` and
+        `ledger.view-earnings` in the market named by `X-Market`. 422 codes: `/reason`
+        `reason_required`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminEarningReversalInput'
+            example:
+              lockVersion: 2
+              reason: Recorded twice for the same visit; the other earning stands.
+      responses:
+        '200':
+          description: The earning with its waiting reversal request.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminEarning'
+              examples:
+                waiting:
+                  $ref: '#/components/examples/AdminEarningReversalWaiting'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/LedgerConflict'
+        '422':
+          $ref: '#/components/responses/LedgerInvalidInput'
+  /api/v1/admin/earnings/{earningId}/reversal/decision:
+    parameters:
+      - $ref: '#/components/parameters/EarningId'
+    post:
+      operationId: decideAdminEarningReversal
+      x-implementation: planned
+      tags: [ledger]
+      summary: "Approve or reject an earning's reversal (checker)"
+      description: >-
+        The checker's decision on the earning's waiting reversal request (file header, REVERSAL).
+        APPROVE: PENDING|AVAILABLE -reverse-> REVERSED with the maker's reason, the ledger
+        transaction and the audit entry in one transaction. REJECT: the earning stays as it was, and
+        moves on again unless another hold stops it. The checker holds
+        `ledger.approve-earning-reversals` and `ledger.view-earnings` in the market named by
+        `X-Market`, and is not the maker (403 otherwise). The `lockVersion` is the one they
+        reviewed, so a change since is a 409 `concurrent-change`; no request waiting is a 409
+        `earning-state-conflict`. 422 codes: `/note` `note_required` (a rejection needs a note).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminEarningReversalDecisionInput'
+            examples:
+              approve:
+                summary: Approve
+                value:
+                  lockVersion: 3
+                  decision: APPROVE
+              reject:
+                summary: Reject with a note
+                value:
+                  lockVersion: 3
+                  decision: REJECT
+                  note: The two earnings are for different visits.
+      responses:
+        '200':
+          description: The earning after the decision.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminEarning'
+              examples:
+                reversed:
+                  $ref: '#/components/examples/AdminEarningReversed'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/LedgerConflict'
+        '422':
+          $ref: '#/components/responses/LedgerInvalidInput'
+  /api/v1/admin/providers/{providerId}/pay-statements:
+    parameters:
+      - $ref: './provider.yaml#/components/parameters/ProviderId'
+    get:
+      operationId: listAdminProviderPayStatements
+      x-implementation: planned
+      tags: [ledger]
+      summary: "List a provider's pay statements (staff)"
+      description: >-
+        The provider's pay statements in the market named by `X-Market`, newest period first, as
+        the provider sees them (`listMyPayStatements`). A provider with none gets an empty list.
+        Staff: `ledger.view-earnings` in that market.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+        - $ref: './booking.yaml#/components/parameters/Cursor'
+        - $ref: './booking.yaml#/components/parameters/Limit'
+      responses:
+        '200':
+          description: One page of pay statements.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayStatementList'
+              examples:
+                statements:
+                  $ref: '#/components/examples/PayStatementList'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+  /api/v1/admin/providers/{providerId}/pay-statements/{periodStart}:
+    parameters:
+      - $ref: './provider.yaml#/components/parameters/ProviderId'
+      - $ref: '#/components/parameters/PeriodStart'
+    get:
+      operationId: getAdminProviderPayStatement
+      x-implementation: planned
+      tags: [ledger]
+      summary: "Get a provider's pay statement (staff)"
+      description: >-
+        The provider's pay statement for the period starting on `periodStart`, as the provider sees
+        it (`getMyPayStatement`; 404 on the same terms). Staff: `ledger.view-earnings` in the market
+        named by `X-Market`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: './shared.yaml#/components/parameters/CorrelationId'
+        - $ref: './shared.yaml#/components/parameters/Market'
+      responses:
+        '200':
+          description: The pay statement.
+          headers:
+            X-Correlation-Id:
+              $ref: './shared.yaml#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayStatement'
+              examples:
+                closed:
+                  $ref: '#/components/examples/PayStatement'
+        '400':
+          $ref: './shared.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './identity.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './identity.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './shared.yaml#/components/responses/NotFound'
+components:
+  parameters:
+    EarningId:
+      name: earningId
+      in: path
+      required: true
+      description: ID of the earning.
+      schema:
+        type: string
+        format: uuid
+    PeriodStart:
+      name: periodStart
+      in: path
+      required: true
+      description: The first local date of the statement's period, in the market's time zone.
+      schema:
+        type: string
+        format: date
+      example: '2026-11-01'
+    EarningStatusFilter:
+      name: status
+      in: query
+      required: false
+      style: form
+      explode: true
+      description: Only earnings in one of these states.
+      schema:
+        type: array
+        items:
+          $ref: '#/components/schemas/EarningStatus'
+    ProviderIdFilter:
+      name: providerId
+      in: query
+      required: false
+      description: Only this provider's earnings.
+      schema:
+        type: string
+        format: uuid
+    OccurrenceIdFilter:
+      name: occurrenceId
+      in: query
+      required: false
+      description: Only the earnings for this visit (the occurrence's ID).
+      schema:
+        type: string
+        format: uuid
+    OnHoldFilter:
+      name: onHold
+      in: query
+      required: false
+      description: Only earnings that are held (true) or not held (false).
+      schema:
+        type: boolean
+  schemas:
+    EarningStatus:
+      type: string
+      description: >-
+        The earning's state (Design §10.8; file header, EARNING STATES). PENDING: completed work
+        still in its dispute window, or held. AVAILABLE: eligible for payout. IN_PAYOUT: in a payout
+        not confirmed yet. PAID: paid out; final. REVERSED: cancelled before payout; final.
+      enum: [PENDING, AVAILABLE, IN_PAYOUT, PAID, REVERSED]
+    EarningReference:
+      type: object
+      description: >-
+        The record the earning is for (Design §10.8: entries reference the order, visit, placement
+        or payment), as the ledger's LedgerReference: a type `<module>.<record>` and its ID.
+      required: [type, id]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          pattern: '^[a-z][a-z0-9]*([._-][a-z0-9]+)*$'
+          maxLength: 64
+          example: assignment.assignment
+        id:
+          type: string
+          format: uuid
+    PayRuleType:
+      type: string
+      description: >-
+        The pay-book rule type a pay line comes from, as the ledger's PayRuleType names it (Design
+        §10.8, §7.5). HOURLY_RATE, SHIFT_RATE, PER_JOB and COMMISSION_PERCENTAGE are base pay;
+        HOLIDAY_MULTIPLIER the holiday premium; ALLOWANCE an allowance such as transport;
+        LATE_CANCELLATION_SHARE the provider's share when a customer cancels late.
+      enum: [HOURLY_RATE, SHIFT_RATE, PER_JOB, COMMISSION_PERCENTAGE, HOLIDAY_MULTIPLIER, ALLOWANCE, LATE_CANCELLATION_SHARE]
+    EarningLine:
+      type: object
+      description: >-
+        One line of an earning's breakdown (file header, AMOUNTS). PAY: one pay rule's amount, with
+        its `payRuleType` and `ruleId`. WITHHOLDING: the tax withheld, a negative amount. The lines
+        of an earning add up to its `net` exactly. Never a basis or percentage: a provider never
+        sees the customer's price.
+      required: [kind, amount]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [PAY, WITHHOLDING]
+        payRuleType:
+          $ref: '#/components/schemas/PayRuleType'
+        ruleId:
+          type: string
+          description: For PAY, the pay-book rule's ID. Clients show their own text per `payRuleType`.
+          pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
+          maxLength: 64
+        paidMinutes:
+          type: integer
+          minimum: 0
+          description: For HOURLY_RATE, the paid time after the pay book's rounding.
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    EarningTip:
+      type: object
+      description: >-
+        The provider's share of a tip for the same visit (fulfilment.yaml TIPS). Paid with the next
+        payout, in full, and never part of the earning's `net` (file header, TIPS). A refunded tip
+        is not listed.
+      required: [tipShareId, amount, receivedAt]
+      additionalProperties: false
+      properties:
+        tipShareId:
+          type: string
+          format: uuid
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        receivedAt:
+          type: string
+          format: date-time
+          description: When the tip's payment was received and credited to the provider's tips.
+    MyEarningSummary:
+      type: object
+      description: One of the signed-in provider's earnings, in a list.
+      required: [id, reference, status, net, workCompletedAt, onHold, statusChangedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: '#/components/schemas/EarningReference'
+        occurrenceId:
+          type: string
+          format: uuid
+          description: The visit, when the earning is for one.
+        assignmentId:
+          type: string
+          format: uuid
+          description: The provider's assignment to the visit, when the earning is for one.
+        status:
+          $ref: '#/components/schemas/EarningStatus'
+        net:
+          description: What the provider is owed for it, after withholding.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        workCompletedAt:
+          type: string
+          format: date-time
+          description: When the work was completed; the dispute window starts here.
+        availableAt:
+          type: string
+          format: date-time
+          description: >-
+            Only while PENDING: when the dispute window ends. A held earning stays PENDING after it
+            until the hold ends.
+        onHold:
+          type: boolean
+          description: Whether a hold or a reversal request stops it from moving on (file header, HOLDS).
+        statusChangedAt:
+          type: string
+          format: date-time
+    MyEarningList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyEarningSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    MyEarning:
+      type: object
+      description: >-
+        One of the signed-in provider's earnings with its breakdown. `lines` add up to `net`;
+        `gross - withheld = net`.
+      required: [id, reference, status, gross, withheld, net, lines, tips, workCompletedAt, onHold, statusChangedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        reference:
+          $ref: '#/components/schemas/EarningReference'
+        occurrenceId:
+          type: string
+          format: uuid
+        assignmentId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/EarningStatus'
+        gross:
+          description: The pay book's result, before withholding.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        withheld:
+          description: The tax withheld from it (zero when nothing is withheld).
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        net:
+          description: What the provider is owed for it.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        lines:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/EarningLine'
+        tips:
+          type: array
+          description: The provider's tip shares for the same visit, not part of `net`.
+          items:
+            $ref: '#/components/schemas/EarningTip'
+        workCompletedAt:
+          type: string
+          format: date-time
+        availableAt:
+          type: string
+          format: date-time
+          description: Only while PENDING, as in MyEarningSummary.
+        onHold:
+          type: boolean
+        reversedAt:
+          type: string
+          format: date-time
+          description: Only for a REVERSED earning. The staff reason is not shown (Q7).
+        statusChangedAt:
+          type: string
+          format: date-time
+    EarningBalance:
+      type: object
+      description: >-
+        What the platform owes the provider in one currency, by earning state (file header,
+        BALANCES). Never a wallet.
+      required: [currency, pending, available, inPayout, tips, paid]
+      additionalProperties: false
+      properties:
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          description: ISO 4217 code of every amount in the item.
+        pending:
+          description: Net of the PENDING earnings, held ones included.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        available:
+          description: Net of the AVAILABLE earnings.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        inPayout:
+          description: Net of the earnings IN_PAYOUT.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        tips:
+          description: Tips received and not yet paid out, paid with the next payout.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        paid:
+          description: Everything paid out to the provider to date.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    EarningBalanceList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/EarningBalance'
+    PayStatementStatus:
+      type: string
+      description: >-
+        OPEN: the period has not ended, and lines may still be added. CLOSED: the period has ended,
+        and the statement never changes.
+      enum: [OPEN, CLOSED]
+    PayStatementTotals:
+      type: object
+      description: >-
+        The statement's totals, in its currency. `net = gross - withheld + reversed + tips`, and it
+        is the sum of every line's `amount`.
+      required: [gross, withheld, reversed, tips, net]
+      additionalProperties: false
+      properties:
+        gross:
+          description: The gross pay of the earnings recorded in the period.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        withheld:
+          description: The tax withheld from those earnings (a positive amount, deducted).
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        reversed:
+          description: The net of the earnings reversed in the period (zero or negative).
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        tips:
+          description: Tips received in the period, less tips refunded in it.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        net:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+    PayStatementSummary:
+      type: object
+      description: One pay statement's period and totals.
+      required: [periodStart, periodEnd, status, currency, totals]
+      additionalProperties: false
+      properties:
+        periodStart:
+          type: string
+          format: date
+          description: The first local date of the period, in the market's time zone.
+        periodEnd:
+          type: string
+          format: date
+          description: The last local date of the period, inclusive.
+        status:
+          $ref: '#/components/schemas/PayStatementStatus'
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          description: The market's currency, of every amount on the statement.
+        totals:
+          $ref: '#/components/schemas/PayStatementTotals'
+    PayStatementList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PayStatementSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    PayStatementLine:
+      type: object
+      description: >-
+        One change to what the provider is owed, recorded in the period (file header, PAY
+        STATEMENTS). EARNING: an earning recorded, with its breakdown; `amount` is its net.
+        EARNING_REVERSED: an earning reversed, possibly from an earlier period; `amount` is minus
+        its net. TIP: a tip share received; TIP_REFUNDED: a tip share refunded before payout, a
+        negative amount.
+      required: [kind, recordedAt, amount]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [EARNING, EARNING_REVERSED, TIP, TIP_REFUNDED]
+        recordedAt:
+          type: string
+          format: date-time
+          description: When the ledger recorded it; this decides its period.
+        amount:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        earningId:
+          type: string
+          format: uuid
+          description: For EARNING and EARNING_REVERSED.
+        reference:
+          $ref: '#/components/schemas/EarningReference'
+        occurrenceId:
+          type: string
+          format: uuid
+          description: The visit, when the line is for one.
+        workCompletedAt:
+          type: string
+          format: date-time
+          description: For EARNING and EARNING_REVERSED.
+        lines:
+          type: array
+          description: For EARNING, its breakdown (MyEarning `lines`).
+          items:
+            $ref: '#/components/schemas/EarningLine'
+        gross:
+          description: For EARNING, its gross pay.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        withheld:
+          description: For EARNING, the tax withheld; for EARNING_REVERSED, minus the tax handed back.
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        tipShareId:
+          type: string
+          format: uuid
+          description: For TIP and TIP_REFUNDED.
+    PayStatement:
+      type: object
+      description: A pay statement with every line, in the order recorded, and its totals.
+      required: [periodStart, periodEnd, status, currency, totals, lines]
+      additionalProperties: false
+      properties:
+        periodStart:
+          type: string
+          format: date
+        periodEnd:
+          type: string
+          format: date
+        status:
+          $ref: '#/components/schemas/PayStatementStatus'
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        totals:
+          $ref: '#/components/schemas/PayStatementTotals'
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/PayStatementLine'
+    AdminEarningSummary:
+      type: object
+      description: An earning in a staff list.
+      required: [id, providerId, reference, status, gross, withheld, net, workCompletedAt, availableAt, onHold, reversalWaiting, statusChangedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        reference:
+          $ref: '#/components/schemas/EarningReference'
+        occurrenceId:
+          type: string
+          format: uuid
+        assignmentId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/EarningStatus'
+        gross:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        withheld:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        net:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        workCompletedAt:
+          type: string
+          format: date-time
+        availableAt:
+          type: string
+          format: date-time
+          description: When the dispute window ends (or ended).
+        onHold:
+          type: boolean
+          description: Whether any hold stops it (staff or RECORD).
+        reversalWaiting:
+          type: boolean
+          description: Whether a reversal request waits for a checker.
+        statusChangedAt:
+          type: string
+          format: date-time
+    AdminEarningList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminEarningSummary'
+        nextCursor:
+          type: string
+          description: Pass it as `cursor` for the next page. Absent on the last page.
+    AdminEarningHold:
+      type: object
+      description: >-
+        A hold on the earning (file header, HOLDS). STAFF: the staff hold, with its reason and the
+        staff member who placed it. RECORD: held by another module's record, named by `reference`
+        (for example `support.guarantee-claim`); it ends with that record.
+      required: [kind, placedAt]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [STAFF, RECORD]
+        reference:
+          $ref: '#/components/schemas/EarningReference'
+        reason:
+          type: string
+          description: For STAFF, the reason given. Staff-facing only; never shown to the provider.
+        placedBy:
+          type: string
+          format: uuid
+          description: For STAFF, the staff user who placed it.
+        placedAt:
+          type: string
+          format: date-time
+    AdminEarningReversal:
+      type: object
+      description: >-
+        The earning's latest reversal request (file header, REVERSAL). PENDING_APPROVAL: waiting
+        for a checker; APPROVED: the earning is REVERSED; REJECTED: the earning was left as it was.
+      required: [status, reason, requestedBy, requestedAt]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [PENDING_APPROVAL, APPROVED, REJECTED]
+        reason:
+          type: string
+          description: The maker's reason, kept in the status history and on the ledger transaction.
+        requestedBy:
+          type: string
+          format: uuid
+        requestedAt:
+          type: string
+          format: date-time
+        approvalId:
+          type: string
+          format: uuid
+          description: The request's entry in identity's approval queue.
+        decidedBy:
+          type: string
+          format: uuid
+        decidedAt:
+          type: string
+          format: date-time
+        note:
+          type: string
+          description: The checker's note, if any.
+    AdminEarning:
+      type: object
+      description: >-
+        An earning as staff see it: the provider's view (MyEarning) plus the provider, the pay-rule
+        version, its holds, its latest reversal request and `lockVersion`.
+      required: [id, providerId, reference, status, gross, withheld, net, lines, tips, workCompletedAt, availableAt, holds, lockVersion, createdAt, statusChangedAt]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        providerId:
+          type: string
+          format: uuid
+        reference:
+          $ref: '#/components/schemas/EarningReference'
+        occurrenceId:
+          type: string
+          format: uuid
+        assignmentId:
+          type: string
+          format: uuid
+        payRuleVersion:
+          type: string
+          description: The pay-rule version it was calculated with (Design §10.8), if known.
+        status:
+          $ref: '#/components/schemas/EarningStatus'
+        gross:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        withheld:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        net:
+          $ref: './shared.yaml#/components/schemas/MoneyAmount'
+        lines:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/EarningLine'
+        tips:
+          type: array
+          items:
+            $ref: '#/components/schemas/EarningTip'
+        workCompletedAt:
+          type: string
+          format: date-time
+        availableAt:
+          type: string
+          format: date-time
+        holds:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminEarningHold'
+        reversal:
+          $ref: '#/components/schemas/AdminEarningReversal'
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        createdAt:
+          type: string
+          format: date-time
+        statusChangedAt:
+          type: string
+          format: date-time
+    AdminEarningHoldInput:
+      type: object
+      required: [lockVersion, reason]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: >-
+            Why the earning is held, for staff. Never contact, health or payment details: name
+            records by their reference.
+    AdminEarningHoldReleaseInput:
+      type: object
+      required: [lockVersion]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        note:
+          type: string
+          maxLength: 500
+          description: Optional, for the audit log. Never contact, health or payment details.
+    AdminEarningReversalInput:
+      type: object
+      required: [lockVersion, reason]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: >-
+            Why the earning should be reversed, for staff and the audit log. Never contact, health
+            or payment details.
+    AdminEarningReversalDecisionInput:
+      type: object
+      required: [lockVersion, decision]
+      additionalProperties: false
+      properties:
+        lockVersion:
+          $ref: './booking.yaml#/components/schemas/LockVersion'
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        note:
+          type: string
+          maxLength: 500
+          description: Required to REJECT. Never contact, health or payment details.
+  responses:
+    LedgerConflict:
+      description: >-
+        409, with one of these problem types (file header, PROBLEMS):
+        `urn:home-service:problem:earning-state-conflict` (retrying does not help),
+        `urn:home-service:problem:concurrent-change` (reload and retry).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './shared.yaml#/components/schemas/Problem'
+          examples:
+            stateConflict:
+              summary: The earning's state, a hold or a reversal does not allow this
+              value:
+                type: urn:home-service:problem:earning-state-conflict
+                title: State conflict
+                status: 409
+                detail: This earning is in a payout and cannot be held or reversed now.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+            concurrentChange:
+              $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
+    LedgerInvalidInput:
+      description: >-
+        422: well-formed but not acceptable (booking's InvalidInputProblem, with a pointer and a
+        code per problem; each operation lists its codes).
+      headers:
+        X-Correlation-Id:
+          $ref: './shared.yaml#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
+          examples:
+            reasonRequired:
+              summary: No reason given
+              value:
+                title: Unprocessable Content
+                status: 422
+                detail: A reason is required.
+                correlationId: 0b7c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e
+                errors:
+                  - pointer: /reason
+                    code: reason_required
+  examples:
+    MyEarningList:
+      summary: A pending earning still in its window, and one available (illustrative amounts)
+      value:
+        items:
+          - id: 0194a1b2-0000-7c00-8d00-000000000e01
+            reference:
+              type: assignment.assignment
+              id: 0194a1b2-0000-7c00-8d00-000000000a01
+            occurrenceId: 0194a1b2-0000-7c00-8d00-000000000c01
+            assignmentId: 0194a1b2-0000-7c00-8d00-000000000a01
+            status: PENDING
+            net:
+              amount: '290.00'
+              currency: XTS
+            workCompletedAt: '2026-12-30T12:05:00Z'
+            availableAt: '2027-01-02T12:05:00Z'
+            onHold: false
+            statusChangedAt: '2026-12-30T12:05:01Z'
+          - id: 0194a1b2-0000-7c00-8d00-000000000e02
+            reference:
+              type: assignment.assignment
+              id: 0194a1b2-0000-7c00-8d00-000000000a02
+            occurrenceId: 0194a1b2-0000-7c00-8d00-000000000c02
+            assignmentId: 0194a1b2-0000-7c00-8d00-000000000a02
+            status: AVAILABLE
+            net:
+              amount: '240.00'
+              currency: XTS
+            workCompletedAt: '2026-12-20T11:00:00Z'
+            onHold: false
+            statusChangedAt: '2026-12-23T11:00:02Z'
+        nextCursor: eyJhZnRlciI6IjAxOTRhMWIyIn0
+    MyEarningPending:
+      summary: A pending earning with its pay lines and a tip for the same visit (illustrative)
+      value:
+        id: 0194a1b2-0000-7c00-8d00-000000000e01
+        reference:
+          type: assignment.assignment
+          id: 0194a1b2-0000-7c00-8d00-000000000a01
+        occurrenceId: 0194a1b2-0000-7c00-8d00-000000000c01
+        assignmentId: 0194a1b2-0000-7c00-8d00-000000000a01
+        status: PENDING
+        gross:
+          amount: '290.00'
+          currency: XTS
+        withheld:
+          amount: '0.00'
+          currency: XTS
+        net:
+          amount: '290.00'
+          currency: XTS
+        lines:
+          - kind: PAY
+            payRuleType: HOURLY_RATE
+            ruleId: standard-hourly
+            paidMinutes: 240
+            amount:
+              amount: '250.00'
+              currency: XTS
+          - kind: PAY
+            payRuleType: ALLOWANCE
+            ruleId: transport
+            amount:
+              amount: '40.00'
+              currency: XTS
+        tips:
+          - tipShareId: 0194a1b2-0000-7c00-8d00-000000000f01
+            amount:
+              amount: '100.00'
+              currency: XTS
+            receivedAt: '2026-12-30T15:20:00Z'
+        workCompletedAt: '2026-12-30T12:05:00Z'
+        availableAt: '2027-01-02T12:05:00Z'
+        onHold: false
+        statusChangedAt: '2026-12-30T12:05:01Z'
+    EarningBalanceList:
+      summary: Balances in one currency (illustrative amounts)
+      value:
+        items:
+          - currency: XTS
+            pending:
+              amount: '290.00'
+              currency: XTS
+            available:
+              amount: '240.00'
+              currency: XTS
+            inPayout:
+              amount: '0.00'
+              currency: XTS
+            tips:
+              amount: '100.00'
+              currency: XTS
+            paid:
+              amount: '1830.00'
+              currency: XTS
+    PayStatementList:
+      summary: The open current period and a closed one (illustrative amounts)
+      value:
+        items:
+          - periodStart: '2026-12-01'
+            periodEnd: '2026-12-31'
+            status: OPEN
+            currency: XTS
+            totals:
+              gross:
+                amount: '530.00'
+                currency: XTS
+              withheld:
+                amount: '0.00'
+                currency: XTS
+              reversed:
+                amount: '0.00'
+                currency: XTS
+              tips:
+                amount: '100.00'
+                currency: XTS
+              net:
+                amount: '630.00'
+                currency: XTS
+          - periodStart: '2026-11-01'
+            periodEnd: '2026-11-30'
+            status: CLOSED
+            currency: XTS
+            totals:
+              gross:
+                amount: '500.00'
+                currency: XTS
+              withheld:
+                amount: '10.00'
+                currency: XTS
+              reversed:
+                amount: '-240.00'
+                currency: XTS
+              tips:
+                amount: '50.00'
+                currency: XTS
+              net:
+                amount: '300.00'
+                currency: XTS
+    PayStatement:
+      summary: A closed period with two earnings, a reversal and a tip (illustrative amounts)
+      value:
+        periodStart: '2026-11-01'
+        periodEnd: '2026-11-30'
+        status: CLOSED
+        currency: XTS
+        totals:
+          gross:
+            amount: '500.00'
+            currency: XTS
+          withheld:
+            amount: '10.00'
+            currency: XTS
+          reversed:
+            amount: '-240.00'
+            currency: XTS
+          tips:
+            amount: '50.00'
+            currency: XTS
+          net:
+            amount: '300.00'
+            currency: XTS
+        lines:
+          - kind: EARNING
+            recordedAt: '2026-11-10T12:00:01Z'
+            amount:
+              amount: '240.00'
+              currency: XTS
+            earningId: 0194a1b2-0000-7c00-8d00-000000000e11
+            reference:
+              type: assignment.assignment
+              id: 0194a1b2-0000-7c00-8d00-000000000a11
+            occurrenceId: 0194a1b2-0000-7c00-8d00-000000000c11
+            workCompletedAt: '2026-11-10T12:00:00Z'
+            lines:
+              - kind: PAY
+                payRuleType: PER_JOB
+                ruleId: standard-job
+                amount:
+                  amount: '250.00'
+                  currency: XTS
+              - kind: WITHHOLDING
+                amount:
+                  amount: '-10.00'
+                  currency: XTS
+            gross:
+              amount: '250.00'
+              currency: XTS
+            withheld:
+              amount: '10.00'
+              currency: XTS
+          - kind: TIP
+            recordedAt: '2026-11-10T16:30:00Z'
+            amount:
+              amount: '50.00'
+              currency: XTS
+            occurrenceId: 0194a1b2-0000-7c00-8d00-000000000c11
+            tipShareId: 0194a1b2-0000-7c00-8d00-000000000f11
+          - kind: EARNING
+            recordedAt: '2026-11-17T12:00:01Z'
+            amount:
+              amount: '250.00'
+              currency: XTS
+            earningId: 0194a1b2-0000-7c00-8d00-000000000e12
+            reference:
+              type: assignment.assignment
+              id: 0194a1b2-0000-7c00-8d00-000000000a12
+            occurrenceId: 0194a1b2-0000-7c00-8d00-000000000c12
+            workCompletedAt: '2026-11-17T12:00:00Z'
+            lines:
+              - kind: PAY
+                payRuleType: PER_JOB
+                ruleId: standard-job
+                amount:
+                  amount: '250.00'
+                  currency: XTS
+            gross:
+              amount: '250.00'
+              currency: XTS
+            withheld:
+              amount: '0.00'
+              currency: XTS
+          - kind: EARNING_REVERSED
+            recordedAt: '2026-11-20T09:00:00Z'
+            amount:
+              amount: '-240.00'
+              currency: XTS
+            earningId: 0194a1b2-0000-7c00-8d00-000000000e11
+            reference:
+              type: assignment.assignment
+              id: 0194a1b2-0000-7c00-8d00-000000000a11
+            occurrenceId: 0194a1b2-0000-7c00-8d00-000000000c11
+            workCompletedAt: '2026-11-10T12:00:00Z'
+            withheld:
+              amount: '-10.00'
+              currency: XTS
+    AdminEarningList:
+      summary: One held earning (illustrative amounts)
+      value:
+        items:
+          - id: 0194a1b2-0000-7c00-8d00-000000000e01
+            providerId: 0194a1b2-0000-7c00-8d00-000000000b01
+            reference:
+              type: assignment.assignment
+              id: 0194a1b2-0000-7c00-8d00-000000000a01
+            occurrenceId: 0194a1b2-0000-7c00-8d00-000000000c01
+            assignmentId: 0194a1b2-0000-7c00-8d00-000000000a01
+            status: PENDING
+            gross:
+              amount: '290.00'
+              currency: XTS
+            withheld:
+              amount: '0.00'
+              currency: XTS
+            net:
+              amount: '290.00'
+              currency: XTS
+            workCompletedAt: '2026-12-30T12:05:00Z'
+            availableAt: '2027-01-02T12:05:00Z'
+            onHold: true
+            reversalWaiting: false
+            statusChangedAt: '2026-12-30T12:05:01Z'
+    AdminEarningHeld:
+      summary: A pending earning with a staff hold (illustrative amounts)
+      value:
+        id: 0194a1b2-0000-7c00-8d00-000000000e01
+        providerId: 0194a1b2-0000-7c00-8d00-000000000b01
+        reference:
+          type: assignment.assignment
+          id: 0194a1b2-0000-7c00-8d00-000000000a01
+        occurrenceId: 0194a1b2-0000-7c00-8d00-000000000c01
+        assignmentId: 0194a1b2-0000-7c00-8d00-000000000a01
+        payRuleVersion: 0194a1b2-0000-7c00-8d00-000000000d01
+        status: PENDING
+        gross:
+          amount: '290.00'
+          currency: XTS
+        withheld:
+          amount: '0.00'
+          currency: XTS
+        net:
+          amount: '290.00'
+          currency: XTS
+        lines:
+          - kind: PAY
+            payRuleType: HOURLY_RATE
+            ruleId: standard-hourly
+            paidMinutes: 240
+            amount:
+              amount: '250.00'
+              currency: XTS
+          - kind: PAY
+            payRuleType: ALLOWANCE
+            ruleId: transport
+            amount:
+              amount: '40.00'
+              currency: XTS
+        tips: []
+        workCompletedAt: '2026-12-30T12:05:00Z'
+        availableAt: '2027-01-02T12:05:00Z'
+        holds:
+          - kind: STAFF
+            reason: The household disputes the hours of this visit; checking with operations.
+            placedBy: 0194a1b2-0000-7c00-8d00-000000000501
+            placedAt: '2026-12-31T09:00:00Z'
+        lockVersion: 2
+        createdAt: '2026-12-30T12:05:01Z'
+        statusChangedAt: '2026-12-30T12:05:01Z'
+    AdminEarningAvailable:
+      summary: The hold released after the window ended, so the earning is available (illustrative)
+      value:
+        id: 0194a1b2-0000-7c00-8d00-000000000e01
+        providerId: 0194a1b2-0000-7c00-8d00-000000000b01
+        reference:
+          type: assignment.assignment
+          id: 0194a1b2-0000-7c00-8d00-000000000a01
+        occurrenceId: 0194a1b2-0000-7c00-8d00-000000000c01
+        assignmentId: 0194a1b2-0000-7c00-8d00-000000000a01
+        payRuleVersion: 0194a1b2-0000-7c00-8d00-000000000d01
+        status: AVAILABLE
+        gross:
+          amount: '290.00'
+          currency: XTS
+        withheld:
+          amount: '0.00'
+          currency: XTS
+        net:
+          amount: '290.00'
+          currency: XTS
+        lines:
+          - kind: PAY
+            payRuleType: HOURLY_RATE
+            ruleId: standard-hourly
+            paidMinutes: 240
+            amount:
+              amount: '250.00'
+              currency: XTS
+          - kind: PAY
+            payRuleType: ALLOWANCE
+            ruleId: transport
+            amount:
+              amount: '40.00'
+              currency: XTS
+        tips: []
+        workCompletedAt: '2026-12-30T12:05:00Z'
+        availableAt: '2027-01-02T12:05:00Z'
+        holds: []
+        lockVersion: 4
+        createdAt: '2026-12-30T12:05:01Z'
+        statusChangedAt: '2027-01-03T10:00:00Z'
+    AdminEarningReversalWaiting:
+      summary: An available earning whose reversal waits for a checker (illustrative amounts)
+      value:
+        id: 0194a1b2-0000-7c00-8d00-000000000e02
+        providerId: 0194a1b2-0000-7c00-8d00-000000000b01
+        reference:
+          type: assignment.assignment
+          id: 0194a1b2-0000-7c00-8d00-000000000a02
+        occurrenceId: 0194a1b2-0000-7c00-8d00-000000000c02
+        assignmentId: 0194a1b2-0000-7c00-8d00-000000000a02
+        payRuleVersion: 0194a1b2-0000-7c00-8d00-000000000d01
+        status: AVAILABLE
+        gross:
+          amount: '240.00'
+          currency: XTS
+        withheld:
+          amount: '0.00'
+          currency: XTS
+        net:
+          amount: '240.00'
+          currency: XTS
+        lines:
+          - kind: PAY
+            payRuleType: PER_JOB
+            ruleId: standard-job
+            amount:
+              amount: '240.00'
+              currency: XTS
+        tips: []
+        workCompletedAt: '2026-12-20T11:00:00Z'
+        availableAt: '2026-12-23T11:00:00Z'
+        holds: []
+        reversal:
+          status: PENDING_APPROVAL
+          reason: Recorded twice for the same visit; the other earning stands.
+          requestedBy: 0194a1b2-0000-7c00-8d00-000000000502
+          requestedAt: '2026-12-31T10:00:00Z'
+          approvalId: 0194a1b2-0000-7c00-8d00-000000000901
+        lockVersion: 3
+        createdAt: '2026-12-20T11:00:01Z'
+        statusChangedAt: '2026-12-23T11:00:02Z'
+    AdminEarningReversed:
+      summary: The reversal approved by a second staff member (illustrative amounts)
+      value:
+        id: 0194a1b2-0000-7c00-8d00-000000000e02
+        providerId: 0194a1b2-0000-7c00-8d00-000000000b01
+        reference:
+          type: assignment.assignment
+          id: 0194a1b2-0000-7c00-8d00-000000000a02
+        occurrenceId: 0194a1b2-0000-7c00-8d00-000000000c02
+        assignmentId: 0194a1b2-0000-7c00-8d00-000000000a02
+        payRuleVersion: 0194a1b2-0000-7c00-8d00-000000000d01
+        status: REVERSED
+        gross:
+          amount: '240.00'
+          currency: XTS
+        withheld:
+          amount: '0.00'
+          currency: XTS
+        net:
+          amount: '240.00'
+          currency: XTS
+        lines:
+          - kind: PAY
+            payRuleType: PER_JOB
+            ruleId: standard-job
+            amount:
+              amount: '240.00'
+              currency: XTS
+        tips: []
+        workCompletedAt: '2026-12-20T11:00:00Z'
+        availableAt: '2026-12-23T11:00:00Z'
+        holds: []
+        reversal:
+          status: APPROVED
+          reason: Recorded twice for the same visit; the other earning stands.
+          requestedBy: 0194a1b2-0000-7c00-8d00-000000000502
+          requestedAt: '2026-12-31T10:00:00Z'
+          approvalId: 0194a1b2-0000-7c00-8d00-000000000901
+          decidedBy: 0194a1b2-0000-7c00-8d00-000000000503
+          decidedAt: '2026-12-31T11:00:00Z'
+        lockVersion: 4
+        createdAt: '2026-12-20T11:00:01Z'
+        statusChangedAt: '2026-12-31T11:00:00Z'

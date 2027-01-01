@@ -9997,6 +9997,299 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/provider/earnings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in provider's earnings
+         * @description The signed-in provider's earnings in the market, newest work first (by `workCompletedAt`), optionally only those in the given states. `availableAt` is given while an earning is PENDING; `onHold` says it will not move on until the hold ends. Providers only (403 for customer and staff tokens).
+         */
+        get: operations["listMyEarnings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/earnings/{earningId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the earning. */
+                earningId: components["parameters"]["EarningId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one of the signed-in provider's earnings with its breakdown
+         * @description One earning of the signed-in provider: its state, dispute window and breakdown. `lines` add up to `net` exactly (file header, AMOUNTS). `tips` are the provider's tip shares for the same visit, paid with the next payout and never part of `net` (file header, TIPS). Another provider's earning, or one in another market, is answered with 404. Providers only (403 for customer and staff tokens).
+         */
+        get: operations["getMyEarning"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/earning-balances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the signed-in provider's balances by earning state
+         * @description What the platform owes the signed-in provider in the market, by earning state, one item per currency the provider has earned in, plus tips owed and what has been paid out to date (file header, BALANCES). A provider with no earnings gets an empty list. Never presented as a wallet. Providers only (403 for customer and staff tokens).
+         */
+        get: operations["getMyEarningBalances"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/pay-statements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in provider's pay statements
+         * @description The signed-in provider's pay statements in the market, newest period first, with their totals: one per period in which anything was recorded for them (file header, PAY STATEMENTS; the period is Q6's placeholder). The current period is OPEN. Providers only (403 for customer and staff tokens).
+         */
+        get: operations["listMyPayStatements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/provider/pay-statements/{periodStart}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The first local date of the statement's period, in the market's time zone.
+                 * @example 2026-11-01
+                 */
+                periodStart: components["parameters"]["PeriodStart"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one of the signed-in provider's pay statements
+         * @description The signed-in provider's pay statement for the period starting on `periodStart` (a local date in the market's time zone), with every line and its totals (file header, PAY STATEMENTS). A date that does not start a period, or a period with nothing recorded for the provider, is answered with 404. Providers only (403 for customer and staff tokens).
+         */
+        get: operations["getMyPayStatement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/earnings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List earnings in the market (staff)
+         * @description Earnings in the market named by `X-Market` (400 without the header), newest work first, optionally only one provider's, one visit's, those in the given states, or those held or not. Staff: `ledger.view-earnings` in that market.
+         */
+        get: operations["listAdminEarnings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/earnings/{earningId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the earning. */
+                earningId: components["parameters"]["EarningId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get an earning with its holds and reversal (staff)
+         * @description One earning in the market named by `X-Market`: its state, dispute window, breakdown, holds, latest reversal request and `lockVersion` (send it with a change). Staff: `ledger.view-earnings` in that market.
+         */
+        get: operations["getAdminEarning"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/earnings/{earningId}/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the earning. */
+                earningId: components["parameters"]["EarningId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hold an earning during a dispute (staff)
+         * @description Places the earning's staff hold with a reason (file header, HOLDS): a PENDING earning is not released at `availableAt`, and an AVAILABLE one is not put in a payout, until it is released. The state and amounts do not change. An earning IN_PAYOUT, PAID or REVERSED, or one that already has a staff hold, is a 409 `earning-state-conflict` (Q8). Audited. Staff: `ledger.hold-earnings` and `ledger.view-earnings` in the market named by `X-Market`. 422 codes: `/reason` `reason_required`.
+         */
+        post: operations["holdAdminEarning"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/earnings/{earningId}/hold/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the earning. */
+                earningId: components["parameters"]["EarningId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Release the staff hold on an earning (staff)
+         * @description Removes the earning's staff hold. If no other hold or reversal request stops it and `availableAt` has passed, a PENDING earning becomes AVAILABLE in the same transaction; before `availableAt` it is released then, as usual (file header, HOLDS). Holds of other records (RECORD) are not released here. No staff hold is a 409 `earning-state-conflict`. Audited. Staff: `ledger.hold-earnings` and `ledger.view-earnings` in the market named by `X-Market`.
+         */
+        post: operations["releaseAdminEarningHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/earnings/{earningId}/reversal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the earning. */
+                earningId: components["parameters"]["EarningId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for an earning to be reversed (maker)
+         * @description The maker's request to reverse a PENDING or AVAILABLE earning, with a reason (file header, REVERSAL; Q3: every staff reversal needs a second approver). The earning's state does not change yet, but it is not released or put in a payout while the request waits. The request appears in identity's approval queue as `ledger.reverse-earning`. An earning IN_PAYOUT or PAID (Q4), already REVERSED, or with a request already waiting is a 409 `earning-state-conflict`. Audited. Staff: `ledger.reverse-earnings` and `ledger.view-earnings` in the market named by `X-Market`. 422 codes: `/reason` `reason_required`.
+         */
+        post: operations["requestAdminEarningReversal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/earnings/{earningId}/reversal/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the earning. */
+                earningId: components["parameters"]["EarningId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or reject an earning's reversal (checker)
+         * @description The checker's decision on the earning's waiting reversal request (file header, REVERSAL). APPROVE: PENDING|AVAILABLE -reverse-> REVERSED with the maker's reason, the ledger transaction and the audit entry in one transaction. REJECT: the earning stays as it was, and moves on again unless another hold stops it. The checker holds `ledger.approve-earning-reversals` and `ledger.view-earnings` in the market named by `X-Market`, and is not the maker (403 otherwise). The `lockVersion` is the one they reviewed, so a change since is a 409 `concurrent-change`; no request waiting is a 409 `earning-state-conflict`. 422 codes: `/note` `note_required` (a rejection needs a note).
+         */
+        post: operations["decideAdminEarningReversal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/pay-statements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a provider's pay statements (staff)
+         * @description The provider's pay statements in the market named by `X-Market`, newest period first, as the provider sees them (`listMyPayStatements`). A provider with none gets an empty list. Staff: `ledger.view-earnings` in that market.
+         */
+        get: operations["listAdminProviderPayStatements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/providers/{providerId}/pay-statements/{periodStart}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+                /**
+                 * @description The first local date of the statement's period, in the market's time zone.
+                 * @example 2026-11-01
+                 */
+                periodStart: components["parameters"]["PeriodStart"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a provider's pay statement (staff)
+         * @description The provider's pay statement for the period starting on `periodStart`, as the provider sees it (`getMyPayStatement`; 404 on the same terms). Staff: `ledger.view-earnings` in the market named by `X-Market`.
+         */
+        get: operations["getAdminProviderPayStatement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -21530,6 +21823,348 @@ export interface components {
         };
         /** @description The owner's decision, by `decision`: an APPROVE carries `reviewedFingerprint`, a REJECT carries `reason` (400 otherwise). */
         AdminGoLiveDecision: components["schemas"]["AdminGoLiveApproval"] | components["schemas"]["AdminGoLiveRejection"];
+        /**
+         * @description The earning's state (Design §10.8; file header, EARNING STATES). PENDING: completed work still in its dispute window, or held. AVAILABLE: eligible for payout. IN_PAYOUT: in a payout not confirmed yet. PAID: paid out; final. REVERSED: cancelled before payout; final.
+         * @enum {string}
+         */
+        EarningStatus: "PENDING" | "AVAILABLE" | "IN_PAYOUT" | "PAID" | "REVERSED";
+        /** @description The record the earning is for (Design §10.8: entries reference the order, visit, placement or payment), as the ledger's LedgerReference: a type `<module>.<record>` and its ID. */
+        EarningReference: {
+            /** @example assignment.assignment */
+            type: string;
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description One of the signed-in provider's earnings, in a list. */
+        MyEarningSummary: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["EarningReference"];
+            /**
+             * Format: uuid
+             * @description The visit, when the earning is for one.
+             */
+            occurrenceId?: string;
+            /**
+             * Format: uuid
+             * @description The provider's assignment to the visit, when the earning is for one.
+             */
+            assignmentId?: string;
+            status: components["schemas"]["EarningStatus"];
+            /** @description What the provider is owed for it, after withholding. */
+            net: components["schemas"]["MoneyAmount"];
+            /**
+             * Format: date-time
+             * @description When the work was completed; the dispute window starts here.
+             */
+            workCompletedAt: string;
+            /**
+             * Format: date-time
+             * @description Only while PENDING: when the dispute window ends. A held earning stays PENDING after it until the hold ends.
+             */
+            availableAt?: string;
+            /** @description Whether a hold or a reversal request stops it from moving on (file header, HOLDS). */
+            onHold: boolean;
+            /** Format: date-time */
+            statusChangedAt: string;
+        };
+        MyEarningList: {
+            items: components["schemas"]["MyEarningSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /**
+         * @description The pay-book rule type a pay line comes from, as the ledger's PayRuleType names it (Design §10.8, §7.5). HOURLY_RATE, SHIFT_RATE, PER_JOB and COMMISSION_PERCENTAGE are base pay; HOLIDAY_MULTIPLIER the holiday premium; ALLOWANCE an allowance such as transport; LATE_CANCELLATION_SHARE the provider's share when a customer cancels late.
+         * @enum {string}
+         */
+        PayRuleType: "HOURLY_RATE" | "SHIFT_RATE" | "PER_JOB" | "COMMISSION_PERCENTAGE" | "HOLIDAY_MULTIPLIER" | "ALLOWANCE" | "LATE_CANCELLATION_SHARE";
+        /** @description One line of an earning's breakdown (file header, AMOUNTS). PAY: one pay rule's amount, with its `payRuleType` and `ruleId`. WITHHOLDING: the tax withheld, a negative amount. The lines of an earning add up to its `net` exactly. Never a basis or percentage: a provider never sees the customer's price. */
+        EarningLine: {
+            /** @enum {string} */
+            kind: "PAY" | "WITHHOLDING";
+            payRuleType?: components["schemas"]["PayRuleType"];
+            /** @description For PAY, the pay-book rule's ID. Clients show their own text per `payRuleType`. */
+            ruleId?: string;
+            /** @description For HOURLY_RATE, the paid time after the pay book's rounding. */
+            paidMinutes?: number;
+            amount: components["schemas"]["MoneyAmount"];
+        };
+        /** @description The provider's share of a tip for the same visit (fulfilment.yaml TIPS). Paid with the next payout, in full, and never part of the earning's `net` (file header, TIPS). A refunded tip is not listed. */
+        EarningTip: {
+            /** Format: uuid */
+            tipShareId: string;
+            amount: components["schemas"]["MoneyAmount"];
+            /**
+             * Format: date-time
+             * @description When the tip's payment was received and credited to the provider's tips.
+             */
+            receivedAt: string;
+        };
+        /** @description One of the signed-in provider's earnings with its breakdown. `lines` add up to `net`; `gross - withheld = net`. */
+        MyEarning: {
+            /** Format: uuid */
+            id: string;
+            reference: components["schemas"]["EarningReference"];
+            /** Format: uuid */
+            occurrenceId?: string;
+            /** Format: uuid */
+            assignmentId?: string;
+            status: components["schemas"]["EarningStatus"];
+            /** @description The pay book's result, before withholding. */
+            gross: components["schemas"]["MoneyAmount"];
+            /** @description The tax withheld from it (zero when nothing is withheld). */
+            withheld: components["schemas"]["MoneyAmount"];
+            /** @description What the provider is owed for it. */
+            net: components["schemas"]["MoneyAmount"];
+            lines: components["schemas"]["EarningLine"][];
+            /** @description The provider's tip shares for the same visit, not part of `net`. */
+            tips: components["schemas"]["EarningTip"][];
+            /** Format: date-time */
+            workCompletedAt: string;
+            /**
+             * Format: date-time
+             * @description Only while PENDING, as in MyEarningSummary.
+             */
+            availableAt?: string;
+            onHold: boolean;
+            /**
+             * Format: date-time
+             * @description Only for a REVERSED earning. The staff reason is not shown (Q7).
+             */
+            reversedAt?: string;
+            /** Format: date-time */
+            statusChangedAt: string;
+        };
+        /** @description What the platform owes the provider in one currency, by earning state (file header, BALANCES). Never a wallet. */
+        EarningBalance: {
+            /** @description ISO 4217 code of every amount in the item. */
+            currency: string;
+            /** @description Net of the PENDING earnings, held ones included. */
+            pending: components["schemas"]["MoneyAmount"];
+            /** @description Net of the AVAILABLE earnings. */
+            available: components["schemas"]["MoneyAmount"];
+            /** @description Net of the earnings IN_PAYOUT. */
+            inPayout: components["schemas"]["MoneyAmount"];
+            /** @description Tips received and not yet paid out, paid with the next payout. */
+            tips: components["schemas"]["MoneyAmount"];
+            /** @description Everything paid out to the provider to date. */
+            paid: components["schemas"]["MoneyAmount"];
+        };
+        EarningBalanceList: {
+            items: components["schemas"]["EarningBalance"][];
+        };
+        /**
+         * @description OPEN: the period has not ended, and lines may still be added. CLOSED: the period has ended, and the statement never changes.
+         * @enum {string}
+         */
+        PayStatementStatus: "OPEN" | "CLOSED";
+        /** @description The statement's totals, in its currency. `net = gross - withheld + reversed + tips`, and it is the sum of every line's `amount`. */
+        PayStatementTotals: {
+            /** @description The gross pay of the earnings recorded in the period. */
+            gross: components["schemas"]["MoneyAmount"];
+            /** @description The tax withheld from those earnings (a positive amount, deducted). */
+            withheld: components["schemas"]["MoneyAmount"];
+            /** @description The net of the earnings reversed in the period (zero or negative). */
+            reversed: components["schemas"]["MoneyAmount"];
+            /** @description Tips received in the period, less tips refunded in it. */
+            tips: components["schemas"]["MoneyAmount"];
+            net: components["schemas"]["MoneyAmount"];
+        };
+        /** @description One pay statement's period and totals. */
+        PayStatementSummary: {
+            /**
+             * Format: date
+             * @description The first local date of the period, in the market's time zone.
+             */
+            periodStart: string;
+            /**
+             * Format: date
+             * @description The last local date of the period, inclusive.
+             */
+            periodEnd: string;
+            status: components["schemas"]["PayStatementStatus"];
+            /** @description The market's currency, of every amount on the statement. */
+            currency: string;
+            totals: components["schemas"]["PayStatementTotals"];
+        };
+        PayStatementList: {
+            items: components["schemas"]["PayStatementSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description One change to what the provider is owed, recorded in the period (file header, PAY STATEMENTS). EARNING: an earning recorded, with its breakdown; `amount` is its net. EARNING_REVERSED: an earning reversed, possibly from an earlier period; `amount` is minus its net. TIP: a tip share received; TIP_REFUNDED: a tip share refunded before payout, a negative amount. */
+        PayStatementLine: {
+            /** @enum {string} */
+            kind: "EARNING" | "EARNING_REVERSED" | "TIP" | "TIP_REFUNDED";
+            /**
+             * Format: date-time
+             * @description When the ledger recorded it; this decides its period.
+             */
+            recordedAt: string;
+            amount: components["schemas"]["MoneyAmount"];
+            /**
+             * Format: uuid
+             * @description For EARNING and EARNING_REVERSED.
+             */
+            earningId?: string;
+            reference?: components["schemas"]["EarningReference"];
+            /**
+             * Format: uuid
+             * @description The visit, when the line is for one.
+             */
+            occurrenceId?: string;
+            /**
+             * Format: date-time
+             * @description For EARNING and EARNING_REVERSED.
+             */
+            workCompletedAt?: string;
+            /** @description For EARNING, its breakdown (MyEarning `lines`). */
+            lines?: components["schemas"]["EarningLine"][];
+            /** @description For EARNING, its gross pay. */
+            gross?: components["schemas"]["MoneyAmount"];
+            /** @description For EARNING, the tax withheld; for EARNING_REVERSED, minus the tax handed back. */
+            withheld?: components["schemas"]["MoneyAmount"];
+            /**
+             * Format: uuid
+             * @description For TIP and TIP_REFUNDED.
+             */
+            tipShareId?: string;
+        };
+        /** @description A pay statement with every line, in the order recorded, and its totals. */
+        PayStatement: {
+            /** Format: date */
+            periodStart: string;
+            /** Format: date */
+            periodEnd: string;
+            status: components["schemas"]["PayStatementStatus"];
+            currency: string;
+            totals: components["schemas"]["PayStatementTotals"];
+            lines: components["schemas"]["PayStatementLine"][];
+        };
+        /** @description An earning in a staff list. */
+        AdminEarningSummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            providerId: string;
+            reference: components["schemas"]["EarningReference"];
+            /** Format: uuid */
+            occurrenceId?: string;
+            /** Format: uuid */
+            assignmentId?: string;
+            status: components["schemas"]["EarningStatus"];
+            gross: components["schemas"]["MoneyAmount"];
+            withheld: components["schemas"]["MoneyAmount"];
+            net: components["schemas"]["MoneyAmount"];
+            /** Format: date-time */
+            workCompletedAt: string;
+            /**
+             * Format: date-time
+             * @description When the dispute window ends (or ended).
+             */
+            availableAt: string;
+            /** @description Whether any hold stops it (staff or RECORD). */
+            onHold: boolean;
+            /** @description Whether a reversal request waits for a checker. */
+            reversalWaiting: boolean;
+            /** Format: date-time */
+            statusChangedAt: string;
+        };
+        AdminEarningList: {
+            items: components["schemas"]["AdminEarningSummary"][];
+            /** @description Pass it as `cursor` for the next page. Absent on the last page. */
+            nextCursor?: string;
+        };
+        /** @description A hold on the earning (file header, HOLDS). STAFF: the staff hold, with its reason and the staff member who placed it. RECORD: held by another module's record, named by `reference` (for example `support.guarantee-claim`); it ends with that record. */
+        AdminEarningHold: {
+            /** @enum {string} */
+            kind: "STAFF" | "RECORD";
+            reference?: components["schemas"]["EarningReference"];
+            /** @description For STAFF, the reason given. Staff-facing only; never shown to the provider. */
+            reason?: string;
+            /**
+             * Format: uuid
+             * @description For STAFF, the staff user who placed it.
+             */
+            placedBy?: string;
+            /** Format: date-time */
+            placedAt: string;
+        };
+        /** @description The earning's latest reversal request (file header, REVERSAL). PENDING_APPROVAL: waiting for a checker; APPROVED: the earning is REVERSED; REJECTED: the earning was left as it was. */
+        AdminEarningReversal: {
+            /** @enum {string} */
+            status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
+            /** @description The maker's reason, kept in the status history and on the ledger transaction. */
+            reason: string;
+            /** Format: uuid */
+            requestedBy: string;
+            /** Format: date-time */
+            requestedAt: string;
+            /**
+             * Format: uuid
+             * @description The request's entry in identity's approval queue.
+             */
+            approvalId?: string;
+            /** Format: uuid */
+            decidedBy?: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            /** @description The checker's note, if any. */
+            note?: string;
+        };
+        /** @description An earning as staff see it: the provider's view (MyEarning) plus the provider, the pay-rule version, its holds, its latest reversal request and `lockVersion`. */
+        AdminEarning: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            providerId: string;
+            reference: components["schemas"]["EarningReference"];
+            /** Format: uuid */
+            occurrenceId?: string;
+            /** Format: uuid */
+            assignmentId?: string;
+            /** @description The pay-rule version it was calculated with (Design §10.8), if known. */
+            payRuleVersion?: string;
+            status: components["schemas"]["EarningStatus"];
+            gross: components["schemas"]["MoneyAmount"];
+            withheld: components["schemas"]["MoneyAmount"];
+            net: components["schemas"]["MoneyAmount"];
+            lines: components["schemas"]["EarningLine"][];
+            tips: components["schemas"]["EarningTip"][];
+            /** Format: date-time */
+            workCompletedAt: string;
+            /** Format: date-time */
+            availableAt: string;
+            holds: components["schemas"]["AdminEarningHold"][];
+            reversal?: components["schemas"]["AdminEarningReversal"];
+            lockVersion: components["schemas"]["LockVersion"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            statusChangedAt: string;
+        };
+        AdminEarningHoldInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Why the earning is held, for staff. Never contact, health or payment details: name records by their reference. */
+            reason: string;
+        };
+        AdminEarningHoldReleaseInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Optional, for the audit log. Never contact, health or payment details. */
+            note?: string;
+        };
+        AdminEarningReversalInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @description Why the earning should be reversed, for staff and the audit log. Never contact, health or payment details. */
+            reason: string;
+        };
+        AdminEarningReversalDecisionInput: {
+            lockVersion: components["schemas"]["LockVersion"];
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT";
+            /** @description Required to REJECT. Never contact, health or payment details. */
+            note?: string;
+        };
     };
     responses: {
         /** @description The request is malformed, for example an `X-Market` header that names no known market. */
@@ -23005,6 +23640,26 @@ export interface components {
                 "application/problem+json": components["schemas"]["MarketPackIncompleteProblem"] | components["schemas"]["Problem"];
             };
         };
+        /** @description 409, with one of these problem types (file header, PROBLEMS): `urn:home-service:problem:earning-state-conflict` (retrying does not help), `urn:home-service:problem:concurrent-change` (reload and retry). */
+        LedgerConflict: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description 422: well-formed but not acceptable (booking's InvalidInputProblem, with a pointer and a code per problem; each operation lists its codes). */
+        LedgerInvalidInput: {
+            headers: {
+                "X-Correlation-Id": components["headers"]["CorrelationId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["InvalidInputProblem"];
+            };
+        };
     };
     parameters: {
         /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
@@ -23334,6 +23989,21 @@ export interface components {
          * @example 01a2d5a0-0000-7000-8000-00000000e001
          */
         GoLiveRequestId: string;
+        /** @description Only earnings in one of these states. */
+        EarningStatusFilter: components["schemas"]["EarningStatus"][];
+        /** @description ID of the earning. */
+        EarningId: string;
+        /**
+         * @description The first local date of the statement's period, in the market's time zone.
+         * @example 2026-11-01
+         */
+        PeriodStart: string;
+        /** @description Only this provider's earnings. */
+        ProviderIdFilter: string;
+        /** @description Only the earnings for this visit (the occurrence's ID). */
+        OccurrenceIdFilter: string;
+        /** @description Only earnings that are held (true) or not held (false). */
+        OnHoldFilter: boolean;
     };
     requestBodies: never;
     headers: {
@@ -44388,6 +45058,496 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["GoLiveConflict"];
             422: components["responses"]["MarketSetupInvalidInput"];
+        };
+    };
+    listMyEarnings: {
+        parameters: {
+            query?: {
+                /** @description Only earnings in one of these states. */
+                status?: components["parameters"]["EarningStatusFilter"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the provider's earnings. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyEarningList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getMyEarning: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the earning. */
+                earningId: components["parameters"]["EarningId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The earning. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyEarning"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMyEarningBalances: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The balances. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EarningBalanceList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listMyPayStatements: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of pay statements. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayStatementList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getMyPayStatement: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /**
+                 * @description The first local date of the statement's period, in the market's time zone.
+                 * @example 2026-11-01
+                 */
+                periodStart: components["parameters"]["PeriodStart"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pay statement. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayStatement"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listAdminEarnings: {
+        parameters: {
+            query?: {
+                /** @description Only this provider's earnings. */
+                providerId?: components["parameters"]["ProviderIdFilter"];
+                /** @description Only the earnings for this visit (the occurrence's ID). */
+                occurrenceId?: components["parameters"]["OccurrenceIdFilter"];
+                /** @description Only earnings in one of these states. */
+                status?: components["parameters"]["EarningStatusFilter"];
+                /** @description Only earnings that are held (true) or not held (false). */
+                onHold?: components["parameters"]["OnHoldFilter"];
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of earnings. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEarningList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminEarning: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the earning. */
+                earningId: components["parameters"]["EarningId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The earning. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEarning"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    holdAdminEarning: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the earning. */
+                earningId: components["parameters"]["EarningId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 1,
+                 *       "reason": "The household disputes the hours of this visit; checking with operations."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminEarningHoldInput"];
+            };
+        };
+        responses: {
+            /** @description The earning with its staff hold. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEarning"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["LedgerConflict"];
+            422: components["responses"]["LedgerInvalidInput"];
+        };
+    };
+    releaseAdminEarningHold: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the earning. */
+                earningId: components["parameters"]["EarningId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2,
+                 *       "note": "Hours confirmed with the household."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminEarningHoldReleaseInput"];
+            };
+        };
+        responses: {
+            /** @description The earning without its staff hold. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEarning"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["LedgerConflict"];
+            422: components["responses"]["LedgerInvalidInput"];
+        };
+    };
+    requestAdminEarningReversal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the earning. */
+                earningId: components["parameters"]["EarningId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "lockVersion": 2,
+                 *       "reason": "Recorded twice for the same visit; the other earning stands."
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdminEarningReversalInput"];
+            };
+        };
+        responses: {
+            /** @description The earning with its waiting reversal request. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEarning"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["LedgerConflict"];
+            422: components["responses"]["LedgerInvalidInput"];
+        };
+    };
+    decideAdminEarningReversal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                /** @description ID of the earning. */
+                earningId: components["parameters"]["EarningId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminEarningReversalDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description The earning after the decision. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEarning"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["LedgerConflict"];
+            422: components["responses"]["LedgerInvalidInput"];
+        };
+    };
+    listAdminProviderPayStatements: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page, to get the next one. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The most items to return (default 50). */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of pay statements. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayStatementList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdminProviderPayStatement: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
+                "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
+                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
+                "X-Market"?: components["parameters"]["Market"];
+            };
+            path: {
+                providerId: components["parameters"]["ProviderId"];
+                /**
+                 * @description The first local date of the statement's period, in the market's time zone.
+                 * @example 2026-11-01
+                 */
+                periodStart: components["parameters"]["PeriodStart"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pay statement. */
+            200: {
+                headers: {
+                    "X-Correlation-Id": components["headers"]["CorrelationId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayStatement"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
 }
