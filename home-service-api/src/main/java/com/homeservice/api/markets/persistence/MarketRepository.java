@@ -22,6 +22,16 @@ public interface MarketRepository extends JpaRepository<MarketEntity, UUID> {
 	Optional<MarketEntity> findWithConfigurationById(UUID id);
 
 	/** The ID of the market with this code, active or not. */
+	/** Every market of this cell, in any status, by code. */
+	@EntityGraph(attributePaths = { "defaultCurrency", "languages", "defaultLanguage" })
+	List<MarketEntity> findAllByOrderByCode();
+
+	/** A market of this cell in any status. */
+	@EntityGraph(attributePaths = { "defaultCurrency", "languages", "defaultLanguage" })
+	Optional<MarketEntity> findByCode(String code);
+
+	boolean existsByCode(String code);
+
 	@Query("select m.id from MarketEntity m where m.code = :code")
 	Optional<UUID> findIdByCode(String code);
 

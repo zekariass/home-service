@@ -89,7 +89,8 @@ class CityScopingIntegrationTest {
 	void withoutACurrentMarketScopedQueriesReturnNothingButPlatformDataIsReadable() {
 		assertThat(cities.findAll()).isEmpty();
 		assertThat(cities.findById(ADDIS_ABABA)).isEmpty();
-		assertThat(markets.findAll()).extracting(MarketEntity::getCode).containsExactlyInAnyOrder("ET", "UG");
+		// Markets created by the market set-up tests stay (their history and audit entries refer to them).
+		assertThat(markets.findAll()).extracting(MarketEntity::getCode).contains("ET", "UG");
 	}
 
 	@Test

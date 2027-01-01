@@ -202,7 +202,7 @@ class MarketServiceTests {
 		given(birr.getCode()).willReturn("ETB");
 		given(birr.getExponent()).willReturn(2);
 		given(birr.getName()).willReturn("Ethiopian Birr");
-		LinkedHashSet<LanguageEntity> languages = new LinkedHashSet<>();
+		java.util.List<LanguageEntity> languages = new java.util.ArrayList<>();
 		languages.add(language("am", "Amharic", "Ethi"));
 		languages.add(language("en", "English", "Latn"));
 		MarketEntity market = mock();
@@ -221,7 +221,7 @@ class MarketServiceTests {
 		given(shilling.getCode()).willReturn("UGX");
 		given(shilling.getExponent()).willReturn(0);
 		given(shilling.getName()).willReturn("Ugandan Shilling");
-		LinkedHashSet<LanguageEntity> languages = new LinkedHashSet<>();
+		java.util.List<LanguageEntity> languages = new java.util.ArrayList<>();
 		languages.add(language("en", "English", "Latn"));
 		MarketEntity market = mock();
 		given(market.getId()).willReturn(UGANDA);
