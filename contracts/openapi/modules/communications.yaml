@@ -24,9 +24,11 @@
 # MODULE. Communications owns templates, channel adapters, reminders, dispatch and delivery
 # records (Design §15.2), so it owns what decides where a message goes: the preferences and the
 # devices. It calls customer (language, email and whether it is verified), identity (the account's
-# verified phone number, and whether a session is still active), provider, markets and shared;
-# it listens to other modules' events to send messages. The calls go one way: no module that it
-# calls calls it back. Main's port `RecipientDirectory` (the address of a recipient on a channel)
+# verified phone number, and whether a session is still active), provider, markets and shared. A
+# module with something to tell someone calls its `NotificationService` from its own listener
+# (package-info on main); communications does not listen to other modules' events, and never to
+# those of a module that implements its `TimelineSource` (CONTACT LOG ... below), which would be a
+# cycle. The calls go one way: no module that it calls calls it back. Main's port `RecipientDirectory` (the address of a recipient on a channel)
 # is implemented INSIDE communications, as an adapter over customer's, identity's and provider's
 # published services and communications' own push registrations; the owning modules do not
 # implement it (its Javadoc on main says they do and is out of date: Follow-ups), because that would
@@ -150,45 +152,59 @@
 # ==================================================================================================
 # CONTACT LOG, FOLLOW-UP TASKS AND RECORD TIMELINES (Plan P1.G0-C, for P1.G1; Design §8.3, §8.4,
 # §8.5, §9.1, §9.2, §12.2, §15.2, §15.5). P1.G1 implements these operations, and Admin builds
-# against the mock server meanwhile. Every operation here is `x-implementation: planned`. In-app
+# against the mock server meanwhile. Every operation here is `x-implementation: planned`, and every
+# call and SPI named below is planned work of P1.G1 unless it says it exists on main. In-app
 # messaging (P1.G6) joins this module later with the same record references (below).
 #
 # MODULE (proposed by P1.G0-C, for the owner to confirm in review). Design §15.2 gives "contact
 # logging, follow-up tasks" to this module, so the contact log and the tasks are its records. The
 # timeline is here too: it merges them with other modules' status history, and stores nothing of its
-# own. Dependencies (Spring Modulith's `ModularityTests` rejects a cycle): communications calls
-# customer, identity, provider, markets and administration (MODULE above). Booking, scheduling,
+# own. Dependencies (Spring Modulith's `ModularityTests` rejects a cycle): communications is to call
+# customer, identity, provider, markets (MODULE above) and administration. Booking, scheduling,
 # billing, assignment, fulfilment and support send their notifications through communications (most
-# of them in work still planned; promotions already does), so communications never calls them.
-# Instead:
+# of them in work still planned; promotions already does), so communications never calls them and
+# never listens to their events. Instead:
 #   - Communications publishes an SPI in its base package, proposed `TimelineSource`, which those
-#     modules implement (like assignment's `SafeguardingClearanceSource`). For a record, a source
-#     answers (a) for the record types it owns, whether the signed-in staff user may see the record,
-#     and which of its related records' entries they may see; and (b) for any record type, the
-#     related records whose status changes belong on its timeline (an invoice's payments for billing,
-#     an occurrence's assignments for assignment, the cases that name a record for support).
+#     modules implement (like assignment's `SafeguardingClearanceSource`). It has TWO methods:
+#     `canView(staffUser, record)`, for the record types the module owns: whether the staff user may
+#     see the record, and, when the record holds sensitive household details (a SAFEGUARDING case,
+#     support.yaml), the household's customer ID, so communications records its reads of that
+#     record's contacts and tasks through the shared `SensitiveDetailsAccessRecorder` (on main);
+#     and `relatedRecords(record, limit)`, for any record type: the related records whose status
+#     changes belong on its timeline (an invoice's payments for billing, an occurrence's assignments
+#     for assignment, the cases that name a record for support), newest first, at most `limit`.
+#     Entries of a related record are shown only if `canView` allows that record too.
+#   - BOUND. Communications asks each source for at most `timelineMaxRelatedRecords` related records
+#     (API limit 200), the newest first, so a long placement (a shift a day for a year) stays one
+#     small read. Older related records are left out, the page says so (`relatedRecordsTruncated:
+#     true`), and each of them still has its own timeline.
 #   - Every status change is read from administration's `StatusHistory`, for the record itself and
 #     for each related record (Follow-ups: StatusHistory gains a read over several records, newest
 #     first, with a cursor). No module writes timeline rows, and nothing is copied.
 #   - `customer.customer` and `provider.provider` are checked through customer's and provider's
-#     published services, which communications already calls; neither implements the SPI.
+#     published services (MODULE above); neither implements the SPI.
 #
 # RECORDS (RecordRef). A contact, a task and a timeline each name one record by `recordType` and
-# `recordId`. The record types are the ones StatusHistory already uses on main:
+# `recordId`, named as StatusHistory names record types. Six of them are in StatusHistory on main
+# already; `customer.customer` has no status history (its timeline holds only related records,
+# contacts and tasks), and `support.case` is planned (support.yaml, CASES):
 #   booking.request         a customer's request (booking)
 #   scheduling.agreement    a one-time order, recurring plan or placement (scheduling)
 #   scheduling.occurrence   a visit or placement shift (scheduling)
+#   assignment.assignment   a provider assignment (assignment; Design §8.4 names assignments)
 #   billing.invoice         an invoice (billing)
 #   provider.provider       a provider record (provider)
 #   customer.customer       a customer (customer)
-#   support.case            a case (support.yaml, CASES)
+#   support.case            a case (support)
 # A record that does not exist in the market, or that the caller may not see by its owning module's
-# rule (for example `booking.view-requests` for a request, `billing.view-invoices` for an invoice,
-# `provider.view-providers`, `customer.view-customers`, support's case permissions for a case), is
-# answered with 404, never 403, so its existence is not revealed. Scheduling has no staff view
-# permission for agreements and occurrences yet: until it names one (Follow-ups), its source refuses
-# them (fail closed). Other record types may be added; clients tolerate a `recordType` they do not
-# know.
+# rule (for example `booking.view-requests` for a request, `assignment.view-assignments` for an
+# assignment, `billing.view-invoices` for an invoice, `provider.view-providers`,
+# `customer.view-customers`, support's case permissions for a case), is answered with 404, never
+# 403, so its existence is not revealed. Scheduling has no staff view permission for agreements and
+# occurrences yet: this contract proposes `scheduling.view-agreements` for both (Follow-ups:
+# scheduling adds it; until then its source refuses them, fail closed). Other record types may be
+# added; clients tolerate a `recordType` they do not know. SOS alerts are on no timeline
+# (support.yaml, PROVIDER SOS).
 #
 # CONTACT LOG (Design §8.4). Staff record a contact after it happened (`logAdminContact`,
 # Idempotency-Key): the record, the CHANNEL (PHONE, SMS, WHATSAPP, TELEGRAM, EMAIL, IN_PERSON, or
@@ -201,8 +217,8 @@
 # PROVIDER_DECLINED, CLARIFICATION_NEEDED, ESCALATED, and §8.5's RESOLVED. §8.5's "attempted" is
 # NO_ANSWER or BUSY, and its "follow-up required" is a contact with a follow-up. A NOTE has no
 # outcome. A contact may name the status change it led to (`statusHistoryEntryId`, Design §8.4: "any
-# resulting status change, linked to its timeline event"), which must be a StatusHistory entry of
-# the same record (422 otherwise).
+# resulting status change, linked to its timeline event"): a StatusHistory entry of the record itself
+# or of one of its related records (the records of its timeline), 422 otherwise.
 # A logged contact NEVER changes a status: "A phone call is never treated as proof that a customer
 # accepted a price or paid" (§8.4). PROVIDER_ACCEPTED records what the provider said; the assignment
 # changes only through assignment's own operations (assignment.yaml). Calls are not recorded (no
@@ -232,7 +248,8 @@
 # `owner_not_eligible` otherwise); the caller when none is given.
 #   OPEN-QUESTION (P1.G0-C, Q3): WHETHER A DUE OR OVERDUE TASK NOTIFIES ITS OWNER, and whether an
 #   overdue one escalates to a supervisor. Placeholder: no notification and no escalation; Admin lists
-#   and counts overdue tasks (`overdue=true`).
+#   and counts overdue tasks (`overdue=true`). There is no staff recipient yet either (support.yaml,
+#   Q13).
 #
 # THE TIMELINE (Design §8.5: "a chronological timeline for every request, order, plan and placement,
 # with the related assignment, offer, payment, communication and visit events. Each event shows the
@@ -241,12 +258,20 @@
 # item ID, so a cursor never skips or repeats an item). Each item has a `kind`, taken from the record
 # it belongs to: STATUS (the record's own status), OFFER, ASSIGNMENT, VISIT, CHANGE_REQUEST, INVOICE,
 # PAYMENT, CASE, FOLLOW_UP_TASK, CONTACT, or OTHER; P1.G6 adds MESSAGE, so clients tolerate a `kind`
-# they do not know. A status item carries StatusHistory's event, from and to status, actor type, source
-# and reason code; a contact item its channel, direction and outcome, never its summary (read it with
-# `listAdminContacts`). The actor is a type only, with the staff user's ID for STAFF: no customer or
-# provider name, phone number, address, amount or free text is on a timeline. Items the caller may
-# not see are left out (the owning module's rule, above; for example a SAFETY case's entries without
-# `support.view-safety-cases`), so a page may hold fewer than `limit` items while `nextCursor` is set.
+# they do not know. A status item carries StatusHistory's event, from and to status, actor type and
+# source; a contact item its channel, direction and outcome, never its summary (read it with
+# `listAdminContacts`). The actor is a type only, with the staff user's ID for STAFF.
+# REASONS ARE NOT ALWAYS CODES. StatusHistory's reason is free text on main (`StatusChange`), and the
+# provider module writes staff text into it (a suspension, reinstatement or offboarding reason, a
+# document rejection reason, `ProviderActionReason`, up to 500 characters). So the timeline shows a
+# reason as `reasonCode` only when it is at most 64 characters and matches the code pattern
+# `^[a-z0-9]+([-:][a-z0-9-]+)*$`; any other reason is left out and the item says `reasonGiven: true`
+# (Follow-ups: provider moves those reasons into an erasable staff note, as booking's staff notes do,
+# and writes a code).
+# So no free text, customer or provider name, phone number, address or amount is on a timeline.
+# Items the caller may not see are left out (the owning module's rule, above; for example a SAFETY
+# case's entries without `support.view-safety-cases`), so a page may hold fewer than `limit` items
+# while `nextCursor` is set.
 # What each record's timeline includes (placeholder; each module's source, Follow-ups):
 #   every record            its own status changes, its contacts and follow-up tasks, and the
 #                           cases that name it
@@ -254,7 +279,7 @@
 #   scheduling.agreement    its occurrences, change requests, invoices and their payments
 #   scheduling.occurrence   its assignments and change requests
 #   billing.invoice         its payment intents, attempts, payments and payment links
-#   provider.provider, customer.customer, support.case: nothing more
+#   the others              nothing more
 #
 # PERMISSIONS (Design §9.2, limited to a market). Staff act in the market named by `X-Market`
 # (required: 400 without it), with the permission each operation names (403 without it, with the
@@ -272,16 +297,17 @@
 #
 # FREE TEXT AND PERSONAL DATA (Design §12.2, §16). A contact's summary, a task's next action and its
 # completion note are free text kept on their own record, where they can be erased (for example on a
-# data-subject request, customer.yaml); they are never logged, never in an event, and never in the
-# append-only StatusHistory (whose reason is a code) or AuditLog. Each input tells staff not to type
-# phone numbers, health details, ID numbers or payment details. Contacts and tasks are not audited in
-# the AuditLog: they are themselves the record of what staff did, and no action here is high-impact
-# (Design §15.5).
+# data-subject request, customer.yaml); they are never logged, never in an event, and never written
+# by this module into StatusHistory (its reasons here are codes) or the AuditLog. Each input tells
+# staff not to type phone numbers, health details, ID numbers or payment details. Contacts and tasks
+# are not audited in the AuditLog: they are themselves the record of what staff did, and no action
+# here is high-impact (Design §15.5). Reads of the contacts and tasks of a record that holds
+# sensitive household details are recorded in the access log (MODULE above).
 #   OPEN-QUESTION (P1.G0-C, Q2): THE PHONE NUMBER OR CONVERSATION REFERENCE (Design §8.4: "the
 #   participant, and the phone number or conversation reference"). Placeholder: the participant is
-#   named by ID only and no phone number is stored; an optional `conversationReference` holds an
-#   opaque call-centre or messaging conversation ID, never a phone number. Whether the number called
-#   should be kept (for example when a customer called from another number) is a privacy question.
+#   named by ID only; no phone number and no conversation reference is stored, since no call-centre or
+#   messaging integration exists to refer to. Whether the number called should be kept (for example
+#   when a customer called from another number) is a privacy question.
 #   OPEN-QUESTION (P1.G0-C, Q4): HOW LONG CONTACTS AND TASKS ARE KEPT (Design §16 "retention
 #   schedules", §19 item 7). Placeholder: kept with their record, and erased only on a data-subject
 #   request; a retention period is for data-protection counsel.
@@ -297,7 +323,8 @@
 # per problem (each operation lists its codes), or fulfilment's `idempotency-key-reused`.
 #
 # CONFIGURATION (API limits, not business rules): a page holds at most 100 items, 50 by default;
-# `followUpMaxDaysAhead` 366; a summary at most 1000 characters, a next action 200, a note 500.
+# `timelineMaxRelatedRecords` 200; `followUpMaxDaysAhead` 366; a summary at most 1000 characters, a
+# next action 200, a note 500.
 #
 # Reused rather than redeclared: LockVersion, InputError, InvalidInputProblem, Limit and Cursor from
 # booking; IdempotencyKey and its problems from fulfilment. Every ID in the examples is fake, and the
@@ -1112,6 +1139,7 @@ components:
         - booking.request
         - scheduling.agreement
         - scheduling.occurrence
+        - assignment.assignment
         - billing.invoice
         - provider.provider
         - customer.customer
@@ -1184,12 +1212,6 @@ components:
         What to do next, for example "Call back to confirm the new time". Free text, kept on the task,
         where it can be erased; never logged. No phone numbers, health details, ID numbers or payment
         details.
-    ConversationReference:
-      type: string
-      description: >-
-        An opaque call-centre or messaging conversation ID, to find the conversation in that system.
-        Never a phone number (Q2).
-      pattern: '^[A-Za-z0-9._:-]{1,100}$'
     ContactFollowUpInput:
       type: object
       description: A follow-up task to create with the contact (file header, FOLLOW-UP TASKS).
@@ -1230,12 +1252,12 @@ components:
           description: When the contact happened; not in the future.
         summary:
           $ref: '#/components/schemas/ContactSummary'
-        conversationReference:
-          $ref: '#/components/schemas/ConversationReference'
         statusHistoryEntryId:
           type: string
           format: uuid
-          description: The StatusHistory entry of a status change of this record that the contact led to.
+          description: >-
+            The StatusHistory entry of a status change the contact led to: of this record or of one of
+            its related records (the records of its timeline).
         followUp:
           $ref: '#/components/schemas/ContactFollowUpInput'
     Contact:
@@ -1269,8 +1291,6 @@ components:
           description: The staff user responsible.
         summary:
           $ref: '#/components/schemas/ContactSummary'
-        conversationReference:
-          $ref: '#/components/schemas/ConversationReference'
         statusHistoryEntryId:
           type: string
           format: uuid
@@ -1428,8 +1448,8 @@ components:
       type: object
       description: >-
         One event on a record's timeline. Status items (every kind but CONTACT) carry `event`,
-        `fromStatus` (absent for a record's creation), `toStatus`, `source` and `reasonCode` from
-        StatusHistory; CONTACT items carry `channel`, `direction` and `outcome`. Codes only: no free
+        `fromStatus` (absent for a record's creation), `toStatus`, `source`, and `reasonCode` or
+        `reasonGiven` from StatusHistory; CONTACT items carry `channel`, `direction` and `outcome`. Codes only: no free
         text, names, contact details or amounts.
       required: [id, kind, occurredAt, record, actorType]
       additionalProperties: false
@@ -1480,8 +1500,14 @@ components:
           maxLength: 64
         reasonCode:
           type: string
-          description: StatusHistory's reason, which modules fill with a code and never with free text.
-          maxLength: 200
+          description: >-
+            StatusHistory's reason, only when it is a code. Any other reason (free text) is left out and
+            `reasonGiven` is true (file header, THE TIMELINE).
+          pattern: '^[a-z0-9]+([-:][a-z0-9-]+)*$'
+          maxLength: 64
+        reasonGiven:
+          type: boolean
+          description: "`true` when the entry has a reason that is not shown because it is not a code."
         channel:
           $ref: '#/components/schemas/ContactChannel'
         direction:
@@ -1499,6 +1525,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/TimelineItem'
+        relatedRecordsTruncated:
+          type: boolean
+          description: >-
+            `true` when the record has more related records than `timelineMaxRelatedRecords`: the
+            oldest are left out, and each has its own timeline.
         nextCursor:
           type: string
           description: Pass it as `cursor` for the next (older) page. Absent on the last page.

@@ -7703,13 +7703,13 @@ export interface paths {
         };
         /**
          * List cases: complaints, incidents, safety, safeguarding and disputes (staff)
-         * @description The market's cases without their notes, the most urgent first: by the next due time that is still open (`responseDueAt` while OPEN, then `resolutionDueAt` until RESOLVED), then ID; RESOLVED and CLOSED cases after them, newest first. Filters: status (every status but CLOSED by default), type, severity, owner (the caller's own staff user ID for "my cases"), a related record (both `recordType` and `recordId`, 422 with only one) and breached only. Cases of a restricted type (SAFETY, SAFEGUARDING) are left out without `support.view-safety-cases`. Staff: `support.view-cases` or `support.view-safety-cases` in the market named by `X-Market` (400 without the header); with only one of them, only the cases it covers.
+         * @description The market's cases without their notes, the most urgent first: by the next due time that is still open (`responseDueAt` while OPEN, then `resolutionDueAt` until RESOLVED), then ID; RESOLVED and CLOSED cases after them, newest first. Filters: status (every status but CLOSED by default), type, severity, owner (the caller's own staff user ID for "my cases"), a related record (both `recordType` and `recordId`, 422 with only one) and breached only. A severity change moves a case in this order, so a cursor may then skip or repeat it. Cases of a restricted type (SAFETY, SAFEGUARDING) are left out without `support.view-safety-cases`. Staff: `support.view-cases` or `support.view-safety-cases` in the market named by `X-Market` (400 without the header); with only one of them, only the cases it covers.
          */
         get: operations["listAdminCases"];
         put?: never;
         /**
          * Open a case (staff)
-         * @description Opens a case in OPEN with its type, topic, severity, summary, related records and, optionally, its owner; its SLA due times are computed from the market's configuration (file header, SLA). 422 codes: `record_not_found` (a related record that does not exist in the market), `too_many_records`, `owner_not_eligible`. A retry with the same Idempotency-Key returns the first answer. Staff: `support.manage-cases` and `support.view-cases` for COMPLAINT, INCIDENT and DISPUTE; `support.manage-safety-cases` and `support.view-safety-cases` for SAFETY and SAFEGUARDING; in the market named by `X-Market` (400 without the header).
+         * @description Opens a case in OPEN with its type, severity, summary, related records and, optionally, its owner; its SLA due times are computed from the market's configuration (file header, SLA). 422 codes: `record_not_found` (a related record that does not exist in the market), `too_many_records`, `owner_not_eligible`, `household_required` (a SAFEGUARDING case without a `customer.customer` related record, Q12). A retry with the same Idempotency-Key returns the first answer. Staff: `support.manage-cases` and `support.view-cases` for COMPLAINT, INCIDENT and DISPUTE; `support.manage-safety-cases` and `support.view-safety-cases` for SAFETY and SAFEGUARDING; in the market named by `X-Market` (400 without the header).
          */
         post: operations["createAdminCase"];
         delete?: never;
@@ -7729,7 +7729,7 @@ export interface paths {
         };
         /**
          * Get one case with its notes (staff)
-         * @description The case with its SLA due times and breaches, its related records, its notes and its `lockVersion`. Its status history and contacts are on its timeline (communications.yaml `getAdminRecordTimeline`, record type `support.case`). A case of a restricted type is answered with 404 without `support.view-safety-cases`; reading a SAFEGUARDING case's notes is recorded in the access log. Staff: the view permission of the case's type in the market named by `X-Market` (400 without the header).
+         * @description The case with its SLA due times and breaches, its related records, its notes and its `lockVersion`. Its status history and contacts are on its timeline (communications.yaml `getAdminRecordTimeline`, record type `support.case`). A case of a restricted type is answered with 404 without `support.view-safety-cases`. A SAFEGUARDING case's summary and notes are absent without `support.view-safeguarding-notes`, and every read of them is recorded in the access log of sensitive household details. Staff: the view permission of the case's type in the market named by `X-Market` (400 without the header).
          */
         get: operations["getAdminCase"];
         put?: never;
@@ -7775,7 +7775,7 @@ export interface paths {
         put?: never;
         /**
          * Give a case to an owner (staff)
-         * @description Sets the case's owner, a staff user who holds the manage permission of its type in the market (and `support.approve-safeguarding` for a SAFEGUARDING case), or the caller's own ID to take it; 422 `owner_not_eligible` otherwise. Its status and due times stay. A CLOSED case is 409 `case-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. Recorded in the AuditLog. A case of a restricted type is answered with 404 without `support.view-safety-cases`. Staff: the manage and view permissions of the case's type in the market named by `X-Market` (400 without the header).
+         * @description Sets the case's owner, a staff user who holds the manage permission of its type in the market (and `support.approve-safeguarding` for a SAFEGUARDING case), or the caller's own ID to take it; 422 `owner_not_eligible` otherwise. Its status and due times stay. A CLOSED case is 409 `case-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. Recorded as a note of kind OWNER_CHANGED. A case of a restricted type is answered with 404 without `support.view-safety-cases`. Staff: the manage and view permissions of the case's type in the market named by `X-Market` (400 without the header).
          */
         post: operations["assignAdminCaseOwner"];
         delete?: never;
@@ -7797,7 +7797,7 @@ export interface paths {
         put?: never;
         /**
          * Change a case's severity, and so its SLA due times (staff)
-         * @description Sets the severity and computes the due times again from the case's opening time (file header, SLA); a breach already recorded stays. A RESOLVED or CLOSED case is 409 `case-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. Recorded in the AuditLog. A case of a restricted type is answered with 404 without `support.view-safety-cases`. Staff: the manage and view permissions of the case's type in the market named by `X-Market` (400 without the header).
+         * @description Sets the severity and computes the due times again from the time of the change (file header, SLA); a breach already recorded stays. A RESOLVED or CLOSED case is 409 `case-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. Recorded as a note of kind SEVERITY_CHANGED. A case of a restricted type is answered with 404 without `support.view-safety-cases`. Staff: the manage and view permissions of the case's type in the market named by `X-Market` (400 without the header).
          */
         post: operations["changeAdminCaseSeverity"];
         delete?: never;
@@ -7839,7 +7839,7 @@ export interface paths {
         put?: never;
         /**
          * Raise an SOS alert (provider)
-         * @description Alerts operations at once (file header, PROVIDER SOS). Never refused for its content: the location is optional, and an `occurrenceId` that is not one of the provider's current visits is dropped. While the provider has an alert that is not RESOLVED, the same alert is returned with 200 and its location replaced by this newer fix; otherwise a new alert is raised (201). A retry with the same Idempotency-Key returns the first answer. The response never echoes the location. Providers only (403 for customer and staff tokens), in the market of their token.
+         * @description Alerts operations at once (file header, PROVIDER SOS). NEVER REFUSED to a signed-in provider: the only refusals are 401 and 403 (not a provider token). The body is optional and every field is optional; a malformed or out-of-range fix, or an `occurrenceId` that is not one of the provider's current visits, is dropped. The provider's status (for example SUSPENDED in the middle of a visit) never blocks it. The market is the token's; an `X-Market` header is ignored. No Idempotency-Key: while the provider has an alert that is not RESOLVED, the same alert is returned with 200 and the fix is added (it replaces the stored location only if it is newer); otherwise a new alert is raised (201). A retry after the alert is RESOLVED raises a new one. The response never echoes the location. Providers only.
          */
         post: operations["raiseMySosAlert"];
         delete?: never;
@@ -7879,7 +7879,7 @@ export interface paths {
         };
         /**
          * List SOS alerts with their location, for the live board (staff)
-         * @description The market's SOS alerts, OPEN and ACKNOWLEDGED by default, oldest first (by `raisedAt`, then ID); with a status filter that includes RESOLVED, RESOLVED ones come after them, newest first. The Admin live board polls it every `pollAfterSeconds` and shows these alerts above the visits (file header, THE LIVE BOARD). Each alert carries the provider's latest location while it is kept, with `Cache-Control: no-store`; the read is recorded in the AuditLog (file header, LOCATION). Staff: `support.view-sos-alerts` in the market named by `X-Market` (400 without the header).
+         * @description The market's SOS alerts, OPEN and ACKNOWLEDGED by default, escalated ones first, then oldest first (by `raisedAt`, then ID); with a status filter that includes RESOLVED, RESOLVED ones come after them, newest first. The Admin live board polls it every `pollAfterSeconds` and shows these alerts above the visits (file header, THE LIVE BOARD). Each alert carries the provider's latest location while it is kept, with `Cache-Control: no-store`; the read is recorded in the AuditLog (file header, LOCATION). Staff: `support.view-sos-alerts` in the market named by `X-Market` (400 without the header). Staff with `fulfilment.view-visits` but without `support.view-sos-alerts` get the same list without `location` and `resolutionNote`, the board's "SOS active" indicator, and nothing is audited for them.
          */
         get: operations["listAdminSosAlerts"];
         put?: never;
@@ -18150,7 +18150,7 @@ export interface components {
          * @description A record type, as StatusHistory names it (file header, RECORDS). More may be added; clients tolerate a value they do not know.
          * @enum {string}
          */
-        RecordType: "booking.request" | "scheduling.agreement" | "scheduling.occurrence" | "billing.invoice" | "provider.provider" | "customer.customer" | "support.case";
+        RecordType: "booking.request" | "scheduling.agreement" | "scheduling.occurrence" | "assignment.assignment" | "billing.invoice" | "provider.provider" | "customer.customer" | "support.case";
         /** @description One record, by type and ID. */
         RecordRef: {
             recordType: components["schemas"]["RecordType"];
@@ -18185,8 +18185,6 @@ export interface components {
         ContactOutcome: "REACHED" | "NO_ANSWER" | "BUSY" | "CALL_BACK_REQUESTED" | "PROVIDER_ACCEPTED" | "PROVIDER_DECLINED" | "CLARIFICATION_NEEDED" | "ESCALATED" | "RESOLVED";
         /** @description What was said or agreed. Free text, kept on the contact, where it can be erased; never logged, never in events, StatusHistory or the AuditLog, and never on a timeline. No phone numbers, health details, ID numbers or payment details. */
         ContactSummary: string;
-        /** @description An opaque call-centre or messaging conversation ID, to find the conversation in that system. Never a phone number (Q2). */
-        ConversationReference: string;
         /** @description A logged contact. It is never changed after it is logged, except that its summary may be erased (then absent). */
         Contact: {
             /** Format: uuid */
@@ -18206,7 +18204,6 @@ export interface components {
              */
             recordedBy: string;
             summary?: components["schemas"]["ContactSummary"];
-            conversationReference?: components["schemas"]["ConversationReference"];
             /** Format: uuid */
             statusHistoryEntryId?: string;
             /**
@@ -18249,10 +18246,9 @@ export interface components {
              */
             occurredAt: string;
             summary?: components["schemas"]["ContactSummary"];
-            conversationReference?: components["schemas"]["ConversationReference"];
             /**
              * Format: uuid
-             * @description The StatusHistory entry of a status change of this record that the contact led to.
+             * @description The StatusHistory entry of a status change the contact led to: of this record or of one of its related records (the records of its timeline).
              */
             statusHistoryEntryId?: string;
             followUp?: components["schemas"]["ContactFollowUpInput"];
@@ -18357,7 +18353,7 @@ export interface components {
          * @enum {string}
          */
         TimelineActorType: "CUSTOMER" | "PROVIDER" | "STAFF" | "SYSTEM" | "GATEWAY";
-        /** @description One event on a record's timeline. Status items (every kind but CONTACT) carry `event`, `fromStatus` (absent for a record's creation), `toStatus`, `source` and `reasonCode` from StatusHistory; CONTACT items carry `channel`, `direction` and `outcome`. Codes only: no free text, names, contact details or amounts. */
+        /** @description One event on a record's timeline. Status items (every kind but CONTACT) carry `event`, `fromStatus` (absent for a record's creation), `toStatus`, `source`, and `reasonCode` or `reasonGiven` from StatusHistory; CONTACT items carry `channel`, `direction` and `outcome`. Codes only: no free text, names, contact details or amounts. */
         TimelineItem: {
             /**
              * Format: uuid
@@ -18385,8 +18381,10 @@ export interface components {
             toStatus?: string;
             /** @description StatusHistory's source or channel code, for example `admin` or `webhook`. */
             source?: string;
-            /** @description StatusHistory's reason, which modules fill with a code and never with free text. */
+            /** @description StatusHistory's reason, only when it is a code. Any other reason (free text) is left out and `reasonGiven` is true (file header, THE TIMELINE). */
             reasonCode?: string;
+            /** @description `true` when the entry has a reason that is not shown because it is not a code. */
+            reasonGiven?: boolean;
             channel?: components["schemas"]["ContactChannel"];
             direction?: components["schemas"]["ContactDirection"];
             outcome?: components["schemas"]["ContactOutcome"];
@@ -18394,6 +18392,8 @@ export interface components {
         TimelinePage: {
             record: components["schemas"]["RecordRef"];
             items: components["schemas"]["TimelineItem"][];
+            /** @description `true` when the record has more related records than `timelineMaxRelatedRecords`: the oldest are left out, and each has its own timeline. */
+            relatedRecordsTruncated?: boolean;
             /** @description Pass it as `cursor` for the next (older) page. Absent on the last page. */
             nextCursor?: string;
         };
@@ -20025,11 +20025,6 @@ export interface components {
          * @enum {string}
          */
         CaseSeverity: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
-        /**
-         * @description What the case is about (Design §6.7's "quality, damage, missing items, conduct and safety"), plus PAYMENT and OTHER.
-         * @enum {string}
-         */
-        CaseTopic: "QUALITY" | "DAMAGE" | "MISSING_ITEMS" | "CONDUCT" | "SAFETY" | "PAYMENT" | "OTHER";
         /** @enum {string} */
         CaseAwaitingParty: "CUSTOMER" | "PROVIDER";
         /**
@@ -20048,10 +20043,15 @@ export interface components {
         CaseSummary: string;
         /** @description A staff note. Free text, kept on the case, where it can be erased; never logged, never in events, StatusHistory or the AuditLog. No phone numbers, health details, ID numbers or payment details. */
         CaseNoteText: string;
-        /** @description A staff note on a case. Its text is absent once erased. */
+        /** @description An entry in a case's notes. STAFF: a staff note, whose text is absent once erased (and, on a SAFEGUARDING case, without `support.view-safeguarding-notes`). OWNER_CHANGED and SEVERITY_CHANGED: a change, with `fromValue` and `toValue` (a staff user ID, or a severity) and no text. */
         CaseNote: {
             /** Format: uuid */
             id: string;
+            /** @enum {string} */
+            kind: "STAFF" | "OWNER_CHANGED" | "SEVERITY_CHANGED";
+            /** @description The old owner's staff user ID or the old severity; absent when there was no owner. */
+            fromValue?: string;
+            toValue?: string;
             /** Format: date-time */
             writtenAt: string;
             /**
@@ -20061,14 +20061,13 @@ export interface components {
             writtenBy: string;
             text?: components["schemas"]["CaseNoteText"];
         };
-        /** @description A case. Lists leave out its summary and notes; the single-case reads and changes include them (notes oldest first). The summary is absent once erased. */
+        /** @description A case. Lists leave out its summary and notes; the single-case reads and changes include them (notes oldest first). The summary is absent once erased, and on a SAFEGUARDING case without `support.view-safeguarding-notes`. */
         AdminCase: {
             /** Format: uuid */
             id: string;
             /** @description A short, readable reference, unique in the market, to read out instead of the ID. */
             reference: string;
             type: components["schemas"]["CaseType"];
-            topic: components["schemas"]["CaseTopic"];
             severity: components["schemas"]["CaseSeverity"];
             status: components["schemas"]["CaseStatus"];
             awaitingParty?: components["schemas"]["CaseAwaitingParty"];
@@ -20116,7 +20115,6 @@ export interface components {
         };
         AdminCaseInput: {
             type: components["schemas"]["CaseType"];
-            topic: components["schemas"]["CaseTopic"];
             severity: components["schemas"]["CaseSeverity"];
             reportedBy: components["schemas"]["CaseReportedBy"];
             summary: components["schemas"]["CaseSummary"];
@@ -20155,10 +20153,10 @@ export interface components {
         AdminCaseNoteInput: {
             text: components["schemas"]["CaseNoteText"];
         };
-        /** @description The phone's location fix. Stored rounded (file header, LOCATION); never logged. Not range-checked by the schema, so an SOS is never refused for it: a fix with a coordinate out of range, or a negative accuracy, is dropped and the alert is raised without a location. */
+        /** @description The phone's location fix. Stored rounded (file header, LOCATION); never logged. Not range-checked by the schema, so an SOS is never refused for it: a fix with a coordinate out of range, or a negative accuracy, or without a latitude or longitude, is dropped and the alert is raised without a location. Every field is optional. */
         SosLocationInput: {
-            latitude: number;
-            longitude: number;
+            latitude?: number;
+            longitude?: number;
             /** @description The device's accuracy estimate. */
             accuracyMetres?: number;
             /**
@@ -20210,7 +20208,7 @@ export interface components {
          * @enum {string}
          */
         SosOutcome: "PROVIDER_SAFE" | "HELP_SENT" | "EMERGENCY_SERVICES_CALLED" | "FALSE_ALARM";
-        /** @description An SOS alert for staff. `location` is absent when the provider's phone sent none, and once it is deleted (`locationDeletedAt`). The provider's name and phone number are on the provider record (provider.yaml), not here. */
+        /** @description An SOS alert for staff. `location` is absent when the provider's phone sent none, once it is deleted (`locationDeletedAt`), and for staff without `support.view-sos-alerts` (the location-free indicator), who also get no `resolutionNote`. The provider's name and phone number are on the provider record (provider.yaml), not here. */
         AdminSosAlert: {
             /** Format: uuid */
             id: string;
@@ -20226,9 +20224,11 @@ export interface components {
             raisedAt: string;
             /**
              * Format: date-time
-             * @description When the provider last pressed the button again (and the location was replaced).
+             * @description When the provider last pressed the button again.
              */
             lastRaisedAt?: string;
+            /** @description Still OPEN `sosEscalateAfterMinutes` after the raise (file header, ESCALATION). */
+            escalated: boolean;
             location?: components["schemas"]["SosLocation"];
             /**
              * Format: date-time
@@ -24459,7 +24459,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description 409, with one of three problem types. `urn:home-service:problem:sos-alert-state-conflict`: the alert's status does not allow this (for example it is already RESOLVED); retrying does not help. `urn:home-service:problem:concurrent-change`: a stale `lockVersion`; reload and retry. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key is still being handled (the provider app retries shortly). */
+        /** @description 409, with one of two problem types. `urn:home-service:problem:sos-alert-state-conflict`: the alert's status does not allow this (for example it is already RESOLVED); retrying does not help. `urn:home-service:problem:concurrent-change`: a stale `lockVersion`; reload and retry. A raise never gets either. */
         SosConflict: {
             headers: {
                 "X-Correlation-Id": components["headers"]["CorrelationId"];
@@ -24469,14 +24469,14 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description 422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong (booking's InvalidInputProblem, with `errors`): for a resolution, a missing `outcome` or `case_not_found`. A raise is never refused for its content; for it, only the Idempotency-Key problem applies. Or `urn:home-service:problem:idempotency-key-reused` (fulfilment's plain Problem, without `errors`). */
+        /** @description 422 for a resolution only, with the list of what is wrong (booking's InvalidInputProblem, with `errors`): a missing `outcome`, or `case_not_found`. A raise never gets it. */
         SosInvalidInput: {
             headers: {
                 "X-Correlation-Id": components["headers"]["CorrelationId"];
                 [name: string]: unknown;
             };
             content: {
-                "application/problem+json": components["schemas"]["InvalidInputProblem"] | components["schemas"]["IdempotencyKeyReusedProblem"];
+                "application/problem+json": components["schemas"]["InvalidInputProblem"];
             };
         };
         /** @description 409, with one of these problem types (file header, Problems): `urn:home-service:problem:promotion-checkout-locked` (reload the checkout), `urn:home-service:problem:promotion-state-conflict` (retrying does not help), `urn:home-service:problem:referral-programme-inactive`, `urn:home-service:problem:concurrent-change` (reload and retry), `urn:home-service:problem:idempotency-request-in-progress` (retry shortly with the same key). */
@@ -42006,27 +42006,20 @@ export interface operations {
     raiseMySosAlert: {
         parameters: {
             query?: never;
-            header: {
+            header?: {
                 /** @description Optional caller-chosen correlation ID, echoed in the response. Values that are not 1 to 64 letters, digits or hyphens are replaced by a generated one. */
                 "X-Correlation-Id"?: components["parameters"]["CorrelationId"];
-                /** @description PROVISIONAL, to be replaced by P0.12 with the market the signed-in user is permitted to act in; do not build on it. Code of the market the request acts in (ISO 3166-1 alpha-2, for example `ET`). A value that is not a known market's code is answered with 400. */
-                "X-Market"?: components["parameters"]["Market"];
-                /**
-                 * @description A value the client generates once per intended action (for example a UUID) and repeats on every retry of it, also after the app was offline. A retry with the same key, path and body gets the first final answer again, for `idempotencyKeyRetentionHours`; a retry while the first is still being handled is a 409 `idempotency-request-in-progress`; the same key with another path or body is a 422 `idempotency-key-reused`. Keys are scoped to the caller and the operation. The server keeps only an HMAC fingerprint of the request, never its body, and never keeps a 5xx, a 429 or a 409 `concurrent-change` (the file header has the details). Q16: to move to shared.yaml.
-                 * @example 6f1c2a9e-0b7d-4c3e-9a51-2f8e7d6c5b4a
-                 */
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": components["schemas"]["SosAlertInput"];
             };
         };
         responses: {
-            /** @description The provider's alert that was already open, with its location updated. */
+            /** @description The provider's alert that was already open, with the fix added. */
             200: {
                 headers: {
                     "X-Correlation-Id": components["headers"]["CorrelationId"];
@@ -42046,11 +42039,8 @@ export interface operations {
                     "application/json": components["schemas"]["MySosAlert"];
                 };
             };
-            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            409: components["responses"]["SosConflict"];
-            422: components["responses"]["SosInvalidInput"];
         };
     };
     getMySosAlert: {

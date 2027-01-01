@@ -523,9 +523,9 @@
 # (a service credit, once P1.Q1 has it), and ledger's published EarningsService (the earnings
 # hold, below). None of them calls support (ledger never does: support calls billing, and billing
 # calls ledger), so there is no cycle. Because support now calls fulfilment, fulfilment must never
-# call support: the live board's SOS alerts (P1.G3) reach fulfilment through an SPI that fulfilment
-# publishes and support implements (fulfilment.yaml, VISIT EXTRAS, MODULE OWNERSHIP). When
-# P1.G3 adds cases, every claim gets a case of its own (Follow-ups); a claim is not a safety report:
+# call support: the Admin live board reads SOS alerts from support itself (CASES AND PROVIDER SOS,
+# THE LIVE BOARD, below). Whether a claim gets a case is P1.G0-C's Q6 (placeholder: no, below); a
+# claim is not a safety report:
 # damage, missing items, conduct and safety are "report an issue" cases (Design §6.7, P1.G3), and a
 # safety report goes "straight to a priority queue", never through a claim.
 #
@@ -645,17 +645,22 @@
 #
 # ==================================================================================================
 # CASES AND PROVIDER SOS (Plan P1.G0-C, for P1.G3; Design §6.7, §8.3, §8.5, §9.1, §9.2, §12.2,
-# §12.3, §12.4, §15.2, §15.5, §15.8, Appendix A "Case"). P1.G3 implements these operations, and Admin
-# and the provider app (P1.K2's SOS button) build against the mock server meanwhile. Every operation
-# here is `x-implementation: planned`. Unsafe-household flags (Design §12.3, P1.G3) are not here yet
-# (Follow-ups).
+# §12.3, §12.4, §13.4, §15.2, §15.5, §15.8, Appendix A "Case"). P1.G3 implements these operations,
+# and Admin and the provider app (P1.K2's SOS button) build against the mock server meanwhile. Every
+# operation here is `x-implementation: planned`, and every call to another module named below is
+# planned work of P1.G3 unless it says it exists on main. Unsafe-household flags (Design §12.3,
+# P1.G3) are not here yet (Follow-ups).
 #
 # MODULE. Design §15.2 gives "complaints, incidents, SOS, safeguarding cases, disputes" to reviews,
-# support and safety, so cases and SOS alerts are this module's. Support already calls fulfilment,
-# scheduling, assignment, provider, booking and identity; for cases and SOS it also calls
-# communications (notifications, and its `TimelineSource` SPI, communications.yaml THE TIMELINE). None
-# of them calls support. Fulfilment's live board never calls support (fulfilment.yaml, VISIT EXTRAS,
-# MODULE OWNERSHIP): see THE LIVE BOARD below.
+# support and safety, so cases and SOS alerts are this module's. For them support calls, through
+# published APIs: assignment (is an occurrence one of the provider's current visits), identity (which
+# staff users hold a permission), markets (`BusinessCalendarService`, on main), communications
+# (`NotificationService`, on main, and it implements communications' planned `TimelineSource` SPI,
+# communications.yaml THE TIMELINE) and administration (StatusHistory, AuditLog). It implements
+# markets' `MarketPackCheck` SPI (on main). None of them calls support or listens to its events:
+# support sends its own notices from its own listeners, the pattern communications' package-info
+# describes on main, so no cycle arises. Fulfilment's live board never calls support (fulfilment.yaml,
+# VISIT EXTRAS, MODULE OWNERSHIP): see THE LIVE BOARD below.
 #
 # CASES (Design §8.5: "Case (complaint, incident, safety case, dispute): open, investigating, awaiting
 # customer or provider, resolved, closed. Each case has a type, a severity and an owner").
@@ -664,19 +669,27 @@
 #   (§12.3: "a protected process"); SAFEGUARDING is the safeguarding case of §12.4 ("incident
 #   escalation with priority SLAs and safeguarding-officer ownership") and of P1.S0-C Q8 (what
 #   follows an ESCALATED first-visit review). Both are RESTRICTED: only staff with
-#   `support.view-safety-cases` see them (below).
-# - TOPIC (CaseTopic), Design §6.7's "quality, damage, missing items, conduct and safety", plus
-#   PAYMENT and OTHER.
+#   `support.view-safety-cases` see them (PERMISSIONS below).
 # - SEVERITY (CaseSeverity): LOW, MEDIUM, HIGH, CRITICAL, chosen by staff when they open the case and
 #   changed with `changeAdminCaseSeverity`.
 # - OWNER: one staff user, or none yet. A case of a restricted type is owned only by a staff user
 #   who holds `support.manage-safety-cases`, and a SAFEGUARDING case only by one who also holds
 #   `support.approve-safeguarding` (the safeguarding officer, P1.S0-C Q1) (422 `owner_not_eligible`).
 # - RELATED RECORDS: the records the case is about (communications.yaml RecordRef: a request,
-#   agreement, occurrence, invoice, provider or customer), one to ten, set when it is opened. The
-#   case appears on each of their timelines (support's TimelineSource). A case never changes those
-#   records' statuses: staff act on them through their own operations (Design §8.5: facts of another
-#   record "live on that record and are shown as badges").
+#   agreement, occurrence, assignment, invoice, provider or customer), one to ten, set when it is
+#   opened. The case appears on each of their timelines (support's TimelineSource). A case never
+#   changes those records' statuses: staff act on them through their own operations (Design §8.5:
+#   facts of another record "live on that record and are shown as badges"). A SAFEGUARDING case must
+#   name the household, as a `customer.customer` related record (422 `household_required`): the access
+#   log below needs it.
+#   OPEN-QUESTION (P1.G0-C, Q12): A SAFEGUARDING CASE WITHOUT A HOUSEHOLD, for example a concern about
+#   a provider that involves no household yet. The access log (`SensitiveDetailsAccess`, on main)
+#   requires the household's customer ID. Placeholder: not allowed (422 `household_required`); such a
+#   concern is a SAFETY case, which holds no household details.
+# - OWNER AND SEVERITY CHANGES are not status changes: each adds an entry to the case's notes with its
+#   kind (OWNER_CHANGED, SEVERITY_CHANGED), who, when, and the old and new value as codes or IDs, with
+#   no text, so the case keeps its own record of them. They are not in the AuditLog (Design §15.5
+#   does not list them).
 # - Who opens a case: staff in Admin (`createAdminCase`, Idempotency-Key), for example from a call
 #   they logged. The customer's "Report an issue" (§6.7) and the provider's reports (§12.3) are
 #   Follow-ups: until their entry points exist, staff open the case from the contact.
@@ -691,22 +704,27 @@
 #   CLOSED is final. AWAITING_RESPONSE is Design §8.5's "awaiting customer or provider", with
 #   `awaitingParty` CUSTOMER or PROVIDER. Every change is one call (`changeAdminCaseStatus`) with
 #   the event, the `lockVersion` read, and an optional note; StatusHistory's reason is the
-#   resolution code or the awaited party, never the note.
-#   OPEN-QUESTION (P1.G0-C, Q8): WHETHER A RESOLVED CASE CLOSES BY ITSELF after some days, and whether
-#   the customer or provider must agree first, and how a resolution is classified. Placeholder: staff
+#   resolution code or the awaited party, always a code, never the note.
+#   OPEN-QUESTION (P1.G0-C, Q8): WHETHER A RESOLVED CASE CLOSES BY ITSELF after some days, whether the
+#   customer or provider must agree first, and how a resolution is classified. Placeholder: staff
 #   close it; nothing closes by itself; the resolution codes (CaseResolution) are ILLUSTRATIVE.
+# - The queue (`listAdminCases`) is ordered by the next open due time. A severity change moves a
+#   case's due times, so a cursor taken before it may skip or repeat that case; reload the first page
+#   to see the queue as it is now.
 #
 # SLA (Design §8.3: "Complaints and incidents | Safety: immediate; quality: same business day";
 # "Breached SLAs are highlighted and counted in reporting. Business hours and holidays follow the
 # market's calendar"). Each case has two due times, computed from per-market configuration by type
-# and severity when it is opened, and again from its opening time when its severity changes:
+# and severity when it is opened, and again when its severity changes (from the time of the change):
 #   `responseDueAt`    by when it must leave OPEN (someone has taken it up)
 #   `resolutionDueAt`  by when it must be RESOLVED
+# COMPLAINT, INCIDENT and DISPUTE due times are BUSINESS time, from markets'
+# `BusinessCalendarService.businessDeadline` (on main: the market's business hours and holidays).
+# SAFETY and SAFEGUARDING due times are ELAPSED time, around the clock ("Safety: immediate").
 # `responseBreached` and `resolutionBreached` are facts: the due time passed before the case left OPEN
 # or was RESOLVED; they stay true once set. A timer per due time (`support.case-sla:<caseId>:<kind>`,
-# rescheduled when the severity changes) marks the breach and notifies the owner, or the market's
-# case queue when there is no owner (communications, from `CaseSlaBreached`, Follow-ups). A case of a
-# restricted type notifies only holders of `support.view-safety-cases`.
+# rescheduled when the severity changes) marks the breach; the queue highlights and counts breached
+# cases (`breached=true`). Notifying the owner of a breach waits for a staff channel (Q13).
 #   OPEN-QUESTION (P1.G0-C, Q5): THE SLA VALUES. The design gives examples only, and the owner has set
 #   none. Placeholder: support's section of the market settings (markets.yaml, Follow-ups; until then
 #   application configuration), by severity with an optional override by type, every value
@@ -718,39 +736,44 @@
 #     LOW        PT24H            P10D
 #     SAFETY and SAFEGUARDING cases: respond within PT15M whatever their severity (§8.3 "Safety:
 #     immediate").
-#   Also open, and part of Q5: whether due times count business hours and holidays (placeholder:
-#   elapsed time, around the clock), and whether time AWAITING_RESPONSE stops the resolution clock
-#   (placeholder: no).
+#   Also part of Q5: whether time AWAITING_RESPONSE stops the resolution clock (placeholder: no).
 #
 # CASES AND GUARANTEE CLAIMS (D15, this file's GUARANTEE CLAIMS).
-#   OPEN-QUESTION (P1.G0-C, Q6): HOW A CASE RELATES TO A GUARANTEE CLAIM. The V0-C header proposed
-#   "every claim gets a case of its own". Placeholder, simpler: a claim is its own record with its
-#   own decision and is not a case; no case is opened for it automatically. When a complaint
-#   needs more than the guarantee's remedy (damage, conduct, safety), staff open a case and relate
-#   it to the visit, and the claim and the case appear side by side on the visit's timeline.
+#   OPEN-QUESTION (P1.G0-C, Q6): HOW A CASE RELATES TO A GUARANTEE CLAIM. Placeholder, simpler than
+#   the V0-C idea of a case for every claim: a claim is its own record with its own decision and is
+#   not a case; no case is opened for it automatically. When a complaint needs more than the
+#   guarantee's remedy (damage, conduct, safety), staff open a case and relate it to the visit, and
+#   the claim and the case are both visible from the visit.
 #
 # PROVIDER SOS (Design §12.3: "an SOS button in the provider app that alerts the ops live board with
 # location, plus optional emergency contacts, and starts a defined response procedure"; Plan P1.G3:
 # "An SOS appears on the live board within seconds and can't be dismissed without a recorded
 # outcome"; decision register, visit day Q18, accepted: "handled by the support work (P1.G3)").
-# - RAISE. The signed-in provider raises an alert (`raiseMySosAlert`) with their location when the
-#   phone has one (latitude, longitude, the device's accuracy estimate and the fix time) and
-#   optionally the visit they are at. An SOS is NEVER refused for its content: without a location
-#   it is raised without one, and an `occurrenceId` that is not one of the provider's current visits
-#   is dropped, not refused. It is idempotent twice over: a retry with the same Idempotency-Key
-#   returns the first answer, and while the provider has an alert that is not RESOLVED, a new raise
-#   returns THAT alert (200, not 201) and replaces its location with the newer fix, so a provider who
-#   presses the button again never opens a second alert, and staff see where they are now. The
-#   provider app sends it at once, retries with backoff while offline, and never waits for staff.
+# - RAISE (`raiseMySosAlert`). NEVER REFUSED to a signed-in provider: the only refusals are 401 (no
+#   valid token) and 403 (not a provider token). The body is optional and every field in it is
+#   optional; a location fix that is malformed or out of range, or an `occurrenceId` that is not one
+#   of the provider's current visits, is dropped, never refused; unknown properties are ignored. The
+#   market is the provider token's (an `X-Market` header is ignored here). The provider's status never
+#   blocks a raise: a SUSPENDED, offboarded or not yet active provider, or one with no visit today, is
+#   alerted on like any other.
+# - ONE UNRESOLVED ALERT PER PROVIDER is the natural key, so there is no Idempotency-Key. While the
+#   provider has an alert that is not RESOLVED, a raise returns THAT alert (200, not 201) and adds its
+#   fix; otherwise it raises a new one (201). Two raises at the same moment meet a unique index on the
+#   provider's unresolved alert: the server reads the winner's alert and answers with it (200), never
+#   with a conflict. A retry after the alert is RESOLVED raises a new alert, which is safe. A newer fix
+#   replaces the stored location only if its `fixedAt` (the receipt time when it has none) is later
+#   than the stored one's, so a retried older request never moves the location back. The provider app
+#   sends the raise at once, retries with backoff while offline, and never waits for staff.
 # - STATES (SosAlertStatus; support's transition table; StatusHistory record type `support.sos-alert`):
 #     (raise) -> OPEN [provider]
 #     OPEN -acknowledge-> ACKNOWLEDGED [staff with `support.respond-to-sos`: the caller takes it,
 #       so other staff see someone is on it]
 #     OPEN, ACKNOWLEDGED -resolve-> RESOLVED [the same; guard: `outcome` given]
 #   RESOLVED is final. THE OUTCOME IS REQUIRED: an alert leaves the live board only by RESOLVED, with
-#   an outcome code (a 422 without one), and there is no other way to dismiss,
-#   hide or cancel it, not even for the provider. A false alarm is resolved with outcome FALSE_ALARM.
-#   Resolving may name a case (`caseId`) that staff opened for it.
+#   an outcome code (a 422 without one), and there is no other way to dismiss, hide or cancel it, not
+#   even for the provider. A false alarm is resolved with outcome FALSE_ALARM. Resolving may name a
+#   case (`caseId`) that staff opened for it. SOS alerts appear on no record's timeline (their
+#   location must not spread); a case opened for one does, on the visit's and the provider's.
 #   OPEN-QUESTION (P1.G0-C, Q9): THE RESPONSE PROCEDURE (§12.3 "a defined response procedure") and
 #   WHO MAY RESOLVE AN ALERT. Placeholder: any staff user with `support.respond-to-sos` in the
 #   market, the one who acknowledged it or another; the outcome codes are ILLUSTRATIVE
@@ -762,37 +785,61 @@
 #   Placeholder: none; an SOS alerts staff only. Who the contacts are, how a provider records them,
 #   and whether they are told automatically are a privacy and safety question (Follow-ups: the
 #   provider module would hold the contacts).
-# - THE LIVE BOARD. Fulfilment's board never calls support, so the Admin live board page reads
-#   SOS alerts from support itself: it polls `listAdminSosAlerts` (OPEN and ACKNOWLEDGED by default,
-#   oldest first) every `pollAfterSeconds` of the response, next to fulfilment's
-#   `listAdminLiveBoardChanges`, and shows the alerts first, above the visits. A raised alert is in
-#   the first poll after it commits, so it appears within seconds. This settles fulfilment's
-#   OPEN-QUESTION (P1.E0-C, Q18) for P1.G3: fulfilment's board items and alerts never carry SOS
-#   alerts or coordinates, and no SPI is needed (fulfilment.yaml's VISIT EXTRAS suggestion of a
-#   `LiveBoardAlertSource` is not used; Follow-ups: update that text). Communications also notifies
-#   the market's holders of `support.respond-to-sos` at once (push and in-app) from `SosAlertRaised`
-#   (Follow-ups), so an alert is seen even when nobody has the board open.
+# - ESCALATION. A timer `support.sos-escalation:<alertId>`, due `sosEscalateAfterMinutes` after the
+#   raise, sets `escalated: true` on an alert that is still OPEN; the board shows escalated alerts
+#   first and highlighted.
+#   OPEN-QUESTION (P1.G0-C, Q14): WHAT HAPPENS WHEN NOBODY TAKES AN ALERT. Placeholder:
+#   `sosEscalateAfterMinutes` 2 (ILLUSTRATIVE), and escalation only flags the alert on the board;
+#   whom it should reach beyond the board (a supervisor, a phone call) waits for Q13.
+# - REACHING STAFF. The communications module has no staff recipients on main (`RecipientType` is
+#   CUSTOMER or PROVIDER) and staff have no push app, so today the live board is the only way an alert
+#   reaches staff.
+#   OPEN-QUESTION (P1.G0-C, Q13): HOW ON-CALL RESPONDERS ARE REACHED when nobody is watching the
+#   board (SMS to an on-call rota, a staff push app, a phone call), and the same for case SLA breaches.
+#   Placeholder: no notification; the live board only, guarded by the Market Pack check and the
+#   escalation flag. Once communications has a STAFF recipient type and a channel for it (Follow-ups),
+#   support's own `@ApplicationModuleListener` of its `SosAlertRaised` event calls
+#   `NotificationService.dispatch` (the pattern of communications' package-info on main).
+# - THE LIVE BOARD. Fulfilment's board never calls support, so the Admin live board page reads SOS
+#   alerts from support itself: it polls `listAdminSosAlerts` (OPEN and ACKNOWLEDGED by default,
+#   escalated first, then oldest first) every `pollAfterSeconds` of the response, next to
+#   fulfilment's `listAdminLiveBoardChanges`, and shows the alerts above the visits. A raised alert is
+#   in the first poll after it commits, so it appears within seconds. Staff who see the board
+#   (`fulfilment.view-visits`) but do not hold `support.view-sos-alerts` get the same list WITHOUT
+#   the location and the resolution note: an "SOS active" indicator, so nobody on the board misses an
+#   alert. This settles fulfilment's OPEN-QUESTION (P1.E0-C, Q18) for P1.G3: fulfilment's board items
+#   and alerts never carry SOS alerts or coordinates, and no SPI is needed (Follow-ups: update
+#   fulfilment.yaml's text, which suggested a `LiveBoardAlertSource`).
+# - NOBODY TO ANSWER. So that an alert is never raised into a market where nobody may answer it,
+#   support implements markets' `MarketPackCheck` (on main; an item without a check fails closed) for
+#   a new AUTOMATIC Market Pack item, proposed `SOS_RESPONDERS_ASSIGNED` (Design §13.4): it passes
+#   when at least one staff user in the market holds both `support.view-sos-alerts` and
+#   `support.respond-to-sos`, read through identity's published API (Follow-ups: markets adds the item
+#   to `MarketPackItem` and markets.yaml; identity publishes the read). A market cannot go live
+#   without it. Follow-ups: identity warns, when a role change or a disabled account would leave a
+#   LIVE market without such a user.
 # - LOCATION (Design §12.2, §12.3, §16; as fulfilment's GPS fixes, decision register visit day Q5,
 #   accepted). The provider's exact position is personal data.
-#   - Stored: the latest fix of the alert, rounded by the server to `sosCoordinateDecimalPlaces`
-#     decimal places (5, about 1 metre, ILLUSTRATIVE), its accuracy in whole metres, the device's fix
-#     time and the server's time of receipt. A fix taken more than `sosFixStaleAfterMinutes` before
-#     it was received is kept and shown with `stale: true`: an old location is better than none in
-#     an emergency. No location is collected before or after the alert: no tracking.
-#   - Visible: only to staff with `support.view-sos-alerts`, in `listAdminSosAlerts` and on the
-#     alert, with `Cache-Control: no-store`. Every response that carries an alert's coordinates is
-#     recorded in the AuditLog as an access (`support.sos-location.read`: the staff user, the alert
-#     IDs and the time, never the coordinates), at most once per staff user and alert per
-#     `sosLocationAccessAuditMinutes` (60), so the board's polling does not flood the chain. Never
-#     back to the provider, never to a customer, never on fulfilment's board items, in events,
-#     StatusHistory, notifications or logs (a notification says only that an SOS was raised).
+#   - Stored: the latest fix of the alert (above), rounded by the server to
+#     `sosCoordinateDecimalPlaces` decimal places (5, about 1 metre, ILLUSTRATIVE), its accuracy in
+#     whole metres, the device's fix time and the server's time of receipt. A fix taken more than
+#     `sosFixStaleAfterMinutes` before it was received is kept and shown with `stale: true`: an old
+#     location is better than none in an emergency. No location is collected before or after the
+#     alert: no tracking.
+#   - Visible: only to staff with `support.view-sos-alerts`, in `listAdminSosAlerts` and in the
+#     acknowledge and resolve responses, with `Cache-Control: no-store`. Every response that carries
+#     an alert's coordinates is recorded in the AuditLog as an access (`support.sos-location.read`:
+#     the staff user, the alert IDs and the time, never the coordinates), at most once per staff user
+#     and alert per `sosLocationAccessAuditMinutes` (60), so the board's polling does not flood the
+#     chain. Never back to the provider, never to a customer, never on fulfilment's board items or on a
+#     timeline, in events, StatusHistory, notifications or logs.
 #   - Kept: the coordinates are deleted by the timer `support.sos-location-purge:<alertId>`,
 #     `sosLocationRetentionDays` after the alert is RESOLVED; `locationRetainedUntil` says when. The
 #     accuracy and times stay as evidence. An alert that is not RESOLVED keeps its location.
-#   OPEN-QUESTION (P1.G0-C, Q7): HOW LONG AN SOS LOCATION IS KEPT, and whether a case related to it
-#   keeps it longer. Placeholder: `sosLocationRetentionDays` 30 (ILLUSTRATIVE, within fulfilment's
-#   accepted 14 to 30 days for GPS data, to be confirmed with data-protection counsel), the same when
-#   a case names it.
+#   OPEN-QUESTION (P1.G0-C, Q7): HOW LONG AN SOS LOCATION IS KEPT, and whether it is kept longer when
+#   the alert's resolution names a case. Placeholder: `sosLocationRetentionDays` 30 (ILLUSTRATIVE,
+#   within fulfilment's accepted 14 to 30 days for GPS data, to be confirmed with data-protection
+#   counsel), the same when a case is named.
 #
 # PERMISSIONS (Design §9.2, limited to a market). Staff act in the market named by `X-Market`
 # (required: 400 without it), with the permission each operation names (403 without it, with the
@@ -803,48 +850,54 @@
 #   OPEN-QUESTION (P1.G0-C, Q11): which roles hold these permissions (identity seeds no roles; Design
 #   §9.2 is illustrative: "Support: complaints, customer communication"; "Dispatcher / supervisor:
 #   live board, escalations"; "Safeguarding officer: safety incidents"). Placeholder: nobody holds
-#   them until identity's roles are seeded. So that an SOS is never missed, P1.G3 must not go live
-#   before some staff user in the market holds `support.view-sos-alerts` and
-#   `support.respond-to-sos` (a launch check, Follow-ups). Proposed codes, none granted by a migration:
+#   them until identity's roles are seeded; the Market Pack check above keeps a market from going
+#   live until someone holds the SOS permissions. Proposed codes, none granted by a migration:
 #     support.view-cases          cases of type COMPLAINT, INCIDENT and DISPUTE, with their notes
 #     support.manage-cases        open them, change their status, owner and severity, add notes
 #                                 (with view-cases)
-#     support.view-safety-cases   cases of type SAFETY and SAFEGUARDING, with their notes
+#     support.view-safety-cases   cases of type SAFETY and SAFEGUARDING; a SAFEGUARDING case's
+#                                 summary and notes also need `support.view-safeguarding-notes`
+#                                 (P1.S0-C, on main), and are absent without it
 #     support.manage-safety-cases open and change them (with view-safety-cases)
 #     support.view-sos-alerts     SOS alerts with their location (each read audited, above)
 #     support.respond-to-sos      acknowledge and resolve an SOS alert (with view-sos-alerts)
+#   Staff with only `fulfilment.view-visits` see the location-free list (THE LIVE BOARD).
 #
-# FREE TEXT AND AUDIT. A case's summary, its notes, and an SOS resolution note are free text kept on
-# their record, where they can be erased; never logged, never in events, StatusHistory or the
-# AuditLog. Each input tells staff not to type phone numbers, health details, ID numbers or payment
-# details; a safeguarding case's details about a child or an elderly person stay in the booking
-# answers and support's safeguarding records, not in the case text. Reads of a SAFEGUARDING case's
-# notes are recorded in the access log of sensitive household details (SAFEGUARDING above,
-# `SensitiveDetailsAccessRecorder`), like the safeguarding staff notes. Recorded in the AuditLog,
-# with IDs and codes only: every SOS resolution (`support.sos-alert.resolved`, with the outcome), the
-# SOS location reads above, and every change of a case's owner or severity
-# (`support.case.owner-changed`, `support.case.severity-changed`, with from and to).
+# FREE TEXT, ACCESS LOG AND AUDIT. A case's summary, its notes, and an SOS resolution note are free
+# text kept on their record, where they can be erased; never logged, never in events, StatusHistory
+# or the AuditLog. Each input tells staff not to type phone numbers, health details, ID numbers or
+# payment details; a child's or an elderly person's details stay in the booking answers and the
+# safeguarding records, not in the case text. A SAFEGUARDING case is treated like the safeguarding
+# records (SAFEGUARDING above): every read of its summary or notes, and every read of its contacts
+# and follow-up tasks (communications.yaml, through support's TimelineSource answer), is recorded in
+# the access log of sensitive household details (`SensitiveDetailsAccessRecorder`, on main) with the
+# case's household (its `customer.customer` related record) as `customerId`, record type
+# `support.case`, and sections such as `case-summary`, `case-notes`, `contacts`. Recorded in the
+# AuditLog, with IDs and codes only: every SOS resolution (`support.sos-alert.resolved`, with the
+# outcome) and the SOS location reads above.
 #
 # EVENTS (published after commit, MarketEvent, IDs and codes only, no personal data, no location):
-#   `SosAlertRaised` (eventId, marketId, alertId, providerId), for communications (notify responders)
-#   `SosAlertStatusChanged` (eventId, marketId, alertId, providerId, from, to)
-#   `CaseStatusChanged` (eventId, marketId, caseId, type, severity, from, to)
-#   `CaseSlaBreached` (eventId, marketId, caseId, type, severity, which due time)
-# Listeners record their work with `ProcessedEvents.processOnce`.
+# `SosAlertRaised` (eventId, marketId, alertId, providerId) and `CaseSlaBreached` (eventId, marketId,
+# caseId, type, severity, which due time), for support's OWN listeners (notifications, once Q13 is
+# settled). Communications listens to no support event: support implements communications'
+# `TimelineSource`, so the reverse dependency would be a cycle. Listeners record their work with
+# `ProcessedEvents.processOnce`.
 #
-# RETRIES. `createAdminCase`, `addAdminCaseNote` and `raiseMySosAlert` carry fulfilment's
-# `Idempotency-Key` header (fulfilment.yaml IdempotencyKey and its rules). Every other change sends
-# the `lockVersion` read; a stale one is 409 `concurrent-change`. Adding a note does not change the
-# case's `lockVersion`.
+# RETRIES. `createAdminCase` and `addAdminCaseNote` carry fulfilment's `Idempotency-Key` header
+# (fulfilment.yaml IdempotencyKey and its rules). `raiseMySosAlert` has none (its natural key, above).
+# Every other change sends the `lockVersion` read; a stale one is 409 `concurrent-change`. Adding a
+# note does not change the case's `lockVersion`.
 #
 # PROBLEMS. 409: `urn:home-service:problem:case-state-conflict` (no such transition from the case's
 # status), `urn:home-service:problem:sos-alert-state-conflict` (the alert's status does not allow
 # this), `concurrent-change` (shared.yaml ConcurrentChange) and `idempotency-request-in-progress`
 # (fulfilment). Retrying a state conflict does not help. 422: booking's InvalidInputProblem with one
-# code per problem (each operation lists its codes), or fulfilment's `idempotency-key-reused`.
+# code per problem (each operation lists its codes), or fulfilment's `idempotency-key-reused`. None
+# of them applies to `raiseMySosAlert`.
 #
 # CONFIGURATION (per market; every value ILLUSTRATIVE until the owner sets it):
 #   caseSla                        the table above (Q5)
+#   sosEscalateAfterMinutes        2 (Q14)
 #   sosCoordinateDecimalPlaces     5, about 1 metre (as fulfilment's GPS fixes)
 #   sosFixStaleAfterMinutes        10 (as fulfilment's `gpsFixDelayedAfterMinutes`)
 #   sosLocationRetentionDays       30 after RESOLVED (Q7)
@@ -2032,7 +2085,8 @@ paths:
         still open (`responseDueAt` while OPEN, then `resolutionDueAt` until RESOLVED), then ID;
         RESOLVED and CLOSED cases after them, newest first. Filters: status (every status but CLOSED
         by default), type, severity, owner (the caller's own staff user ID for "my cases"), a related
-        record (both `recordType` and `recordId`, 422 with only one) and breached only. Cases of a
+        record (both `recordType` and `recordId`, 422 with only one) and breached only. A severity
+        change moves a case in this order, so a cursor may then skip or repeat it. Cases of a
         restricted type (SAFETY, SAFEGUARDING) are left out without `support.view-safety-cases`.
         Staff: `support.view-cases` or `support.view-safety-cases` in the market named by `X-Market`
         (400 without the header); with only one of them, only the cases it covers.
@@ -2077,10 +2131,11 @@ paths:
       tags: [support]
       summary: "Open a case (staff)"
       description: >-
-        Opens a case in OPEN with its type, topic, severity, summary, related records and, optionally,
-        its owner; its SLA due times are computed from the market's configuration (file header, SLA).
+        Opens a case in OPEN with its type, severity, summary, related records and, optionally, its
+        owner; its SLA due times are computed from the market's configuration (file header, SLA).
         422 codes: `record_not_found` (a related record that does not exist in the market),
-        `too_many_records`, `owner_not_eligible`. A retry with the same Idempotency-Key returns the
+        `too_many_records`, `owner_not_eligible`, `household_required` (a SAFEGUARDING case without a
+        `customer.customer` related record, Q12). A retry with the same Idempotency-Key returns the
         first answer. Staff: `support.manage-cases` and `support.view-cases` for COMPLAINT, INCIDENT
         and DISPUTE; `support.manage-safety-cases` and `support.view-safety-cases` for SAFETY and
         SAFEGUARDING; in the market named by `X-Market` (400 without the header).
@@ -2134,9 +2189,10 @@ paths:
         The case with its SLA due times and breaches, its related records, its notes and its
         `lockVersion`. Its status history and contacts are on its timeline
         (communications.yaml `getAdminRecordTimeline`, record type `support.case`). A case of a
-        restricted type is answered with 404 without `support.view-safety-cases`; reading a
-        SAFEGUARDING case's notes is recorded in the access log. Staff: the view permission of the
-        case's type in the market named by `X-Market` (400 without the header).
+        restricted type is answered with 404 without `support.view-safety-cases`. A SAFEGUARDING
+        case's summary and notes are absent without `support.view-safeguarding-notes`, and every read
+        of them is recorded in the access log of sensitive household details. Staff: the view
+        permission of the case's type in the market named by `X-Market` (400 without the header).
       security:
         - bearerAuth: []
       parameters:
@@ -2233,8 +2289,8 @@ paths:
         Sets the case's owner, a staff user who holds the manage permission of its type in the
         market (and `support.approve-safeguarding` for a SAFEGUARDING case), or the caller's own ID
         to take it; 422 `owner_not_eligible` otherwise. Its status and due times stay. A CLOSED case
-        is 409 `case-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. Recorded in
-        the AuditLog. A case of a restricted type is answered with 404 without
+        is 409 `case-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. Recorded as a
+        note of kind OWNER_CHANGED. A case of a restricted type is answered with 404 without
         `support.view-safety-cases`. Staff: the manage and view permissions of the case's type in
         the market named by `X-Market` (400 without the header).
       security:
@@ -2282,10 +2338,10 @@ paths:
       tags: [support]
       summary: "Change a case's severity, and so its SLA due times (staff)"
       description: >-
-        Sets the severity and computes the due times again from the case's opening time (file
-        header, SLA); a breach already recorded stays. A RESOLVED or CLOSED case is 409
-        `case-state-conflict`; a stale `lockVersion` is 409 `concurrent-change`. Recorded in the
-        AuditLog. A case of a restricted type is answered with 404 without
+        Sets the severity and computes the due times again from the time of the change (file header,
+        SLA); a breach already recorded stays. A RESOLVED or CLOSED case is 409 `case-state-conflict`;
+        a stale `lockVersion` is 409 `concurrent-change`. Recorded as a note of kind
+        SEVERITY_CHANGED. A case of a restricted type is answered with 404 without
         `support.view-safety-cases`. Staff: the manage and view permissions of the case's type in
         the market named by `X-Market` (400 without the header).
       security:
@@ -2384,21 +2440,21 @@ paths:
       tags: [support]
       summary: "Raise an SOS alert (provider)"
       description: >-
-        Alerts operations at once (file header, PROVIDER SOS). Never refused for its content: the
-        location is optional, and an `occurrenceId` that is not one of the provider's current
-        visits is dropped. While the provider has an alert that is not RESOLVED, the same alert is
-        returned with 200 and its location replaced by this newer fix; otherwise a new alert is
-        raised (201). A retry with the same Idempotency-Key returns the first answer. The response
-        never echoes the location. Providers only (403 for customer and staff tokens), in the market
-        of their token.
+        Alerts operations at once (file header, PROVIDER SOS). NEVER REFUSED to a signed-in provider:
+        the only refusals are 401 and 403 (not a provider token). The body is optional and every field
+        is optional; a malformed or out-of-range fix, or an `occurrenceId` that is not one of the
+        provider's current visits, is dropped. The provider's status (for example SUSPENDED in the
+        middle of a visit) never blocks it. The market is the token's; an `X-Market` header is ignored.
+        No Idempotency-Key: while the provider has an alert that is not RESOLVED, the same alert is
+        returned with 200 and the fix is added (it replaces the stored location only if it is newer);
+        otherwise a new alert is raised (201). A retry after the alert is RESOLVED raises a new one.
+        The response never echoes the location. Providers only.
       security:
         - bearerAuth: []
       parameters:
         - $ref: './shared.yaml#/components/parameters/CorrelationId'
-        - $ref: './shared.yaml#/components/parameters/Market'
-        - $ref: './fulfilment.yaml#/components/parameters/IdempotencyKey'
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
@@ -2410,7 +2466,7 @@ paths:
                 $ref: '#/components/examples/SosAlertInputNoLocation'
       responses:
         '200':
-          description: The provider's alert that was already open, with its location updated.
+          description: The provider's alert that was already open, with the fix added.
           headers:
             X-Correlation-Id:
               $ref: './shared.yaml#/components/headers/CorrelationId'
@@ -2433,16 +2489,10 @@ paths:
               examples:
                 open:
                   $ref: '#/components/examples/MySosAlertOpen'
-        '400':
-          $ref: './shared.yaml#/components/responses/BadRequest'
         '401':
           $ref: './identity.yaml#/components/responses/Unauthorized'
         '403':
           $ref: './identity.yaml#/components/responses/Forbidden'
-        '409':
-          $ref: '#/components/responses/SosConflict'
-        '422':
-          $ref: '#/components/responses/SosInvalidInput'
   /api/v1/provider/sos-alerts/{alertId}:
     parameters:
       - $ref: '#/components/parameters/SosAlertId'
@@ -2489,13 +2539,15 @@ paths:
       tags: [support]
       summary: "List SOS alerts with their location, for the live board (staff)"
       description: >-
-        The market's SOS alerts, OPEN and ACKNOWLEDGED by default, oldest first (by `raisedAt`,
-        then ID); with a status filter that includes RESOLVED, RESOLVED ones come after them, newest
-        first. The Admin live board polls it every `pollAfterSeconds` and shows these alerts above
-        the visits (file header, THE LIVE BOARD). Each alert carries the provider's latest location
+        The market's SOS alerts, OPEN and ACKNOWLEDGED by default, escalated ones first, then oldest
+        first (by `raisedAt`, then ID); with a status filter that includes RESOLVED, RESOLVED ones
+        come after them, newest first. The Admin live board polls it every `pollAfterSeconds` and
+        shows these alerts above the visits (file header, THE LIVE BOARD). Each alert carries the provider's latest location
         while it is kept, with `Cache-Control: no-store`; the read is recorded in the AuditLog (file
         header, LOCATION). Staff: `support.view-sos-alerts` in the market named by `X-Market` (400
-        without the header).
+        without the header). Staff with `fulfilment.view-visits` but without
+        `support.view-sos-alerts` get the same list without `location` and `resolutionNote`, the
+        board's "SOS active" indicator, and nothing is audited for them.
       security:
         - bearerAuth: []
       parameters:
@@ -4245,10 +4297,6 @@ components:
         Design §8.5's case types, with SAFEGUARDING for §12.4's safeguarding cases. SAFETY and
         SAFEGUARDING are restricted (file header, PERMISSIONS).
       enum: [COMPLAINT, INCIDENT, SAFETY, SAFEGUARDING, DISPUTE]
-    CaseTopic:
-      type: string
-      description: What the case is about (Design §6.7's "quality, damage, missing items, conduct and safety"), plus PAYMENT and OTHER.
-      enum: [QUALITY, DAMAGE, MISSING_ITEMS, CONDUCT, SAFETY, PAYMENT, OTHER]
     CaseSeverity:
       type: string
       description: The case's severity; with its type, it sets the SLA due times (file header, SLA).
@@ -4303,13 +4351,11 @@ components:
         $ref: './communications.yaml#/components/schemas/RecordRef'
     AdminCaseInput:
       type: object
-      required: [type, topic, severity, reportedBy, summary, relatedRecords]
+      required: [type, severity, reportedBy, summary, relatedRecords]
       additionalProperties: false
       properties:
         type:
           $ref: '#/components/schemas/CaseType'
-        topic:
-          $ref: '#/components/schemas/CaseTopic'
         severity:
           $ref: '#/components/schemas/CaseSeverity'
         reportedBy:
@@ -4324,13 +4370,27 @@ components:
           description: The staff user who owns it; none when absent.
     CaseNote:
       type: object
-      description: A staff note on a case. Its text is absent once erased.
-      required: [id, writtenAt, writtenBy]
+      description: >-
+        An entry in a case's notes. STAFF: a staff note, whose text is absent once erased (and, on a
+        SAFEGUARDING case, without `support.view-safeguarding-notes`). OWNER_CHANGED and
+        SEVERITY_CHANGED: a change, with `fromValue` and `toValue` (a staff user ID, or a severity)
+        and no text.
+      required: [id, kind, writtenAt, writtenBy]
       additionalProperties: false
       properties:
         id:
           type: string
           format: uuid
+        kind:
+          type: string
+          enum: [STAFF, OWNER_CHANGED, SEVERITY_CHANGED]
+        fromValue:
+          type: string
+          maxLength: 64
+          description: The old owner's staff user ID or the old severity; absent when there was no owner.
+        toValue:
+          type: string
+          maxLength: 64
         writtenAt:
           type: string
           format: date-time
@@ -4344,8 +4404,9 @@ components:
       type: object
       description: >-
         A case. Lists leave out its summary and notes; the single-case reads and changes include them
-        (notes oldest first). The summary is absent once erased.
-      required: [id, reference, type, topic, severity, status, reportedBy, relatedRecords, openedAt, openedBy, responseDueAt, resolutionDueAt, responseBreached, resolutionBreached, slaIllustrative, lockVersion]
+        (notes oldest first). The summary is absent once erased, and on a SAFEGUARDING case without
+        `support.view-safeguarding-notes`.
+      required: [id, reference, type, severity, status, reportedBy, relatedRecords, openedAt, openedBy, responseDueAt, resolutionDueAt, responseBreached, resolutionBreached, slaIllustrative, lockVersion]
       additionalProperties: false
       properties:
         id:
@@ -4357,8 +4418,6 @@ components:
           pattern: '^CS-[0-9A-Z]{4}-[0-9A-Z]{4}$'
         type:
           $ref: '#/components/schemas/CaseType'
-        topic:
-          $ref: '#/components/schemas/CaseTopic'
         severity:
           $ref: '#/components/schemas/CaseSeverity'
         status:
@@ -4479,8 +4538,8 @@ components:
       description: >-
         The phone's location fix. Stored rounded (file header, LOCATION); never logged. Not range-checked
         by the schema, so an SOS is never refused for it: a fix with a coordinate out of range, or a
-        negative accuracy, is dropped and the alert is raised without a location.
-      required: [latitude, longitude]
+        negative accuracy, or without a latitude or longitude, is dropped and the alert is raised
+        without a location. Every field is optional.
       properties:
         latitude:
           type: number
@@ -4554,10 +4613,11 @@ components:
     AdminSosAlert:
       type: object
       description: >-
-        An SOS alert for staff. `location` is absent when the provider's phone sent none, and once it
-        is deleted (`locationDeletedAt`). The provider's name and phone number are on the provider
-        record (provider.yaml), not here.
-      required: [id, providerId, status, raisedAt, lockVersion]
+        An SOS alert for staff. `location` is absent when the provider's phone sent none, once it is
+        deleted (`locationDeletedAt`), and for staff without `support.view-sos-alerts` (the
+        location-free indicator), who also get no `resolutionNote`. The provider's name and phone
+        number are on the provider record (provider.yaml), not here.
+      required: [id, providerId, status, raisedAt, escalated, lockVersion]
       additionalProperties: false
       properties:
         id:
@@ -4578,7 +4638,10 @@ components:
         lastRaisedAt:
           type: string
           format: date-time
-          description: When the provider last pressed the button again (and the location was replaced).
+          description: When the provider last pressed the button again.
+        escalated:
+          type: boolean
+          description: Still OPEN `sosEscalateAfterMinutes` after the raise (file header, ESCALATION).
         location:
           $ref: '#/components/schemas/SosLocation'
         locationRetainedUntil:
@@ -4834,11 +4897,10 @@ components:
               $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
     SosConflict:
       description: >-
-        409, with one of three problem types. `urn:home-service:problem:sos-alert-state-conflict`:
+        409, with one of two problem types. `urn:home-service:problem:sos-alert-state-conflict`:
         the alert's status does not allow this (for example it is already RESOLVED); retrying does
         not help. `urn:home-service:problem:concurrent-change`: a stale `lockVersion`; reload and
-        retry. `urn:home-service:problem:idempotency-request-in-progress`: the same Idempotency-Key
-        is still being handled (the provider app retries shortly).
+        retry. A raise never gets either.
       headers:
         X-Correlation-Id:
           $ref: './shared.yaml#/components/headers/CorrelationId'
@@ -4851,24 +4913,17 @@ components:
               $ref: '#/components/examples/SosAlertStateConflictProblem'
             concurrentChange:
               $ref: './booking.yaml#/components/examples/ConcurrentChangeProblem'
-            inProgress:
-              $ref: './fulfilment.yaml#/components/examples/IdempotencyInProgressProblem'
     SosInvalidInput:
       description: >-
-        422, one of two bodies. Well-formed but not acceptable, with the list of what is wrong
-        (booking's InvalidInputProblem, with `errors`): for a resolution, a missing `outcome` or
-        `case_not_found`. A raise is never refused for its content; for it, only the Idempotency-Key
-        problem applies. Or `urn:home-service:problem:idempotency-key-reused` (fulfilment's
-        plain Problem, without `errors`).
+        422 for a resolution only, with the list of what is wrong (booking's InvalidInputProblem,
+        with `errors`): a missing `outcome`, or `case_not_found`. A raise never gets it.
       headers:
         X-Correlation-Id:
           $ref: './shared.yaml#/components/headers/CorrelationId'
       content:
         application/problem+json:
           schema:
-            oneOf:
-              - $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
-              - $ref: './fulfilment.yaml#/components/schemas/IdempotencyKeyReusedProblem'
+            $ref: './booking.yaml#/components/schemas/InvalidInputProblem'
           examples:
             outcomeMissing:
               summary: A resolution without an outcome
@@ -4880,8 +4935,6 @@ components:
                 errors:
                   - pointer: /outcome
                     code: required
-            idempotencyKeyReused:
-              $ref: './fulfilment.yaml#/components/examples/IdempotencyKeyReusedProblem'
   examples:
     SafeguardingStateConflictProblem:
       summary: The record's state does not allow this; retrying does not help
@@ -5716,7 +5769,6 @@ components:
       summary: A customer's damage complaint after a visit, logged from a call
       value:
         type: COMPLAINT
-        topic: DAMAGE
         severity: MEDIUM
         reportedBy: CUSTOMER
         summary: Customer reports a cracked vase after the visit.
@@ -5731,7 +5783,6 @@ components:
         id: 0195c0de-0000-7000-8000-0000000000a5
         reference: CS-7K2M-4Q9X
         type: COMPLAINT
-        topic: DAMAGE
         severity: MEDIUM
         status: OPEN
         reportedBy: CUSTOMER
@@ -5756,7 +5807,6 @@ components:
         id: 0195c0de-0000-7000-8000-0000000000a5
         reference: CS-7K2M-4Q9X
         type: COMPLAINT
-        topic: DAMAGE
         severity: MEDIUM
         status: INVESTIGATING
         reportedBy: CUSTOMER
@@ -5776,6 +5826,7 @@ components:
         summary: Customer reports a cracked vase after the visit.
         notes:
           - id: 0195c0de-0000-7000-8000-0000000000a6
+            kind: STAFF
             writtenAt: '2027-01-12T08:30:00Z'
             writtenBy: 0195c0de-0000-7000-8000-00000000a001
             text: Asked the provider for their account of the visit.
@@ -5787,7 +5838,6 @@ components:
           - id: 0195c0de-0000-7000-8000-0000000000a5
             reference: CS-7K2M-4Q9X
             type: COMPLAINT
-            topic: DAMAGE
             severity: MEDIUM
             status: OPEN
             reportedBy: CUSTOMER
@@ -5818,6 +5868,7 @@ components:
       summary: A staff note
       value:
         id: 0195c0de-0000-7000-8000-0000000000a6
+        kind: STAFF
         writtenAt: '2027-01-12T08:30:00Z'
         writtenBy: 0195c0de-0000-7000-8000-00000000a001
         text: Asked the provider for their account of the visit.
@@ -5863,6 +5914,7 @@ components:
             occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000101
             status: OPEN
             raisedAt: '2027-01-12T09:15:00Z'
+            escalated: false
             location:
               latitude: 0.0001
               longitude: 0.0002
@@ -5880,6 +5932,7 @@ components:
         occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000101
         status: ACKNOWLEDGED
         raisedAt: '2027-01-12T09:15:00Z'
+        escalated: false
         location:
           latitude: 0.0001
           longitude: 0.0002
@@ -5904,6 +5957,7 @@ components:
         occurrenceId: 0194a1b2-3c00-7d00-8e00-000000000101
         status: RESOLVED
         raisedAt: '2027-01-12T09:15:00Z'
+        escalated: false
         location:
           latitude: 0.0001
           longitude: 0.0002
