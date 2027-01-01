@@ -122,7 +122,7 @@ class TrainingLibraryIntegrationTest {
 		TrainingModuleView created = this.fixtures.draft(TrainingFixtures.uniqueCode("test-incomplete"), false);
 
 		TrainingInvalidInputException refusal = catchThrowableOfType(TrainingInvalidInputException.class,
-				() -> inEthiopia(() -> this.fixtures.library.publish(created.id(), created.lockVersion(), null, STAFF)));
+				() -> inEthiopia(() -> this.fixtures.library.publish(created.id(), created.lockVersion(), null, List.of(), STAFF)));
 
 		assertThat(refusal.errors()).contains(new InputError("/content/lessons", "lessons_required"),
 				new InputError("/content/quiz", "assessment_required"));
@@ -158,7 +158,7 @@ class TrainingLibraryIntegrationTest {
 		assertThat(inEthiopia(() -> this.fixtures.library.version(published.id(), 1)).content())
 			.isEqualTo(content(true, false));
 		TrainingModuleView two = inEthiopia(
-				() -> this.fixtures.library.publish(published.id(), redrafted.lockVersion(), "Test note", STAFF));
+				() -> this.fixtures.library.publish(published.id(), redrafted.lockVersion(), "Test note", List.of(), STAFF));
 		assertThat(two.currentVersion()).isEqualTo(2);
 		assertThat(inEthiopia(() -> this.fixtures.library.version(published.id(), 2)).passMarkPercent()).isEqualTo(50);
 		assertThat(history(published.id())).containsExactly("null>DRAFT", "DRAFT>PUBLISHED", "PUBLISHED>PUBLISHED");
@@ -243,12 +243,14 @@ class TrainingLibraryIntegrationTest {
 	void theSettingsAreTheMarketsIllustrativeOnes() {
 		TrainingSettingsView seeded = inEthiopia(() -> this.settings.current());
 
-		// Q3 as the owner decided (3 retakes, then a 24-hour wait), seeded for each market.
-		assertThat(seeded).isEqualTo(new TrainingSettingsView(80, 3, 24, 336, true, 60, true));
+		// Q3 as the owner decided (3 retakes, then a 24-hour wait), and Q14 (a 90-day grace period),
+		// seeded for each market.
+		assertThat(seeded).isEqualTo(new TrainingSettingsView(80, 3, 24, 336, true, 60, 90, true));
 		TrainingSettingsView uganda = MarketScope.call(UGANDA, () -> this.settings.current());
 		assertThat(uganda.illustrative()).isTrue();
 		assertThat(uganda.quizRetakeLimit()).isEqualTo(3);
 		assertThat(uganda.quizRetakeWaitHours()).isEqualTo(24);
+		assertThat(uganda.certificationGraceDays()).isEqualTo(90);
 	}
 
 	private List<String> history(UUID moduleId) {

@@ -18,6 +18,7 @@ import com.homeservice.api.provider.persistence.ProviderQueries.LevelRow;
 import com.homeservice.api.provider.persistence.ProviderQueries.SkillDefinitionRow;
 import com.homeservice.api.provider.persistence.ProviderSkillEntity;
 import com.homeservice.api.provider.persistence.ProviderSkillRepository;
+import com.homeservice.api.provider.persistence.StageRecordRepository;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.statemachine.Actor;
 
@@ -42,16 +43,60 @@ public class ProviderCertifications {
 
 	static final String LEVEL_APPLIED_ACTION = "provider.skills.training-level-applied";
 
+	static final String TRAINING_PASSED_ACTION = "provider.stage.training-passed";
+
+	/** The status-history source of what the training module records. */
+	static final String TRAINING_SOURCE = "training-module";
+
 	private final ProviderRecords records;
 
 	private final ProviderSkillRepository skills;
 
+	private final StageRecordRepository stages;
+
+	private final ProviderTransitions transitions;
+
 	private final EntityManager entityManager;
 
-	ProviderCertifications(ProviderRecords records, ProviderSkillRepository skills, EntityManager entityManager) {
+	ProviderCertifications(ProviderRecords records, ProviderSkillRepository skills, StageRecordRepository stages,
+			ProviderTransitions transitions, EntityManager entityManager) {
 		this.records = records;
 		this.skills = skills;
+		this.stages = stages;
+		this.transitions = transitions;
 		this.entityManager = entityManager;
+	}
+
+	/**
+	 * Records the TRAINING stage as PASSED by the system, when the training module finds the required
+	 * modules and sign-offs complete (training.yaml, TRAINING stage; training Q8, decided by the owner
+	 * on 2026-12-31: "automatic once the required modules and sign-offs are complete"). Only a stage
+	 * not yet recorded, of an APPLICANT, ACTIVE or SUSPENDED record: a TRAINING outcome staff recorded,
+	 * PASSED or FAILED, is left to staff. Through the stage outcome table, with its history, the
+	 * AuditLog entry with the award it comes from, and {@link ProviderEligibilityChanged}. Idempotent:
+	 * a second call does nothing.
+	 * @param awardId the training award that completed the training, for the AuditLog
+	 * @return whether the stage was recorded
+	 * @throws ProviderNotFoundException for a provider that is not the market's
+	 * @throws com.homeservice.api.shared.market.MarketScopeRequiredException without a current market
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public boolean passTrainingStage(UUID providerId, UUID awardId) {
+		MarketScope.require();
+		ProviderEntity provider = this.records.lock(providerId);
+		if (!provider.getStatus().isInPipelineOrActive()
+				|| this.stages.findByProviderIdAndStage(providerId, PipelineStage.TRAINING).isPresent()) {
+			return false;
+		}
+		this.entityManager.lock(provider, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
+		// Its side effect publishes ProviderEligibilityChanged.
+		this.transitions.recordStage(provider, PipelineStage.TRAINING, StageOutcome.PASSED, TRAINING,
+				StageOutcomeLifecycle.Context.READY, null, null, null, TRAINING_SOURCE);
+		this.records.recordAction(TRAINING, TRAINING_PASSED_ACTION, ProviderLifecycle.RECORD_TYPE, providerId,
+				Map.of("awardId", awardId.toString()));
+		this.records.refreshCurrentStage(provider);
+		this.records.flush();
+		return true;
 	}
 
 	/**

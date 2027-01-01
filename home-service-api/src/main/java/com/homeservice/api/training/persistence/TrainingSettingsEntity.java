@@ -9,8 +9,8 @@ import org.jspecify.annotations.Nullable;
 import com.homeservice.api.shared.persistence.MarketScopedEntity;
 
 /**
- * The market's quiz settings (training.yaml TrainingSettings), seeded by migration; every value
- * ILLUSTRATIVE until the owner decides (Q2, Q3, Q4). Read only: a change is a new migration.
+ * The market's quiz and certification settings (training.yaml TrainingSettings), seeded by
+ * migration; every value ILLUSTRATIVE (Q2, Q3, Q4, Q14). Read only: a change is a new migration.
  */
 @Entity
 @Table(name = "training_settings")
@@ -33,6 +33,9 @@ public class TrainingSettingsEntity extends MarketScopedEntity {
 
 	@Column(name = "online_submission_window_minutes", nullable = false, updatable = false)
 	private int onlineSubmissionWindowMinutes;
+
+	@Column(name = "certification_grace_days", updatable = false)
+	private @Nullable Integer certificationGraceDays;
 
 	@Column(name = "illustrative", nullable = false, updatable = false)
 	private boolean illustrative;
@@ -62,6 +65,11 @@ public class TrainingSettingsEntity extends MarketScopedEntity {
 
 	public int getOnlineSubmissionWindowMinutes() {
 		return onlineSubmissionWindowMinutes;
+	}
+
+	/** Q14: days to complete the modules a path change adds to a held level; null: not configured. */
+	public @Nullable Integer getCertificationGraceDays() {
+		return certificationGraceDays;
 	}
 
 	public boolean isIllustrative() {

@@ -16,7 +16,8 @@
  * {@link com.homeservice.api.training.MyTrainingService} and
  * {@link com.homeservice.api.training.MyCertificationService} (provider app),
  * {@link com.homeservice.api.training.TrainingCompletions} (other modules), their views and
- * exceptions, the transition tables, and the events
+ * exceptions, the transition tables (certification path changes are maker-checker, Q1), and the
+ * events
  * {@link com.homeservice.api.training.TrainingModuleCompleted},
  * {@link com.homeservice.api.training.CertificationAwarded},
  * {@link com.homeservice.api.training.CertificationAwardEnded},

@@ -111,19 +111,19 @@ class TrainingTransitionTablesIntegrationTest {
 		@Override
 		public CertificationAwardLifecycle.Context passingContext(
 				Transition<CertificationAwardStatus, CertificationAwardLifecycle.Event, CertificationAwardLifecycle.Context> row) {
-			return new CertificationAwardLifecycle.Context(true);
+			return new CertificationAwardLifecycle.Context(true, true);
 		}
 
 		@Override
 		public Optional<CertificationAwardLifecycle.Context> failingContext(
 				Transition<CertificationAwardStatus, CertificationAwardLifecycle.Event, CertificationAwardLifecycle.Context> row) {
-			return Optional.of(new CertificationAwardLifecycle.Context(false));
+			return Optional.of(new CertificationAwardLifecycle.Context(false, false));
 		}
 
 		@Override
 		public CertificationAwardLifecycle.Context anyContext(CertificationAwardStatus state,
 				CertificationAwardLifecycle.Event event) {
-			return new CertificationAwardLifecycle.Context(true);
+			return new CertificationAwardLifecycle.Context(true, true);
 		}
 
 	};

@@ -7,6 +7,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.UUID;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
@@ -82,6 +83,11 @@ class TrainingRecords {
 	TrainingSettingsEntity settings() {
 		return this.settings.findCurrent()
 			.orElseThrow(() -> new TrainingStateConflictException("No training settings for the market"));
+	}
+
+	/** Q14: the market's {@code certificationGraceDays}; null without settings or without the value. */
+	@Nullable Integer certificationGraceDays() {
+		return this.settings.findCurrent().map(TrainingSettingsEntity::getCertificationGraceDays).orElse(null);
 	}
 
 	static String sourceOf(Actor actor) {

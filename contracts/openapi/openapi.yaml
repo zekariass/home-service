@@ -644,6 +644,12 @@ paths:
     $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1certification-paths'
   /api/v1/admin/training/certification-paths/{skillCode}:
     $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1certification-paths~1%7BskillCode%7D'
+  /api/v1/admin/training/certification-path-changes:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1certification-path-changes'
+  /api/v1/admin/training/certification-path-changes/{changeId}/approval:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1certification-path-changes~1%7BchangeId%7D~1approval'
+  /api/v1/admin/training/certification-path-changes/{changeId}/rejection:
+    $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1certification-path-changes~1%7BchangeId%7D~1rejection'
   /api/v1/admin/training/settings:
     $ref: './modules/training.yaml#/paths/~1api~1v1~1admin~1training~1settings'
   /api/v1/admin/training/sign-off-queue:

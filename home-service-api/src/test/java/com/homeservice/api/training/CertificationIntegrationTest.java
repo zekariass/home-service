@@ -884,7 +884,7 @@ class CertificationIntegrationTest {
 	@Test
 	void thePublishedServicesNeedAMarket() {
 		assertThatThrownBy(() -> this.fixtures.paths.list()).isInstanceOf(MarketScopeRequiredException.class);
-		assertThatThrownBy(() -> this.fixtures.paths.replace(SKILL, 0, List.of(), null, STAFF))
+		assertThatThrownBy(() -> this.fixtures.paths.propose(SKILL, 0, List.of(), null, STAFF))
 			.isInstanceOf(MarketScopeRequiredException.class);
 		assertThatThrownBy(() -> this.fixtures.awards.list(null, null, null, null, null, 10))
 			.isInstanceOf(MarketScopeRequiredException.class);
@@ -897,7 +897,7 @@ class CertificationIntegrationTest {
 	// --- Helpers ---
 
 	private CertificationPathView replace(String skillCode, long lockVersion, CertificationPathLevelInput... levels) {
-		return inEthiopia(() -> this.fixtures.paths.replace(skillCode, lockVersion, List.of(levels), null, STAFF));
+		return this.fixtures.replace(skillCode, lockVersion, levels);
 	}
 
 	private CertificationAwardView award(Provider provider, String levelCode) {

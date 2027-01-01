@@ -11,9 +11,12 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * @param quizRetakeLimit retakes after the first attempt before the wait, counted in FAILED attempts
  * since the latest pass; null: no limit
  * @param quizRetakeWaitHours the wait after a round of attempts that all FAILED; 0: no wait
+ * @param certificationGraceDays Q14, decided: the days a provider holding a level has to complete
+ * the modules a path change adds to it (90 seeded, the register's accepted value); null: not
+ * configured
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record TrainingSettingsView(int quizPassMarkPercent, @Nullable Integer quizRetakeLimit, int quizRetakeWaitHours,
 		int quizAttemptExpiryHours, boolean offlineAttemptsCount, int onlineSubmissionWindowMinutes,
-		boolean illustrative) {
+		@Nullable Integer certificationGraceDays, boolean illustrative) {
 }

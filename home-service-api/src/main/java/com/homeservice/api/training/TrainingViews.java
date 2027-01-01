@@ -20,7 +20,7 @@ final class TrainingViews {
 				versionsNewestFirst.stream()
 					.map(version -> new TrainingModuleView.VersionSummary(version.getVersionNumber(),
 							version.getPublishedAt(), TrainingActorView.staff(version.getPublishedByStaffId()),
-							version.getNote()))
+							version.reviewedLanguages(), version.getNote()))
 					.toList(),
 				// Content files arrive with P0.16's training file purpose (P1.T1c).
 				List.of(),
@@ -44,14 +44,14 @@ final class TrainingViews {
 	static TrainingModuleVersionView version(TrainingModuleEntity module, TrainingModuleVersionEntity version) {
 		return new TrainingModuleVersionView(module.id(), module.getCode(), version.getVersionNumber(),
 				version.getPublishedAt(), TrainingActorView.staff(version.getPublishedByStaffId()),
-				version.getPassMarkPercent(), ContentCodec.read(version.getContent()));
+				version.reviewedLanguages(), version.getPassMarkPercent(), ContentCodec.read(version.getContent()));
 	}
 
 	static TrainingSettingsView settings(TrainingSettingsEntity settings) {
 		return new TrainingSettingsView(settings.getQuizPassMarkPercent(), settings.getQuizRetakeLimit(),
 				settings.getQuizRetakeWaitHours(), settings.getQuizAttemptExpiryHours(),
 				settings.isOfflineAttemptsCount(), settings.getOnlineSubmissionWindowMinutes(),
-				settings.isIllustrative());
+				settings.getCertificationGraceDays(), settings.isIllustrative());
 	}
 
 }

@@ -2,6 +2,7 @@ package com.homeservice.api.training;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -12,11 +13,15 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import jakarta.persistence.EntityManager;
+
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.homeservice.api.markets.LanguageView;
 import com.homeservice.api.markets.LocalizedName;
+import com.homeservice.api.markets.MarketService;
 import com.homeservice.api.provider.ProviderEligibilityService;
 import com.homeservice.api.provider.ProviderRequirementsView.CertificationLevel;
 import com.homeservice.api.provider.ProviderRequirementsView.SkillDefinition;
@@ -52,12 +57,19 @@ class CertificationPaths {
 
 	private final TrainingModuleVersionRepository versions;
 
+	private final MarketService markets;
+
+	private final EntityManager entityManager;
+
 	CertificationPaths(CertificationPathRepository paths, ProviderEligibilityService providers,
-			TrainingModuleRepository modules, TrainingModuleVersionRepository versions) {
+			TrainingModuleRepository modules, TrainingModuleVersionRepository versions, MarketService markets,
+			EntityManager entityManager) {
 		this.paths = paths;
 		this.providers = providers;
 		this.modules = modules;
 		this.versions = versions;
+		this.markets = markets;
+		this.entityManager = entityManager;
 	}
 
 	/** The market's skills, in their configured order. */
@@ -71,19 +83,41 @@ class CertificationPaths {
 
 	/** Every skill's path, in the skills' configured order; skills without a stored path have none. */
 	List<Path> all() {
-		Map<String, CertificationPathEntity> stored = this.paths.findAllByOrderBySkillCodeAsc()
-			.stream()
+		return all(this.paths.findAllByOrderBySkillCodeAsc());
+	}
+
+	/**
+	 * Every skill's path as {@link #all()}, read with a share lock for the transaction, for awarding:
+	 * a path change being approved (which holds its path's row until it commits) is waited for, so an
+	 * award is never made under a path that an approval has already replaced and looked past (Q14).
+	 */
+	List<Path> allForAwarding() {
+		List<CertificationPathEntity> locked = this.paths.findAllForShare();
+		locked.forEach(this.entityManager::refresh);
+		return all(locked);
+	}
+
+	private List<Path> all(List<CertificationPathEntity> found) {
+		Map<String, CertificationPathEntity> stored = found.stream()
 			.collect(Collectors.toMap(CertificationPathEntity::getSkillCode, Function.identity()));
 		return skills().stream().map(skill -> path(skill, stored.get(skill.code()))).toList();
 	}
 
+	/** One skill's path as {@link #allForAwarding()} reads it. */
+	Optional<Path> forAwarding(String skillCode) {
+		return allForAwarding().stream().filter(path -> path.skill().code().equals(skillCode)).findFirst();
+	}
+
 	/** The skill's path, or an empty one (version 0) when none is stored. */
 	Path path(SkillDefinition skill, @Nullable CertificationPathEntity stored) {
+		return new Path(skill, stored, levels(skill, (stored == null) ? "[]" : stored.getLevels()));
+	}
+
+	/** Every configured level of the skill, lowest first, with what the stored levels JSON requires. */
+	static List<Level> levels(SkillDefinition skill, String json) {
 		Map<String, StoredLevel> byCode = new LinkedHashMap<>();
-		if (stored != null) {
-			for (StoredLevel level : read(stored.getLevels())) {
-				byCode.put(level.levelCode(), level);
-			}
+		for (StoredLevel level : read(json)) {
+			byCode.put(level.levelCode(), level);
 		}
 		List<Level> levels = new ArrayList<>();
 		Set<UUID> cumulative = new LinkedHashSet<>();
@@ -94,7 +128,36 @@ class CertificationPaths {
 			levels.add(new Level(level, required, List.copyOf(cumulative),
 					(entry == null) ? null : entry.validForMonths()));
 		}
-		return new Path(skill, stored, levels);
+		return levels;
+	}
+
+	/** The codes of the market's configured languages. */
+	Set<String> marketLanguages() {
+		return this.markets.currentMarket()
+			.languages()
+			.stream()
+			.map(LanguageView::code)
+			.collect(Collectors.toSet());
+	}
+
+	/**
+	 * Q12, decided: the modules, of those given, that count for certification: their current
+	 * version is offered in every language of the market, and a native speaker's review of each
+	 * of them is recorded on it. A module never published, or unknown, does not count.
+	 */
+	Set<UUID> counting(Collection<UUID> moduleIds) {
+		if (moduleIds.isEmpty()) {
+			return Set.of();
+		}
+		Set<String> languages = marketLanguages();
+		Set<UUID> counting = new HashSet<>();
+		for (TrainingModuleVersionEntity version : this.versions.findCurrentVersions(Set.copyOf(moduleIds))) {
+			if (version.reviewedLanguages().containsAll(languages)
+					&& ContentCodec.read(version.getContent()).languages().containsAll(languages)) {
+				counting.add(version.getModuleId());
+			}
+		}
+		return counting;
 	}
 
 	/** The certification levels whose path entry requires the module, by skill and level order. */

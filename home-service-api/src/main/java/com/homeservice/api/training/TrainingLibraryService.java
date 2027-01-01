@@ -175,19 +175,37 @@ public class TrainingLibraryService {
 	 * becomes PUBLISHED and the draft stays, as a copy of the new version. The pass mark is fixed
 	 * into a version with a quiz: the draft's, or the market's setting (Q2). Attempts already
 	 * issued keep their version.
+	 * <p>
+	 * Q12, decided: {@code reviewedLanguages} records the draft's languages a native speaker has
+	 * reviewed, on the version; a module counts for certification only when its current version has
+	 * every language of the market reviewed, so a module a certification path requires is published
+	 * only with all of them.
+	 * @param reviewedLanguages the draft's languages a native speaker reviewed for this version
 	 * @throws TrainingStateConflictException for a RETIRED module
-	 * @throws TrainingInvalidInputException if the draft is not complete
+	 * @throws TrainingInvalidInputException if the draft is not complete, a reviewed language is not
+	 * one of the draft's ({@code language_not_offered}), or a module a path requires lacks a review
+	 * of one of the market's languages ({@code language_review_required})
 	 */
 	@Transactional
-	public TrainingModuleView publish(UUID moduleId, long lockVersion, @Nullable String note, Actor actor) {
+	public TrainingModuleView publish(UUID moduleId, long lockVersion, @Nullable String note,
+			List<String> reviewedLanguages, Actor actor) {
 		TrainingModuleEntity module = lockForChange(moduleId, lockVersion);
 		if (TrainingModuleLifecycle.TABLE.find(module.getStatus(), Event.PUBLISH).isEmpty()) {
 			throw new TrainingStateConflictException("A " + module.getStatus() + " module is not published");
 		}
 		TrainingModuleContent draft = ContentCodec.read(module.getDraftContent());
 		// Content files arrive with P1.T1c: until then a module has none, usable or available.
-		List<InputError> errors = DraftChecks.checkPublication(draft, marketLanguages(), marketCategories(),
-				contentFiles(moduleId), Set.of());
+		Set<String> marketLanguages = marketLanguages();
+		List<InputError> errors = new ArrayList<>(DraftChecks.checkPublication(draft, marketLanguages,
+				marketCategories(), contentFiles(moduleId), Set.of()));
+		for (int i = 0; i < reviewedLanguages.size(); i++) {
+			if (!draft.languages().contains(reviewedLanguages.get(i))) {
+				errors.add(new InputError("/reviewedLanguages/" + i, "language_not_offered"));
+			}
+		}
+		if (!this.paths.requiredBy(moduleId).isEmpty() && !reviewedLanguages.containsAll(marketLanguages)) {
+			errors.add(new InputError("/reviewedLanguages", "language_review_required"));
+		}
 		TrainingInvalidInputException.throwIfAny("The draft is not complete.", errors);
 		this.transitions.changeModule(module, Event.PUBLISH, actor,
 				new TrainingModuleLifecycle.Context(errors.isEmpty(), true));
@@ -196,17 +214,19 @@ public class TrainingLibraryService {
 				: (draft.passMarkPercent() != null) ? draft.passMarkPercent()
 						: this.records.settings().getQuizPassMarkPercent();
 		this.versions.save(new TrainingModuleVersionEntity(moduleId, number, module.getDraftContent(), passMark,
-				this.records.now(), TrainingActorView.staffId(actor), note));
+				this.records.now(), TrainingActorView.staffId(actor), note, reviewedLanguages));
 		module.published(number, this.records.now());
 		this.records.audit(actor, PUBLISHED_ACTION, TrainingModuleLifecycle.RECORD_TYPE, moduleId,
-				Map.of("code", module.getCode(), "version", number));
+				Map.of("code", module.getCode(), "version", number, "reviewedLanguages",
+						reviewedLanguages.stream().sorted().distinct().toList()));
 		this.modules.flush();
 		return view(module, this.versions.findByModuleIdOrderByVersionNumberDesc(moduleId));
 	}
 
 	/**
 	 * Retires the module, which is final: no new attempt or download is issued, open attempts can
-	 * still be submitted until they expire, and completions and awards stand (Q14).
+	 * still be submitted until they expire, and completions and awards stand (Q14, decided: a
+	 * module a path requires is never retired, so retiring leaves every award valid).
 	 * @throws TrainingStateConflictException for a module already RETIRED, or one a certification
 	 * path level requires ({@code requiredBy})
 	 */
