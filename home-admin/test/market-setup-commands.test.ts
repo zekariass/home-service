@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { approvalBlock, goLiveRequestBlock, marketSetupAbilities, PERMISSIONS, settingsDecisionBlock, unmetItems } from "@/features/market-setup/access";
 import { createMarketSetupApi, type MarketSetupApi } from "@/features/market-setup/api";
 import * as commands from "@/features/market-setup/commands";
+import { allGoLiveRequests } from "@/features/market-setup/load";
 
 import { CODE, FINGERPRINT_NOW, FINGERPRINT_REQUESTED, incompletePack, KEY, market, pack, REQUEST_ID, request, VERSION_ID } from "./market-setup-fixtures";
 
@@ -157,5 +158,25 @@ describe("API client", () => {
     const api = createMarketSetupApi({ baseUrl: "http://api.test", fetch: fetch as unknown as typeof globalThis.fetch });
     const result = await api.createGoLiveRequest(CODE, {}, KEY);
     expect(result).toEqual({ ok: false, problem: { status: 409, type: body.type, errors: [{ pointer: "/x", code: "y" }], items: ["COVERAGE_ZONES"] }, correlationId: "corr-9" });
+  });
+});
+
+describe("Go-live requests of the market list", () => {
+  it("follows nextCursor to the last page", async () => {
+    const pages: Record<string, { items: ReturnType<typeof request>[]; nextCursor?: string }> = {
+      first: { items: [request({ id: "01a2d5a0-0000-7000-8000-00000000c011" })], nextCursor: "page-2" },
+      "page-2": { items: [request({ id: "01a2d5a0-0000-7000-8000-00000000c012" })] },
+    };
+    const listGoLiveRequests = vi.fn(async (query?: { cursor?: string }) => ok(pages[query?.cursor ?? "first"]!));
+    const result = await allGoLiveRequests(fakeApi({ listGoLiveRequests }), { status: "PENDING" });
+    expect(listGoLiveRequests.mock.calls.map(([query]) => query)).toEqual([{ status: "PENDING" }, { status: "PENDING", cursor: "page-2" }]);
+    expect(result.ok && result.data.items.map((item) => item.id)).toEqual(["01a2d5a0-0000-7000-8000-00000000c011", "01a2d5a0-0000-7000-8000-00000000c012"]);
+  });
+
+  it("sends the cursor as the contract's `cursor` query parameter", async () => {
+    const fetch = vi.fn(async (_url: string) => new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "content-type": "application/json" } }));
+    const api = createMarketSetupApi({ baseUrl: "http://api.test", fetch: fetch as unknown as typeof globalThis.fetch });
+    await api.listGoLiveRequests({ status: "PENDING", cursor: "page-2" });
+    expect(String(fetch.mock.calls[0]![0])).toBe("http://api.test/api/v1/admin/go-live-requests?status=PENDING&cursor=page-2");
   });
 });
