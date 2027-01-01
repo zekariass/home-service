@@ -28,16 +28,22 @@ class VisitListeners {
 
 	static final String NO_ACCESS_CHARGE_CONSUMER = "fulfilment.no-access-charge";
 
+	static final String VISIT_EARNINGS_CONSUMER = "fulfilment.visit-earnings";
+
 	private final ProcessedEvents processed;
 
 	private final VisitRecords records;
 
 	private final LateCancellations lateCancellations;
 
-	VisitListeners(ProcessedEvents processed, VisitRecords records, LateCancellations lateCancellations) {
+	private final VisitEarnings visitEarnings;
+
+	VisitListeners(ProcessedEvents processed, VisitRecords records, LateCancellations lateCancellations,
+			VisitEarnings visitEarnings) {
 		this.processed = processed;
 		this.records = records;
 		this.lateCancellations = lateCancellations;
+		this.visitEarnings = visitEarnings;
 	}
 
 	@ApplicationModuleListener
@@ -47,6 +53,12 @@ class VisitListeners {
 			// shares, after that decision committed; no fee (D7; LateCancellations).
 			this.processed.processOnce(NO_ACCESS_CHARGE_CONSUMER, event,
 					() -> this.lateCancellations.recordNoAccess(event.occurrenceId()));
+			return;
+		}
+		if (event.to() == OccurrenceStatus.COMPLETED) {
+			// The providers' earnings, after the completion committed (VisitEarnings).
+			this.processed.processOnce(VISIT_EARNINGS_CONSUMER, event,
+					() -> this.visitEarnings.record(event.occurrenceId()));
 			return;
 		}
 		Runnable work;

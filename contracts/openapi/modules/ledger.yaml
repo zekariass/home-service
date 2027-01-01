@@ -2,9 +2,7 @@
 # a provider's earnings with their states and dispute window, their balances and their pay
 # statements, and the staff views and actions on earnings (hold, release the hold, reversal with a
 # second approver) (Design §7.2, §7.5, §8.5, §9.1, §9.2, §10.8, §15.2, §15.5; Plan P1.F0-C). Owned
-# by the ledger module. Not implemented yet: every operation is `x-implementation: planned` until
-# P1.F1 implements it and removes the marker. The provider app (P1.K3) and Admin build against the
-# mock server meanwhile. Payout batches, payout methods and payout reconciliation (P1.F2) are the
+# by the ledger module. Implemented by P1.F1. Payout batches, payout methods and payout reconciliation (P1.F2) are the
 # same module's and are added to this file by their own contract work; nothing here defines them.
 #
 # WHAT EXISTS (P0.24, P0.27). The ledger already records an earning (`EarningsService`), moves it
@@ -62,8 +60,7 @@
 #   OPEN-QUESTION (P1.F0-C, Q1): THE LENGTH OF THE DISPUTE WINDOW. Neither the design nor the owner
 #   sets it. Placeholder: an ILLUSTRATIVE window of P3D (3 days) for every market that does not
 #   configure one, which covers the illustrative 48-hour claim window (support.yaml). The ledger's
-#   LedgerPolicy.ILLUSTRATIVE holds zero today; P1.F1 changes it to P3D and keeps its
-#   OPEN-QUESTION label.
+#   LedgerPolicy.ILLUSTRATIVE holds P3D (P1.F1), with its OPEN-QUESTION label.
 # At `availableAt` a timer releases the earning (PENDING -release-> AVAILABLE, as SYSTEM) unless it
 # is held or has a reversal waiting for approval.
 #
@@ -99,7 +96,9 @@
 # decided only through `decideAdminEarningReversal`, as pricing (pricing.yaml Q4) and promotions do:
 # identity's generic `decideApproval` answers 409 for it. The ledger's reversal request is the
 # authoritative record, and the ledger decides the identity mirror in the same transaction. The
-# identity owner-decided flag is a prerequisite of implementing these operations (Follow-ups).
+# identity owner-decided flag is a prerequisite of the mirror (Follow-ups): until identity has it,
+# P1.F1 does not mirror the request, `approvalId` is never given, and the ledger's request is the
+# only record and `decideAdminEarningReversal` the only way to decide it.
 # Tips are never reversed with an earning: a tip is not part of it (TIPS below).
 #   OPEN-QUESTION (P1.F0-C, Q3): WHETHER A REVERSAL NEEDS A SECOND APPROVER. Design §9.2 lists
 #   maker-checker for refunds and payout batches above a threshold, pricing changes, enhanced-tier
@@ -238,7 +237,6 @@ paths:
   /api/v1/provider/earnings:
     get:
       operationId: listMyEarnings
-      x-implementation: planned
       tags: [ledger]
       summary: "List the signed-in provider's earnings"
       description: >-
@@ -278,7 +276,6 @@ paths:
       - $ref: '#/components/parameters/EarningId'
     get:
       operationId: getMyEarning
-      x-implementation: planned
       tags: [ledger]
       summary: "Get one of the signed-in provider's earnings with its breakdown"
       description: >-
@@ -315,7 +312,6 @@ paths:
   /api/v1/provider/earning-balances:
     get:
       operationId: getMyEarningBalances
-      x-implementation: planned
       tags: [ledger]
       summary: "Get the signed-in provider's balances by earning state"
       description: >-
@@ -350,7 +346,6 @@ paths:
   /api/v1/provider/pay-statements:
     get:
       operationId: listMyPayStatements
-      x-implementation: planned
       tags: [ledger]
       summary: "List the signed-in provider's pay statements"
       description: >-
@@ -389,7 +384,6 @@ paths:
       - $ref: '#/components/parameters/PeriodStart'
     get:
       operationId: getMyPayStatement
-      x-implementation: planned
       tags: [ledger]
       summary: "Get one of the signed-in provider's pay statements"
       description: >-
@@ -426,7 +420,6 @@ paths:
   /api/v1/admin/earnings:
     get:
       operationId: listAdminEarnings
-      x-implementation: planned
       tags: [ledger]
       summary: "List earnings in the market (staff)"
       description: >-
@@ -468,7 +461,6 @@ paths:
       - $ref: '#/components/parameters/EarningId'
     get:
       operationId: getAdminEarning
-      x-implementation: planned
       tags: [ledger]
       summary: "Get an earning with its holds and reversal (staff)"
       description: >-
@@ -506,7 +498,6 @@ paths:
       - $ref: '#/components/parameters/EarningId'
     post:
       operationId: holdAdminEarning
-      x-implementation: planned
       tags: [ledger]
       summary: "Hold an earning during a dispute (staff)"
       description: >-
@@ -560,7 +551,6 @@ paths:
       - $ref: '#/components/parameters/EarningId'
     post:
       operationId: releaseAdminEarningHold
-      x-implementation: planned
       tags: [ledger]
       summary: "Release the staff hold on an earning (staff)"
       description: >-
@@ -614,14 +604,14 @@ paths:
       - $ref: '#/components/parameters/EarningId'
     post:
       operationId: requestAdminEarningReversal
-      x-implementation: planned
       tags: [ledger]
       summary: "Ask for an earning to be reversed (maker)"
       description: >-
         The maker's request to reverse a PENDING or AVAILABLE earning, with a reason (file header,
         REVERSAL; Q3: every staff reversal needs a second approver). The earning's state does not
-        change yet, but it is not released or put in a payout while the request waits. The request
-        appears in identity's approval queue as `ledger.reverse-earning`. An earning IN_PAYOUT or
+        change yet, but it is not released or put in a payout while the request waits. Once identity
+        has owner-decided requests, the request appears in its approval queue as
+        `ledger.reverse-earning` (file header, ONE DECISION CHANNEL). An earning IN_PAYOUT or
         PAID (Q4), already REVERSED, or with a request already waiting is a 409
         `earning-state-conflict`. Audited. Staff: `ledger.reverse-earnings` and
         `ledger.view-earnings` in the market named by `X-Market`. 422 codes: `/reason`
@@ -670,7 +660,6 @@ paths:
       - $ref: '#/components/parameters/EarningId'
     post:
       operationId: decideAdminEarningReversal
-      x-implementation: planned
       tags: [ledger]
       summary: "Approve or reject an earning's reversal (checker)"
       description: >-
@@ -738,7 +727,6 @@ paths:
       - $ref: './provider.yaml#/components/parameters/ProviderId'
     get:
       operationId: listAdminProviderPayStatements
-      x-implementation: planned
       tags: [ledger]
       summary: "List a provider's pay statements (staff)"
       description: >-
@@ -780,7 +768,6 @@ paths:
       - $ref: '#/components/parameters/PeriodStart'
     get:
       operationId: getAdminProviderPayStatement
-      x-implementation: planned
       tags: [ledger]
       summary: "Get a provider's pay statement (staff)"
       description: >-

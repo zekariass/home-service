@@ -30,6 +30,7 @@ import org.junit.jupiter.api.DynamicNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -39,6 +40,7 @@ import com.homeservice.api.administration.AuditEntry;
 import com.homeservice.api.administration.AuditLog;
 import com.homeservice.api.administration.StatusHistory;
 import com.homeservice.api.administration.StatusHistoryEntry;
+import com.homeservice.api.ledger.persistence.EarningHoldJdbcRepository;
 import com.homeservice.api.ledger.persistence.EarningJdbcRepository;
 import com.homeservice.api.ledger.persistence.LedgerJdbcRepository;
 import com.homeservice.api.shared.id.UuidV7;
@@ -50,6 +52,8 @@ import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.shared.statemachine.TransitionRejectedException;
 import com.homeservice.api.shared.statemachine.TransitionTableTestFactory;
 import com.homeservice.api.shared.time.TestClock;
+import com.homeservice.api.shared.timers.TimerTarget;
+import com.homeservice.api.shared.timers.Timers;
 
 /**
  * Provider earnings against a real database: the transition table run through the service, the
@@ -103,6 +107,15 @@ class EarningsIntegrationTest {
 	@Autowired
 	CurrencyDefinitions currencies;
 
+	@Autowired
+	EarningHoldJdbcRepository holdRepository;
+
+	@Autowired
+	Timers timers;
+
+	@Autowired
+	ApplicationEventPublisher events;
+
 	@AfterEach
 	void releaseClock() {
 		this.clock.useSystemTime();
@@ -118,6 +131,13 @@ class EarningsIntegrationTest {
 		return TransitionTableTestFactory.forTable(EarningTransitions.TABLE, EarningTransitionsTests.FIXTURES)
 			.executor((from, event, actor, context) -> {
 				EarningView earning = earningIn(from, context.availableAt());
+				if (context.held()) {
+					LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA, () -> {
+						this.holdRepository.insertStaffHold(UuidV7.next(), ETHIOPIA, earning.id(), "Held (test)",
+								UuidV7.next(), context.now());
+						return null;
+					});
+				}
 				int postingsBefore = postings(earning.id()).size();
 				this.clock.fixAt(context.now());
 				EarningTransitionOutcome outcome;
@@ -209,11 +229,12 @@ class EarningsIntegrationTest {
 		// Completed in the future relative to the clock, so the hold has not ended whatever its length.
 		EarningView earning = inEthiopia(() -> this.earnings.recordEarning(new NewEarning("test:" + UuidV7.next(),
 				UuidV7.next(), occurrence(), null, etb("500.00"), now.plusSeconds(60)), PAY_RULES, SOURCE));
+		cancelReleaseTimer(earning);
 		assertThat(earning.availableAt()).isEqualTo(now.plusSeconds(60).plus(hold));
 
 		assertThatExceptionOfType(TransitionRejectedException.class)
 			.isThrownBy(() -> apply(earning, EarningEvent.RELEASE, PAYOUT_JOB, null))
-			.satisfies(rejected -> assertThat(rejected.guard()).isEqualTo("hold-period-elapsed"));
+			.satisfies(rejected -> assertThat(rejected.guard()).isEqualTo("hold-period-elapsed-and-not-held"));
 		assertThat(statusOf(earning.id())).isEqualTo(EarningStatus.PENDING);
 		assertThat(postings(earning.id())).hasSize(1);
 
@@ -229,6 +250,7 @@ class EarningsIntegrationTest {
 
 		EarningView first = inEthiopia(() -> this.earnings.recordEarning(request, PAY_RULES, SOURCE));
 		EarningView second = inEthiopia(() -> this.earnings.recordEarning(request, PAY_RULES, SOURCE));
+		cancelReleaseTimer(first);
 
 		assertThat(second).isEqualTo(first);
 		assertThat(first.payRuleVersion()).isEqualTo("pay-rule-v1");
@@ -266,7 +288,10 @@ class EarningsIntegrationTest {
 		assertThat(audit).singleElement().satisfies(entry -> {
 			assertThat(entry.action()).isEqualTo("ledger.earning.reversed");
 			assertThat(entry.actor()).isEqualTo(FINANCE);
-			assertThat(entry.details()).contains("\"600.00\"").contains(reversed.posting().id().toString());
+			// IDs and codes only (ledger.yaml, EVENTS AND AUDIT): never an amount or a reason's text.
+			assertThat(entry.details()).contains(reversed.posting().id().toString())
+				.doesNotContain("600")
+				.doesNotContain("Dispute upheld");
 		});
 	}
 
@@ -451,9 +476,12 @@ class EarningsIntegrationTest {
 	@Test
 	void withAWithholdingRateTheAccrualOwesTheTaxAndAReversalGivesItBack() {
 		LedgerProperties withholding = new LedgerProperties(Map.of(ETHIOPIA,
-				new LedgerProperties.Market(new BigDecimal("0.02"), RoundingMode.HALF_UP, null)));
-		EarningsService service = new EarningsService(this.earningRepository, this.ledgerRepository, this.poster,
-				withholding, this.currencies, this.statusHistory, this.auditLog, this.clock);
+				new LedgerProperties.Market(new BigDecimal("0.02"), RoundingMode.HALF_UP, null, null)));
+		EarningsService service = new EarningsService(this.earningRepository, this.holdRepository,
+				this.ledgerRepository, this.poster, withholding, this.currencies, this.statusHistory, this.auditLog,
+				this.timers, this.events, this.clock);
+		Instant now = this.clock.instant();
+		this.clock.fixAt(now);
 		UUID provider = UuidV7.next();
 		LedgerAccount taxes = LedgerAccount.platform(TAXES_WITHHELD, "ETB");
 		Money taxesBefore = inEthiopia(() -> this.ledger.balance(taxes));
@@ -465,6 +493,9 @@ class EarningsIntegrationTest {
 		EarningView small = LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
 				() -> service.recordEarning(new NewEarning("test:" + UuidV7.next(), provider, occurrence(), "pay-rule-v1",
 						etb("99.99"), this.clock.instant()), PAY_RULES, SOURCE));
+		cancelReleaseTimer(earning);
+		cancelReleaseTimer(small);
+		this.clock.fixAt(earning.availableAt());
 
 		assertThat(earning.withheld()).isEqualTo(etb("20.00"));
 		assertThat(earning.net()).isEqualTo(etb("980.00"));
@@ -556,10 +587,13 @@ class EarningsIntegrationTest {
 
 	/** An earning in {@code state}, reached through the service, whose hold ends at {@code availableAt}. */
 	private EarningView earningIn(EarningStatus state, Instant availableAt) {
-		this.clock.fixAt(availableAt);
 		Duration hold = this.properties.policyFor(ETHIOPIA).earningsHoldPeriod();
+		// Recorded before its release timer is due, which is cancelled, so only the test moves it.
+		this.clock.fixAt(availableAt.minus(hold));
 		EarningView earning = inEthiopia(() -> this.earnings.recordEarning(new NewEarning("test:" + UuidV7.next(),
 				UuidV7.next(), occurrence(), null, etb("100.00"), availableAt.minus(hold)), PAY_RULES, SOURCE));
+		cancelReleaseTimer(earning);
+		this.clock.fixAt(availableAt);
 		List<EarningEvent> path = switch (state) {
 			case PENDING -> List.of();
 			case AVAILABLE -> List.of(EarningEvent.RELEASE);
@@ -574,9 +608,24 @@ class EarningsIntegrationTest {
 		return earning;
 	}
 
+	/**
+	 * An earning completed now, whose release timer is cancelled so that only the test moves it, with
+	 * the clock then moved on to its {@code availableAt}.
+	 */
 	private EarningView record(UUID provider, String gross) {
-		return inEthiopia(() -> this.earnings.recordEarning(new NewEarning("test:" + UuidV7.next(), provider,
-				occurrence(), "pay-rule-v1", etb(gross), this.clock.instant()), PAY_RULES, SOURCE));
+		Instant now = this.clock.instant();
+		this.clock.fixAt(now);
+		EarningView earning = inEthiopia(() -> this.earnings.recordEarning(new NewEarning("test:" + UuidV7.next(),
+				provider, occurrence(), "pay-rule-v1", etb(gross), now), PAY_RULES, SOURCE));
+		cancelReleaseTimer(earning);
+		this.clock.fixAt(earning.availableAt());
+		return earning;
+	}
+
+	private void cancelReleaseTimer(EarningView earning) {
+		LedgerTestSupport.inTransaction(this.transactionManager, ETHIOPIA,
+				() -> this.timers.cancel(TimerTarget.of(EarningTransitions.RECORD_TYPE, earning.id()),
+						EarningsService.RELEASE_ACTION));
 	}
 
 	private EarningTransitionOutcome apply(EarningView earning, EarningEvent event, Actor actor, String reason) {

@@ -33,10 +33,12 @@ public record LedgerProperties(@Nullable Map<UUID, Market> markets) {
 	 *
 	 * @param withholdingRate the share of gross provider pay withheld as tax, for example 0.02
 	 * @param withholdingRounding how the withheld amount is rounded, for example HALF_UP
-	 * @param earningsHoldPeriod how long an earning stays pending after the work, for example P3D
+	 * @param earningsHoldPeriod how long an earning stays pending after the work, for example P3D; at
+	 * least the market's guarantee-claim window (ledger.yaml Q1)
+	 * @param payStatementPeriod the pay statement period; CALENDAR_MONTH is the only one (Q6)
 	 */
 	public record Market(@Nullable BigDecimal withholdingRate, @Nullable RoundingMode withholdingRounding,
-			@Nullable Duration earningsHoldPeriod) {
+			@Nullable Duration earningsHoldPeriod, @Nullable PayStatementPeriod payStatementPeriod) {
 
 	}
 
@@ -52,7 +54,8 @@ public record LedgerProperties(@Nullable Map<UUID, Market> markets) {
 		LedgerPolicy fallback = LedgerPolicy.ILLUSTRATIVE;
 		return new LedgerPolicy((market.withholdingRate() != null) ? market.withholdingRate() : fallback.withholdingRate(),
 				(market.withholdingRounding() != null) ? market.withholdingRounding() : fallback.withholdingRounding(),
-				(market.earningsHoldPeriod() != null) ? market.earningsHoldPeriod() : fallback.earningsHoldPeriod());
+				(market.earningsHoldPeriod() != null) ? market.earningsHoldPeriod() : fallback.earningsHoldPeriod(),
+				(market.payStatementPeriod() != null) ? market.payStatementPeriod() : fallback.payStatementPeriod());
 	}
 
 }

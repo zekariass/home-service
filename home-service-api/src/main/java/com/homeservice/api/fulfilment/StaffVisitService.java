@@ -29,6 +29,7 @@ import com.homeservice.api.fulfilment.persistence.VisitAlertRepository;
 import com.homeservice.api.fulfilment.persistence.VisitEntity;
 import com.homeservice.api.fulfilment.persistence.VisitRepository;
 import com.homeservice.api.identity.AccessNotPermittedException;
+import com.homeservice.api.ledger.EarningsService;
 import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
 import com.homeservice.api.scheduling.agreement.OccurrenceView;
 import com.homeservice.api.scheduling.agreement.VisitDayEvent;
@@ -81,6 +82,8 @@ public class StaffVisitService {
 
 	private final Timers timers;
 
+	private final EarningsService earnings;
+
 	private final TransactionTemplate transaction;
 
 	private final TransactionTemplate readOnly;
@@ -88,7 +91,7 @@ public class StaffVisitService {
 	StaffVisitService(VisitRepository visits, CheckInRepository checkIns, GpsFixRepository fixes,
 			VisitAlertRepository alertRows, FulfilmentQueries queries, VisitTeams teams, VisitSteps steps,
 			VisitAlerts alerts, NoAccessReports noAccess, VisitViews views, VisitSettings settings, AuditLog audit,
-			Timers timers, PlatformTransactionManager transactionManager) {
+			Timers timers, EarningsService earnings, PlatformTransactionManager transactionManager) {
 		this.visits = visits;
 		this.checkIns = checkIns;
 		this.fixes = fixes;
@@ -102,6 +105,7 @@ public class StaffVisitService {
 		this.settings = settings;
 		this.audit = audit;
 		this.timers = timers;
+		this.earnings = earnings;
 		this.transaction = new TransactionTemplate(transactionManager);
 		this.readOnly = new TransactionTemplate(transactionManager);
 		this.readOnly.setReadOnly(true);
@@ -196,6 +200,11 @@ public class StaffVisitService {
 					|| occurrence.status() == OccurrenceStatus.IN_PROGRESS)) {
 				this.steps.apply(occurrenceId, VisitDayEvent.REJECT_CHECK_IN, actor, VisitDayFacts.NONE, SOURCE,
 						"check-in-rejected");
+			}
+			if (verify) {
+				// (L) the ledger's earning rows: a verified check-in no longer holds the visit's earnings
+				// (VisitEarnings); one still before its availableAt is released by its timer then.
+				this.earnings.releaseRecordHold(VisitEarnings.checkInReference(checkIn.id()), actor, SOURCE);
 			}
 			// StatusHistory and the AuditLog last.
 			resolved.run();

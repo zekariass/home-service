@@ -26,7 +26,10 @@
  * only), (R) the providers' rating-summary locks (a rating or its moderation, ascending provider ID)
  * and (V) the visit row (or, for a moderation, the rating row); (5) scheduling's occurrence row; then
  * the visit's own rows (check-in, attempts, GPS fixes, no-access reports, alerts, notes, ratings);
- * and StatusHistory and the AuditLog last. A rating's publication timer is inserted last, under (R),
+ * (L) the ledger's earning rows and their holds (ledger package documentation: a visit's earnings
+ * recorded or held, or released when its check-in is verified); and StatusHistory and the AuditLog
+ * last. An earning's release timer is inserted under (L) and never waits: its key names the new
+ * earning. A rating's publication timer is inserted last, under (R),
  * and never waits: its key is new, or taken by a committed timer ({@code ON CONFLICT DO NOTHING}
  * does not wait for a row lock), and only a request holding the same (R) could insert it at the same
  * time. The rating-summary publication handler only try-locks (R) and retries while a request holds
