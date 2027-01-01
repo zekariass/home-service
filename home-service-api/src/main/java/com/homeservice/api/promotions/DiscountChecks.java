@@ -229,6 +229,8 @@ class DiscountChecks {
 		for (GrantShare share : shares) {
 			ServiceCreditGrantEntity grant = grants.apply(share.grantId());
 			Instant expiresAt = (grant == null) ? null : grant.getExpiresAt();
+			// Defence in depth: a hold only ever reserves the payer's own ACTIVE grants, and a grant that
+			// ends releases its holds; this re-check keeps a hold that somehow outlived that from counting.
 			if (grant == null || grant.getStatus() != ServiceCreditGrantStatus.ACTIVE || expiresAt == null
 					|| !now.isBefore(expiresAt) || !grant.getCustomerId().equals(discount.getPayerCustomerId())) {
 				return false;

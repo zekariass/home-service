@@ -422,6 +422,64 @@ class ServiceCreditCheckoutIntegrationTest {
 	}
 
 	@Test
+	void aVoidedInvoiceGivesBackEachGrantItsOwnShareWithItsOwnExpiry() {
+		UUID payer = this.fixtures.newPayer();
+		ServiceCreditGrantView first = this.fixtures.goodwill(payer, "100.00");
+		this.clock.fixAt(NOW.plus(Duration.ofHours(1)));
+		ServiceCreditGrantView second = this.fixtures.goodwill(payer, "150.00");
+		InvoiceView invoice = this.fixtures.visitInvoice(payer, "1250.00");
+		UUID credit = this.fixtures.applyCredit(invoice, payer, null).panel().discounts().getFirst().id();
+		commit(invoice);
+		assertThat(this.fixtures.discountStatuses(invoice.id())).containsExactly("APPLIED");
+		assertThat(first.expiresAt()).isNotEqualTo(second.expiresAt());
+		this.clock.fixAt(NOW.plus(Duration.ofDays(1)));
+
+		voidUnpaid(invoice);
+
+		org.awaitility.Awaitility.await()
+			.atMost(Duration.ofSeconds(30))
+			.until(() -> this.fixtures.discountStatuses(invoice.id()).equals(List.of("RESTORED")));
+		ServiceCreditsView credits = inEthiopia(() -> this.context.getBean(ServiceCredits.class).forStaff(payer));
+		assertThat(credits.available()).isEqualTo(etb("250.00"));
+		assertThat(credits.grants()).filteredOn(view -> view.source() == ServiceCreditSource.RESTORED)
+			.allSatisfy(restored -> {
+				assertThat(restored.status()).isEqualTo(ServiceCreditGrantStatus.ACTIVE);
+				assertThat(restored.sourceReference()).isEqualTo(credit);
+			})
+			.extracting(ServiceCreditGrantView::amount, ServiceCreditGrantView::expiresAt)
+			.containsExactlyInAnyOrder(org.assertj.core.api.Assertions.tuple(etb("100.00"), first.expiresAt()),
+					org.assertj.core.api.Assertions.tuple(etb("150.00"), second.expiresAt()));
+	}
+
+	@Test
+	void creditFromAGrantStaffRevokedIsNotRestored() {
+		UUID payer = this.fixtures.newPayer();
+		ServiceCreditGrantView grant = this.fixtures.goodwill(payer, "400.00");
+		InvoiceView invoice = this.fixtures.visitInvoice(payer, "1250.00");
+		this.fixtures.applyCredit(invoice, payer, "100.00");
+		commit(invoice);
+		long version = inEthiopia(() -> this.context.getBean(ServiceCredits.class).forStaff(payer))
+			.grants()
+			.stream()
+			.filter(view -> view.id().equals(grant.id()))
+			.findFirst()
+			.orElseThrow()
+			.version();
+		inEthiopia(() -> this.admin.revoke(grant.id(), version, RevocationReason.ABUSE, "Test note",
+				PromotionsFixtures.CHECKER));
+
+		voidUnpaid(invoice);
+
+		org.awaitility.Awaitility.await()
+			.atMost(Duration.ofSeconds(30))
+			.until(() -> this.fixtures.discountStatuses(invoice.id()).equals(List.of("RESTORED")));
+		ServiceCreditsView credits = inEthiopia(() -> this.context.getBean(ServiceCredits.class).forStaff(payer));
+		assertThat(credits.grants()).extracting(ServiceCreditGrantView::id).containsExactly(grant.id());
+		assertThat(credits.available()).isEqualTo(etb("0.00"));
+		assertThat(this.fixtures.grantRow(grant.id())).isEqualTo(new PromotionsFixtures.GrantRow("REVOKED", "0.00", "0.00"));
+	}
+
+	@Test
 	void aPaidInvoiceKeepsWhatItsDiscountsTook() {
 		UUID payer = this.fixtures.newPayer();
 		ServiceCreditGrantView grant = this.fixtures.goodwill(payer, "100.00");
@@ -431,17 +489,28 @@ class ServiceCreditCheckoutIntegrationTest {
 
 		this.fixtures.pay(this.fixtures.invoiceNow(invoice.id()));
 
-		com.homeservice.api.billing.InvoiceStatusChanged paid = this.events
-			.stream(com.homeservice.api.billing.InvoiceStatusChanged.class)
-			.filter(event -> event.invoiceId().equals(invoice.id())
-					&& event.to() == com.homeservice.api.billing.InvoiceStatus.PAID)
-			.findFirst()
-			.orElseThrow();
-		org.awaitility.Awaitility.await()
-			.atMost(Duration.ofSeconds(30))
-			.until(() -> this.fixtures.count(
-					"select count(*) from shared_processed_event where consumer = :consumer and event_id = :id",
-					Map.of("consumer", InvoiceClosedReleases.CONSUMER, "id", paid.eventId())) == 1);
+		awaitHandled(invoice, com.homeservice.api.billing.InvoiceStatus.PAID);
+		assertThat(this.fixtures.discountStatuses(invoice.id())).containsExactly("APPLIED");
+		assertThat(inEthiopia(() -> this.context.getBean(ServiceCredits.class).forStaff(payer)).grants())
+			.extracting(ServiceCreditGrantView::id)
+			.containsExactly(grant.id());
+	}
+
+	@Test
+	void aPartlyPaidInvoiceKeepsWhatItsDiscountsTook() {
+		UUID payer = this.fixtures.newPayer();
+		ServiceCreditGrantView grant = this.fixtures.goodwill(payer, "100.00");
+		InvoiceView invoice = this.fixtures.visitInvoice(payer, "300.00");
+		this.fixtures.applyCredit(invoice, payer, null);
+		commit(invoice);
+
+		inEthiopia(() -> this.invoices.allocatePayment(new com.homeservice.api.billing.PaymentToAllocate(
+				com.homeservice.api.shared.id.UuidV7.next(), etb("50.00"),
+				List.of(new com.homeservice.api.billing.PaymentToAllocate.Share(invoice.id(), etb("50.00")))),
+				Actor.system("test-gateway"), "test"));
+
+		assertThat(this.fixtures.statusOf("invoices", invoice.id())).isEqualTo("PARTLY_PAID");
+		awaitHandled(invoice, com.homeservice.api.billing.InvoiceStatus.PARTLY_PAID);
 		assertThat(this.fixtures.discountStatuses(invoice.id())).containsExactly("APPLIED");
 		assertThat(inEthiopia(() -> this.context.getBean(ServiceCredits.class).forStaff(payer)).grants())
 			.extracting(ServiceCreditGrantView::id)
@@ -449,6 +518,20 @@ class ServiceCreditCheckoutIntegrationTest {
 	}
 
 	// --- Helpers ---
+
+	/** Waits until the releases listener has handled the invoice's change to this status. */
+	private void awaitHandled(InvoiceView invoice, com.homeservice.api.billing.InvoiceStatus status) {
+		com.homeservice.api.billing.InvoiceStatusChanged changed = this.events
+			.stream(com.homeservice.api.billing.InvoiceStatusChanged.class)
+			.filter(event -> event.invoiceId().equals(invoice.id()) && event.to() == status)
+			.findFirst()
+			.orElseThrow();
+		org.awaitility.Awaitility.await()
+			.atMost(Duration.ofSeconds(30))
+			.until(() -> this.fixtures.count(
+					"select count(*) from shared_processed_event where consumer = :consumer and event_id = :id",
+					Map.of("consumer", InvoiceClosedReleases.CONSUMER, "id", changed.eventId())) == 1);
+	}
 
 	/** Credits what the invoice still owes before anything is paid: billing voids it (CANCEL_BY_CREDIT). */
 	private void voidUnpaid(InvoiceView invoice) {

@@ -31,11 +31,11 @@ import com.homeservice.api.shared.statemachine.TransitionResult;
  * note before anything was paid on it (its CANCEL_BY_CREDIT), so nothing was ever paid with these
  * discounts: each goes APPLIED -restore-> RESTORED, a code's use is given back to its counters, and
  * a credit discount's credit comes back as credit: one new RESTORED grant per grant it spent, with
- * that grant's original expiry (nothing for a grant whose expiry has passed). Each new grant is keyed
- * by (discount, grant), so a redelivered event restores once.
+ * that grant's original expiry (nothing for a grant whose expiry has passed, or that staff revoked).
+ * Each new grant is keyed by (discount, grant), so a redelivered event restores once.
  * <p>
- * <b>Locks.</b> The caller holds the payer's credit account (LOCK ORDER step 3); this takes the
- * codes' counters (step 4), the discounts in ascending ID and the grants they spent in ascending ID
+ * <b>Locks.</b> The caller holds the payer's credit account (LOCK ORDER step 3) and the codes'
+ * counters (step 4); this takes them again (a no-op in the same transaction), the discounts in ascending ID and the grants they spent in ascending ID
  * (step 5), and records the history last (step 7). The new grants are new rows.
  */
 @Component
@@ -137,7 +137,14 @@ class DiscountRestores {
 		return result;
 	}
 
-	/** One RESTORED grant per grant the discount spent, unless that grant has expired. */
+	/**
+	 * One RESTORED grant per grant the discount spent, with that grant's share, unless that grant has
+	 * expired or was revoked.
+	 * <p>
+	 * OPEN-QUESTION (Q12; https://github.com/zekariass/home-service/pull/113): Q12 does not say
+	 * whether credit spent from a grant that staff later revoked (for example for abuse) comes back.
+	 * Until the owner decides, it does not: a revocation is never undone by a void (fail closed).
+	 */
 	private void restoreCredit(InvoiceDiscountEntity discount, Instant now) {
 		String currencyCode = discount.getAmount().currency();
 		CurrencyDefinition currency = this.records.currency(currencyCode);
@@ -146,6 +153,7 @@ class DiscountRestores {
 			Instant expiresAt = original.getExpiresAt();
 			String key = "restore:" + discount.id() + ":" + original.id();
 			if (expiresAt == null || !now.isBefore(expiresAt)
+					|| original.getStatus() == ServiceCreditGrantStatus.REVOKED
 					|| this.grantRepository.findBySourceAndIdempotencyKey(ServiceCreditSource.RESTORED, key).isPresent()) {
 				continue;
 			}

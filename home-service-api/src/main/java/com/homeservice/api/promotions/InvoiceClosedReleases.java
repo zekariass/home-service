@@ -1,6 +1,9 @@
 package com.homeservice.api.promotions;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -63,6 +66,16 @@ class InvoiceClosedReleases {
 			InvoiceDiscountEntity first = this.discounts.findById(held.isEmpty() ? applied.getFirst() : held.getFirst())
 				.orElseThrow();
 			this.counters.lockCreditAccount(first.getPayerCustomerId(), first.getAmount().currency(), this.records.now());
+			// Step 4 for both the release and the restore, before either locks a discount (step 5).
+			List<UUID> all = new ArrayList<>(held);
+			all.addAll(applied);
+			this.discounts.findAllById(all)
+				.stream()
+				.filter(discount -> discount.getPromotionId() != null)
+				.sorted(Comparator.comparing((InvoiceDiscountEntity discount) -> discount.getPromotionId())
+					.thenComparing(InvoiceDiscountEntity::getPayerCustomerId))
+				.forEach(discount -> this.counters.lockUses(Objects.requireNonNull(discount.getPromotionId()),
+						discount.getPayerCustomerId()));
 			this.releases.release(held, DiscountReleaseReason.INVOICE_CLOSED, InvoiceDiscountLifecycle.Event.INVALIDATE,
 					PromotionRecords.system());
 			if (!applied.isEmpty()) {
