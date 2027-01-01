@@ -1,5 +1,5 @@
 -- Uganda's texts telling a provider that a visit was removed from their work, as for Ethiopia
--- (V20270102_0713): notification type assignment.visit-removed, arguments visitDate and visitTime.
+-- (V20270102_0813): notification type assignment.visit-removed, arguments visitDate and visitTime.
 -- Uganda's only market language is English.
 
 INSERT INTO notification_templates (id, market_id, notification_type, channel, language_code, template_version,

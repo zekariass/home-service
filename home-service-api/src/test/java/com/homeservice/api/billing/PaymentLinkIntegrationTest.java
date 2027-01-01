@@ -26,6 +26,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.homeservice.api.IntegrationTest;
 import com.homeservice.api.administration.AuditEntry;
@@ -34,6 +35,10 @@ import com.homeservice.api.billing.payment.PaymentProperties;
 import com.homeservice.api.billing.payment.gateway.fake.FakePaymentGateway;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.AgreementView;
+import com.homeservice.api.communications.NotificationService;
+import com.homeservice.api.communications.Recipient;
+import com.homeservice.api.shared.events.ProcessedEvents;
+import com.homeservice.api.shared.id.UuidV7;
 import com.homeservice.api.shared.market.MarketScope;
 import com.homeservice.api.shared.money.Money;
 import com.homeservice.api.shared.time.TestClock;
@@ -90,6 +95,18 @@ class PaymentLinkIntegrationTest {
 
 	@Autowired
 	PaymentProperties properties;
+
+	@Autowired
+	PaymentReminderNotices reminders;
+
+	@Autowired
+	ProcessedEvents processed;
+
+	@Autowired
+	NotificationService notifications;
+
+	@Autowired
+	TransactionTemplate transactions;
 
 	BillingFixtures billing;
 
@@ -334,6 +351,75 @@ class PaymentLinkIntegrationTest {
 		// One client address, any link.
 		assertThatThrownBy(() -> this.links.resolve(link.token(), CLIENT))
 			.isInstanceOf(PaymentRequestsThrottledException.class);
+	}
+
+	/**
+	 * Review of PR #128: while a combined payment holds the invoice, a payment reminder is not sent
+	 * and its event is not consumed, so it is resubmitted; once the combined payment has expired
+	 * unpaid, the resubmitted event sends the reminder, with its link.
+	 */
+	@Test
+	void aReminderWaitsWhileACombinedPaymentHoldsTheInvoiceAndGoesOutWhenItExpiresUnpaid() {
+		InvoiceView invoice = invoice("1250.00");
+		InvoiceView other = invoice("300.00");
+		PaymentIntentView combined = this.fixtures.intent(invoice.id(), other.id());
+		InvoicePaymentReminderDue event = new InvoicePaymentReminderDue(UuidV7.next(), ETHIOPIA, invoice.id(),
+				invoice.agreementId(), 1, invoice.dueAt());
+		try {
+			assertThatThrownBy(() -> inEthiopia(
+					() -> this.transactions.executeWithoutResult(status -> this.reminders.handle(event))))
+				.isInstanceOf(PaymentReminderNotices.ReminderDeferredException.class);
+			assertThat(this.processed.isProcessed(PaymentReminderNotices.CONSUMER, event.eventId())).isFalse();
+			assertThat(reminder(event)).isFalse();
+
+			// Only the intent's expiry runs: the invoices' own reminder and due timers are taken away,
+			// so no other reminder goes out in this test.
+			this.jdbc.sql("DELETE FROM shared_timer WHERE target_id IN (:invoices)")
+				.param("invoices", List.of(invoice.id(), other.id()))
+				.update();
+			this.clock.fixAt(combined.expiresAt().plusSeconds(1));
+			org.awaitility.Awaitility.await()
+				.atMost(PaymentFixtures.TIMEOUT)
+				.until(() -> inEthiopia(() -> this.payments.openIntentFor(invoice.id())).isEmpty());
+			inEthiopia(() -> this.transactions.executeWithoutResult(status -> this.reminders.handle(event)));
+
+			assertThat(this.processed.isProcessed(PaymentReminderNotices.CONSUMER, event.eventId())).isTrue();
+			assertThat(reminder(event)).isTrue();
+			assertThat(this.jdbc.sql("SELECT count(*) FROM payment_links WHERE invoice_id = :invoice AND origin = 'PAYMENT_REMINDER'")
+				.param("invoice", invoice.id())
+				.query(Long.class)
+				.single()).isEqualTo(1);
+		}
+		finally {
+			deleteReminder(event);
+		}
+	}
+
+	private boolean reminder(InvoicePaymentReminderDue event) {
+		return inEthiopia(() -> this.notifications.find(event.eventId(), PaymentReminderNotices.TYPE,
+				Recipient.customer(PAYER)))
+			.isPresent();
+	}
+
+	/** The reminder's notification, once its deliveries are final. */
+	private void deleteReminder(InvoicePaymentReminderDue event) {
+		String ofEvent = "SELECT id FROM notifications WHERE notification_type = :type AND source_event_id = :event";
+		org.awaitility.Awaitility.await()
+			.atMost(PaymentFixtures.TIMEOUT)
+			.until(() -> this.jdbc.sql("SELECT count(*) FROM notification_deliveries WHERE notification_id IN ("
+					+ ofEvent + ") AND status IN ('PENDING', 'RETRYING')")
+				.param("type", PaymentReminderNotices.TYPE)
+				.param("event", event.eventId())
+				.query(Long.class)
+				.single() == 0);
+		this.jdbc.sql("DELETE FROM notification_deliveries WHERE notification_id IN (" + ofEvent + ")")
+			.param("type", PaymentReminderNotices.TYPE)
+			.param("event", event.eventId())
+			.update();
+		this.jdbc.sql("DELETE FROM notifications WHERE notification_type = :type AND source_event_id = :event")
+			.param("type", PaymentReminderNotices.TYPE)
+			.param("event", event.eventId())
+			.update();
 	}
 
 	private String invalidThroughLink(Link link, String key, String method, @Nullable String phone) {

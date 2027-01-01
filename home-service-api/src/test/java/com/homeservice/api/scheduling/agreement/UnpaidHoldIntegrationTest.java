@@ -188,6 +188,61 @@ class UnpaidHoldIntegrationTest {
 		assertThat(openVisits(plan)).extracting(visit -> visit.localStart().toLocalDate()).doesNotHaveDuplicates();
 	}
 
+	/**
+	 * Review of PR #128: a visit held inside the lock window when the hold is released stays skipped
+	 * and marked held (it counts as a visit the hold took away); a restored visit loses its mark, so a
+	 * customer's later skip of it is never undone by the next release.
+	 */
+	@Test
+	void aVisitInsideTheLockWindowStaysHeldAndARestoredVisitLosesItsMark() {
+		AgreementView plan = plan();
+		inEthiopia(() -> this.agreements.transition(plan.id(), AgreementEvent.CONFIRM_PAYMENT, STAFF, "admin-console", null));
+		OccurrenceView monday4 = visitOn(plan, 4);
+		OccurrenceView wednesday6 = visitOn(plan, 6);
+		OccurrenceView monday11 = visitOn(plan, 11);
+		// Friday 1 September, 09:00: Monday's 09:00 visit is 72 hours ahead, outside the window.
+		inEthiopia(() -> this.agreements.setUnpaidHold(plan.id(), LocalDate.of(2028, 9, 4), BILLING, "system"));
+		assertThat(occurrence(monday4.id()).status()).isEqualTo(OccurrenceStatus.SKIPPED);
+		assertThat(occurrence(monday4.id()).heldUnpaid()).isTrue();
+
+		// Released on Saturday 2 September at 15:00: Monday's visit is now inside the 48-hour window.
+		Instant saturday = Instant.parse("2028-09-02T12:00:00Z");
+		this.clock.fixAt(saturday);
+		this.fixtures.awaitDueGeneration(saturday);
+		inEthiopia(() -> this.agreements.setUnpaidHold(plan.id(), null, BILLING, "system"));
+		assertThat(occurrence(monday4.id()).status()).as("inside the lock window").isEqualTo(OccurrenceStatus.SKIPPED);
+		assertThat(occurrence(monday4.id()).heldUnpaid()).isTrue();
+		assertThat(lastReason(monday4)).isEqualTo(AgreementService.UNPAID_HOLD);
+		assertThat(occurrence(wednesday6.id()).status()).isEqualTo(OccurrenceStatus.SCHEDULED);
+		assertThat(occurrence(monday11.id()).status()).isEqualTo(OccurrenceStatus.SCHEDULED);
+		assertThat(occurrence(monday11.id()).heldUnpaid()).isFalse();
+		assertThat(openVisits(plan)).extracting(visit -> visit.localStart().toLocalDate())
+			.doesNotHaveDuplicates()
+			.doesNotContain(LocalDate.of(2028, 9, 4));
+
+		// The customer skips the restored Monday 11th; a second hold and release leave it skipped.
+		approve(request(new NewChangeRequest.Skip(monday11.id())));
+		inEthiopia(() -> this.agreements.setUnpaidHold(plan.id(), LocalDate.of(2028, 9, 11), BILLING, "system"));
+		inEthiopia(() -> this.agreements.setUnpaidHold(plan.id(), null, BILLING, "system"));
+		assertThat(occurrence(monday11.id()).status()).as("the customer's skip").isEqualTo(OccurrenceStatus.SKIPPED);
+		assertThat(lastReason(monday11)).isNotEqualTo(AgreementService.UNPAID_HOLD_RELEASED);
+	}
+
+	/**
+	 * Review of PR #128: applying a change request moves the agreement's version, so a reschedule
+	 * applied concurrently with an unpaid hold conflicts with it at commit.
+	 */
+	@Test
+	void applyingAChangeRequestMovesTheAgreementsVersion() {
+		AgreementView plan = plan();
+		inEthiopia(() -> this.agreements.transition(plan.id(), AgreementEvent.CONFIRM_PAYMENT, STAFF, "admin-console", null));
+		ChangeRequestView moved = request(
+				new NewChangeRequest.Reschedule(visitOn(plan, 13).id(), LocalDateTime.of(2028, 9, 14, 14, 0)));
+		long before = inEthiopia(() -> this.agreements.get(plan.id())).version();
+		approve(moved);
+		assertThat(inEthiopia(() -> this.agreements.get(plan.id())).version()).isGreaterThan(before);
+	}
+
 	private AgreementView plan() {
 		return this.fixtures.track(inEthiopia(() -> this.agreements.createFromAcceptedOffer(
 				SchedulingFixtures.fourWeekPlan(this.policyKey, PLAN_START, HolidayRule.KEEP), CUSTOMER, "customer-app")));

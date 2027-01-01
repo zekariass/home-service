@@ -436,9 +436,13 @@ public class AgreementService {
 	 * <li>While the hold lasts, rolling generation makes no visit on or after {@code from}, and a
 	 * reschedule into the held dates is refused.</li>
 	 * <li>When the hold is released, or moves to a later date, the held visits no longer covered that
-	 * are still ahead are RESTORED to scheduled, the same rows, and generation then makes only the
-	 * slots that are really free (never generated while the hold lasted). A held visit whose time
-	 * passed stays skipped. A visit that a customer or a pause skipped is never restored.</li>
+	 * start after the lock window are RESTORED to scheduled, the same rows, and generation then
+	 * makes only the slots that are really free (never generated while the hold lasted). A held
+	 * visit whose time passed, or that starts inside the lock window, stays skipped and marked held
+	 * (so no unstaffed visit comes back at the last minute). A visit that a customer or a pause
+	 * skipped is never restored (the restore row's guard, {@code held-unpaid}).</li>
+	 * <li>The hold covers dates, not cycles: every visit from {@code from} on, in whichever
+	 * cycle.</li>
 	 * </ul>
 	 * The agreement's status does not change (Design §8.5: an overdue invoice is a badge,
 	 * and "an active plan with an overdue invoice" is a combination the statuses must allow); a
@@ -501,9 +505,9 @@ public class AgreementService {
 					kept.add(occurrence.id());
 				}
 			}
-			else if (!covered && occurrence.isHeldUnpaid() && occurrence.getStatus() == OccurrenceStatus.SKIPPED) {
-				this.occurrenceTransitions.apply(occurrence, OccurrenceEvent.RESTORE, actor, source,
-						UNPAID_HOLD_RELEASED, null);
+			else if (!covered && UnpaidHold.restores(occurrence, now, this.properties.lockWindow())) {
+				this.occurrenceTransitions.apply(occurrence, OccurrenceEvent.RESTORE,
+						OccurrenceLifecycle.Context.restoring(occurrence), actor, source, UNPAID_HOLD_RELEASED, null);
 				occurrence.holdUnpaid(false);
 			}
 		}
@@ -663,6 +667,16 @@ public class AgreementService {
 		MarketScope.require();
 		return this.agreements.findWithPoliciesById(agreementId)
 			.orElseThrow(() -> new AgreementNotFoundException(agreementId));
+	}
+
+	/**
+	 * Raises the agreement's version at commit, though nothing else of it changes: a change request
+	 * applied to it then conflicts with a concurrent unpaid hold ({@link #setUnpaidHold}), which
+	 * also changes the agreement, so one of the two transactions fails at commit instead of leaving
+	 * an unheld visit inside the held dates.
+	 */
+	void touch(AgreementEntity agreement) {
+		this.entityManager.lock(agreement, LockModeType.OPTIMISTIC_FORCE_INCREMENT);
 	}
 
 	OccurrenceEntity occurrenceEntity(UUID occurrenceId) {

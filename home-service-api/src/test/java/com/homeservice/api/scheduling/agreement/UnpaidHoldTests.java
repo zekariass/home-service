@@ -1,6 +1,7 @@
 package com.homeservice.api.scheduling.agreement;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -13,6 +14,8 @@ import org.junit.jupiter.api.Test;
 
 import com.homeservice.api.scheduling.persistence.OccurrenceEntity;
 import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.statemachine.Actor;
+import com.homeservice.api.shared.statemachine.TransitionRejectedException;
 
 /**
  * Which visits an unpaid hold covers ({@link UnpaidHold}): by the visit's local date in the service
@@ -94,6 +97,33 @@ class UnpaidHoldTests {
 		OccurrenceEntity confirmed = visit(now.plus(Duration.ofDays(3)));
 		confirmed.moveTo(OccurrenceStatus.PROVIDER_CONFIRMED);
 		assertThat(UnpaidHold.holds(confirmed, now, window)).as("provider confirmed").isFalse();
+	}
+
+	@Test
+	void releasingRestoresOnlyHeldVisitsAfterTheLockWindow() {
+		Instant now = Instant.parse("2029-08-04T06:00:00Z");
+		Duration window = Duration.ofHours(48);
+		assertThat(UnpaidHold.restores(held(now.plus(window).plusSeconds(1)), now, window)).isTrue();
+		assertThat(UnpaidHold.restores(held(now.plus(window)), now, window)).as("inside the lock window").isFalse();
+		OccurrenceEntity customerSkip = visit(now.plus(Duration.ofDays(3)));
+		customerSkip.moveTo(OccurrenceStatus.SKIPPED);
+		assertThat(UnpaidHold.restores(customerSkip, now, window)).as("not held").isFalse();
+		assertThat(OccurrenceLifecycle.Context.restoring(held(now)).heldUnpaid()).isTrue();
+		assertThat(OccurrenceLifecycle.Context.restoring(customerSkip).heldUnpaid()).isFalse();
+		// The table itself refuses to restore a visit skipped for another reason.
+		assertThatThrownBy(() -> OccurrenceLifecycle.TABLE.apply(OccurrenceStatus.SKIPPED, OccurrenceEvent.RESTORE,
+				Actor.system("billing"), OccurrenceLifecycle.Context.restoring(customerSkip)))
+			.isInstanceOf(TransitionRejectedException.class);
+		assertThat(OccurrenceLifecycle.TABLE.apply(OccurrenceStatus.SKIPPED, OccurrenceEvent.RESTORE,
+				Actor.system("billing"), OccurrenceLifecycle.Context.restoring(held(now))).to())
+			.isEqualTo(OccurrenceStatus.SCHEDULED);
+	}
+
+	private static OccurrenceEntity held(Instant startsAt) {
+		OccurrenceEntity visit = visit(startsAt);
+		visit.moveTo(OccurrenceStatus.SKIPPED);
+		visit.holdUnpaid(true);
+		return visit;
 	}
 
 	private static OccurrenceEntity visit(Instant startsAt) {

@@ -740,6 +740,9 @@ public class ChangeRequestService {
 
 	private void applyChange(ChangeRequestEntity request, AgreementEntity agreement, Actor actor, String source,
 			Instant now) {
+		// Every applied change moves the agreement's version, so it and a concurrent unpaid hold
+		// (which read the hold, or the visits, the other one changes) never both commit.
+		this.agreements.touch(agreement);
 		switch (request.getKind()) {
 			case RESCHEDULE -> applyReschedule(request, agreement, actor, source, now);
 			case SKIP -> this.occurrenceTransitions.apply(

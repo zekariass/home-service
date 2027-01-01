@@ -43,7 +43,10 @@ import com.homeservice.api.shared.money.Money;
  * or fails, and then erased (communications' {@code NotificationDeliveryEntity}). The link and the
  * dispatch happen once per reminder event ({@link ProcessedEvents}), so a redelivered event makes
  * no second link. No reminder goes out while a combined payment holds the invoice: the customer is
- * paying it.
+ * paying it. The listener then fails without recording the event as processed, so the event is
+ * resubmitted later (with the outbox's backoff): once the combined payment has paid the invoice,
+ * nothing is sent; if it failed or expired, the reminder goes out then, while the due time is
+ * still ahead.
  */
 @Component
 class PaymentReminderNotices {
@@ -80,6 +83,11 @@ class PaymentReminderNotices {
 
 	@ApplicationModuleListener
 	void on(InvoicePaymentReminderDue event) {
+		handle(event);
+	}
+
+	/** The listener's work, in the caller's transaction and market. */
+	void handle(InvoicePaymentReminderDue event) {
 		this.processed.processOnce(CONSUMER, event, () -> remind(event));
 	}
 
@@ -97,7 +105,9 @@ class PaymentReminderNotices {
 				.url();
 		}
 		catch (PaymentCheckoutConflictException paying) {
-			return;
+			// A combined payment holds the invoice (or it was settled just now): try again later,
+			// without consuming the event.
+			throw new ReminderDeferredException(invoice.id(), paying);
 		}
 		AgreementView agreement = this.agreements.get(invoice.agreementId());
 		Money owed = invoice.balance();
@@ -111,6 +121,15 @@ class PaymentReminderNotices {
 						"currency", TemplateArgument.text(owed.currency()), "dueDate",
 						TemplateArgument.date(due.toLocalDate()), "dueTime", TemplateArgument.time(due.toLocalTime()),
 						"paymentLink", TemplateArgument.text(Objects.requireNonNull(link, "url").toString()))));
+	}
+
+	/** The reminder waits: its event is resubmitted later, not recorded as processed. */
+	static final class ReminderDeferredException extends RuntimeException {
+
+		ReminderDeferredException(UUID invoiceId, Throwable cause) {
+			super("Payment reminder for invoice " + invoiceId + " deferred: a payment holds it", cause);
+		}
+
 	}
 
 }

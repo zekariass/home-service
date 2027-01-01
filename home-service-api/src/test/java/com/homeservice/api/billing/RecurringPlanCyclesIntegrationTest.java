@@ -208,29 +208,38 @@ class RecurringPlanCyclesIntegrationTest {
 		assertThat(hold(plan)).isEqualTo(SECOND_CYCLE);
 		assertThat(openVisitsFrom(plan, SECOND_CYCLE)).isEmpty();
 
-		// Paying the cycle on Wednesday 8 August at 10:00 resumes the visits still ahead; Monday's and
-		// Wednesday's, whose time passed while the plan was on hold, stay skipped.
+		// Paying the cycle on Wednesday 8 August at 10:00 resumes the visits after the 48-hour lock
+		// window; Monday's and Wednesday's, whose time passed while the plan was on hold, stay skipped,
+		// and so does Friday's, inside the window (no unstaffed visit comes back at the last minute).
 		Instant paidAt = LocalDate.of(2029, 8, 8).atTime(LocalTime.of(10, 0)).atZone(ADDIS_ABABA).toInstant();
 		step(paidAt);
 		pay(second, second.balance());
 		await().atMost(TIMEOUT).until(() -> hold(plan) == null);
 		awaitHoldDecided(second, InvoiceStatus.PAID);
 		List<OccurrenceView> resumed = openVisitsFrom(plan, SECOND_CYCLE);
-		// Friday 10 August to Friday 31 August: 10 visits, the held ones restored (the same rows),
+		// Monday 13 August to Friday 31 August: 9 visits, the held ones restored (the same rows),
 		// and none twice.
+		Instant windowEnds = paidAt.plus(Duration.ofHours(48));
 		assertThat(resumed).extracting(OccurrenceView::id)
-			.containsAll(paused.stream().filter(visit -> visit.startsAt().isAfter(paidAt)).map(OccurrenceView::id).toList());
+			.containsAll(paused.stream().filter(visit -> visit.startsAt().isAfter(windowEnds)).map(OccurrenceView::id).toList());
 		assertThat(resumed).extracting(visit -> visit.localStart().toLocalDate()).doesNotHaveDuplicates();
 		assertThat(resumed).filteredOn(visit -> paused.stream().anyMatch(skipped -> skipped.id().equals(visit.id())))
 			.isNotEmpty()
 			.allSatisfy(visit -> assertThat(inEthiopia(() -> this.agreements.occurrenceHistory(visit.id())).getLast()
 				.reason()).isEqualTo("unpaid-hold-released"));
-		assertThat(resumed).hasSize(10).allSatisfy(visit -> {
+		assertThat(resumed).hasSize(9).allSatisfy(visit -> {
 			assertThat(visit.status()).isEqualTo(OccurrenceStatus.SCHEDULED);
-			assertThat(visit.startsAt()).isAfter(paidAt);
+			assertThat(visit.startsAt()).isAfter(windowEnds);
 			assertThat(visit.localStart().toLocalTime()).isEqualTo(LocalTime.of(9, 0));
 		});
-		assertThat(resumed.getFirst().localStart().toLocalDate()).isEqualTo(LocalDate.of(2029, 8, 10));
+		assertThat(resumed.getFirst().localStart().toLocalDate()).isEqualTo(LocalDate.of(2029, 8, 13));
+		assertThat(visitsFrom(plan, SECOND_CYCLE))
+			.filteredOn(visit -> visit.localStart().toLocalDate().equals(LocalDate.of(2029, 8, 10)))
+			.singleElement()
+			.satisfies(friday10 -> {
+				assertThat(friday10.status()).as("inside the lock window").isEqualTo(OccurrenceStatus.SKIPPED);
+				assertThat(friday10.heldUnpaid()).isTrue();
+			});
 		assertThat(resumed.getLast().localStart().toLocalDate()).isEqualTo(LocalDate.of(2029, 8, 31));
 		assertThat(visitsFrom(plan, SECOND_CYCLE)).filteredOn(visit -> visit.startsAt().isBefore(paidAt))
 			.extracting(visit -> visit.localStart().toLocalDate())
@@ -312,7 +321,175 @@ class RecurringPlanCyclesIntegrationTest {
 		assertThat(third.status()).isEqualTo(InvoiceStatus.ISSUED);
 	}
 
+	/**
+	 * Review of PR #128: the hold on cycle 2 is released in the last week of cycle 3 (Tuesday 25
+	 * September at 12:00). The catch-up invoices cycle 3 only for its two visits still ahead
+	 * (Wednesday 26 and Friday 28 September) at the per-visit price, due by the first of them, and
+	 * cycle 4 (whose issue time passed too) in full. When both stay unpaid past their grace
+	 * periods, the hold is from the earlier cycle's first day.
+	 */
+	@Test
+	void aReleaseLateInACycleInvoicesOnlyTheVisitsItHasLeftAndTheNextCycle() {
+		// Sixteen weeks: cycles from 9 July, 6 August, 3 September and 1 October.
+		AgreementView plan = this.fixtures.plan(PLAN_STARTS, 16);
+		this.planId = plan.id();
+		InvoiceView second = heldOnTheSecondCycle(plan);
+		LocalDate third = SECOND_CYCLE.plusDays(28);
+		LocalDate fourth = third.plusDays(28);
+		step(third.minusDays(7).atStartOfDay(ADDIS_ABABA).toInstant().plusSeconds(1));
+		step(fourth.minusDays(7).atStartOfDay(ADDIS_ABABA).toInstant().plusSeconds(1));
+		assertThat(periodInvoices(plan)).hasSize(2);
+
+		Instant releasedAt = LocalDate.of(2029, 9, 25).atTime(12, 0).atZone(ADDIS_ABABA).toInstant();
+		step(releasedAt);
+		pay(second, second.balance());
+		awaitHoldDecided(second, InvoiceStatus.PAID);
+		assertThat(hold(plan)).isNull();
+		await().atMost(TIMEOUT).until(() -> periodInvoices(plan).size() == 4);
+		InvoiceView thirdInvoice = period(plan, 2);
+		InvoiceView fourthInvoice = period(plan, 3);
+		assertThat(thirdInvoice.total()).isEqualTo(Money.of("2500.00", "ETB"));
+		assertThat(thirdInvoice.dueAt())
+			.isEqualTo(LocalDate.of(2029, 9, 26).atTime(9, 0).atZone(ADDIS_ABABA).toInstant());
+		assertThat(fourthInvoice.total()).isEqualTo(Money.of("15000.00", "ETB"));
+		assertThat(fourthInvoice.dueAt()).isEqualTo(releasedAt.plus(Duration.ofHours(72)));
+
+		step(thirdInvoice.overdueAt().plusSeconds(1));
+		awaitStatus(thirdInvoice, InvoiceStatus.OVERDUE);
+		awaitHoldDecided(thirdInvoice, InvoiceStatus.OVERDUE);
+		assertThat(hold(plan)).isEqualTo(third);
+		step(fourthInvoice.overdueAt().plusSeconds(1));
+		awaitStatus(fourthInvoice, InvoiceStatus.OVERDUE);
+		awaitHoldDecided(fourthInvoice, InvoiceStatus.OVERDUE);
+		assertThat(hold(plan)).as("two cycles overdue: the earlier one's first day").isEqualTo(third);
+	}
+
+	/**
+	 * Review of PR #128: a visit held inside the lock window when the hold is released stays
+	 * skipped, and the catch-up does not charge it. Cycle 3 is invoiced on an early release (Friday
+	 * 7 September) for its 9 visits left, goes overdue in turn, and holds the plan again, with the
+	 * first visits of cycle 4 already generated; released on Sunday 30 September at 12:00, Monday 1
+	 * October's visit is inside the window, so cycle 4 charges its 11 other visits.
+	 */
+	@Test
+	void theCatchUpDoesNotChargeAVisitThatStaysHeldInsideTheLockWindow() {
+		AgreementView plan = this.fixtures.plan(PLAN_STARTS, 16);
+		this.planId = plan.id();
+		InvoiceView second = heldOnTheSecondCycle(plan);
+		LocalDate third = SECOND_CYCLE.plusDays(28);
+		LocalDate fourth = third.plusDays(28);
+		step(third.minusDays(7).atStartOfDay(ADDIS_ABABA).toInstant().plusSeconds(1));
+		step(LocalDate.of(2029, 9, 7).atTime(12, 0).atZone(ADDIS_ABABA).toInstant());
+		pay(second, second.balance());
+		awaitHoldDecided(second, InvoiceStatus.PAID);
+		await().atMost(TIMEOUT).until(() -> periodInvoices(plan).size() == 3);
+		InvoiceView thirdInvoice = period(plan, 2);
+		assertThat(thirdInvoice.total()).as("Monday 10 to Friday 28 September").isEqualTo(Money.of("11250.00", "ETB"));
+		assertThat(thirdInvoice.dueAt())
+			.isEqualTo(LocalDate.of(2029, 9, 10).atTime(9, 0).atZone(ADDIS_ABABA).toInstant());
+
+		step(thirdInvoice.overdueAt().minus(Duration.ofDays(1)).plusSeconds(2));
+		step(thirdInvoice.overdueAt().plusSeconds(1));
+		awaitStatus(thirdInvoice, InvoiceStatus.OVERDUE);
+		awaitHoldDecided(thirdInvoice, InvoiceStatus.OVERDUE);
+		assertThat(hold(plan)).isEqualTo(third);
+		OccurrenceView october1 = visitsFrom(plan, fourth).getFirst();
+		assertThat(october1.localStart().toLocalDate()).isEqualTo(fourth);
+		assertThat(october1.heldUnpaid()).isTrue();
+		step(fourth.minusDays(7).atStartOfDay(ADDIS_ABABA).toInstant().plusSeconds(1));
+		assertThat(periodInvoices(plan)).hasSize(3);
+
+		Instant releasedAt = LocalDate.of(2029, 9, 30).atTime(12, 0).atZone(ADDIS_ABABA).toInstant();
+		step(releasedAt);
+		pay(thirdInvoice, inEthiopia(() -> this.invoices.get(thirdInvoice.id())).balance());
+		awaitHoldDecided(thirdInvoice, InvoiceStatus.PAID);
+		await().atMost(TIMEOUT).until(() -> periodInvoices(plan).size() == 4);
+		assertThat(inEthiopia(() -> this.agreements.occurrence(october1.id()))).satisfies(visit -> {
+			assertThat(visit.status()).as("inside the lock window").isEqualTo(OccurrenceStatus.SKIPPED);
+			assertThat(visit.heldUnpaid()).isTrue();
+		});
+		InvoiceView fourthInvoice = period(plan, 3);
+		assertThat(fourthInvoice.total()).as("Wednesday 3 to Friday 26 October").isEqualTo(Money.of("13750.00", "ETB"));
+		assertThat(fourthInvoice.dueAt())
+			.isEqualTo(LocalDate.of(2029, 10, 3).atTime(9, 0).atZone(ADDIS_ABABA).toInstant());
+	}
+
+	/** Released after the current cycle's last visit: that cycle is not invoiced, the next one is. */
+	@Test
+	void aReleaseAfterTheCyclesLastVisitInvoicesOnlyTheNextCycle() {
+		AgreementView plan = this.fixtures.plan(PLAN_STARTS, 16);
+		this.planId = plan.id();
+		InvoiceView second = heldOnTheSecondCycle(plan);
+		LocalDate third = SECOND_CYCLE.plusDays(28);
+		step(third.minusDays(7).atStartOfDay(ADDIS_ABABA).toInstant().plusSeconds(1));
+		step(third.plusDays(21).atStartOfDay(ADDIS_ABABA).toInstant().plusSeconds(1));
+		// Saturday 29 September: cycle 3's last visit was on Friday.
+		step(LocalDate.of(2029, 9, 29).atTime(12, 0).atZone(ADDIS_ABABA).toInstant());
+		pay(second, second.balance());
+		awaitHoldDecided(second, InvoiceStatus.PAID);
+		await().atMost(TIMEOUT).until(() -> periodInvoices(plan).size() == 3);
+		await().during(Duration.ofSeconds(2)).atMost(TIMEOUT).until(() -> true);
+		assertThat(periodInvoices(plan)).extracting(InvoiceView::periodNumber).containsExactly(0, 1, 3);
+		assertThat(period(plan, 3).total()).isEqualTo(Money.of("15000.00", "ETB"));
+	}
+
+	/** An overdue cycle invoice written off ends the hold (decided by the owner, 2027-01-01, question 3). */
+	@Test
+	void aWrittenOffCycleInvoiceEndsTheHold() {
+		AgreementView plan = this.fixtures.plan(PLAN_STARTS, 8);
+		this.planId = plan.id();
+		InvoiceView second = heldOnTheSecondCycle(plan);
+		inEthiopia(() -> this.invoices.writeOff(second.id(), STAFF, "admin-console", "uncollectable"));
+		awaitHoldDecided(second, InvoiceStatus.WRITTEN_OFF);
+		assertThat(hold(plan)).isNull();
+		assertThat(openVisitsFrom(plan, SECOND_CYCLE)).hasSize(12);
+	}
+
+	/** An overdue cycle invoice voided by credit ends the hold (decided by the owner, 2027-01-01, question 3). */
+	@Test
+	void aCycleInvoiceVoidedByCreditEndsTheHold() {
+		AgreementView plan = this.fixtures.plan(PLAN_STARTS, 8);
+		this.planId = plan.id();
+		InvoiceView second = heldOnTheSecondCycle(plan);
+		inEthiopia(() -> this.invoices.issueCreditNote(second.id(), CreditNoteReason.GOODWILL, second.balance(), STAFF,
+				"admin-console"));
+		awaitStatus(second, InvoiceStatus.VOID);
+		awaitHoldDecided(second, InvoiceStatus.VOID);
+		assertThat(hold(plan)).isNull();
+		assertThat(openVisitsFrom(plan, SECOND_CYCLE)).hasSize(12);
+	}
+
 	// --- Helpers ---
+
+	/**
+	 * Starts billing the plan, pays its first cycle, and lets the second cycle's invoice stay unpaid
+	 * past its grace period: the plan is on hold from the second cycle.
+	 * @return the second cycle's invoice, overdue
+	 */
+	private InvoiceView heldOnTheSecondCycle(AgreementView plan) {
+		inEthiopia(() -> this.billing.startBilling(plan.id(), "customer-app"));
+		InvoiceView first = periodInvoices(plan).getFirst();
+		pay(first, first.balance());
+		await().atMost(TIMEOUT)
+			.until(() -> inEthiopia(() -> this.agreements.get(plan.id())).status() == AgreementStatus.ACTIVE);
+		step(SECOND_CYCLE.minusDays(7).atStartOfDay(ADDIS_ABABA).toInstant().plusSeconds(1));
+		await().atMost(TIMEOUT).until(() -> periodInvoices(plan).size() == 2);
+		InvoiceView second = periodInvoices(plan).getLast();
+		step(second.overdueAt().minus(Duration.ofDays(1)).plusSeconds(2));
+		step(second.overdueAt().plusSeconds(1));
+		awaitStatus(second, InvoiceStatus.OVERDUE);
+		awaitHoldDecided(second, InvoiceStatus.OVERDUE);
+		assertThat(hold(plan)).isEqualTo(SECOND_CYCLE);
+		assertThat(openVisitsFrom(plan, SECOND_CYCLE)).isEmpty();
+		return inEthiopia(() -> this.invoices.get(second.id()));
+	}
+
+	private InvoiceView period(AgreementView plan, int number) {
+		return periodInvoices(plan).stream()
+			.filter(invoice -> invoice.periodNumber() == number)
+			.findFirst()
+			.orElseThrow();
+	}
 
 	/** Moves the clock on and waits until the plan's timers due by then have fired. */
 	private void step(Instant to) {

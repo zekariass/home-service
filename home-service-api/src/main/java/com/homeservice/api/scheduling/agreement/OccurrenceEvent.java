@@ -11,7 +11,7 @@ enum OccurrenceEvent {
 	/** An applied skip or pause, or a recurring plan's unpaid hold. */
 	SKIP,
 
-	/** A recurring plan's unpaid hold was released: a visit it skipped, still ahead, is back. */
+	/** A recurring plan's unpaid hold was released: a visit it skipped, starting after the lock window, is back. */
 	RESTORE,
 
 	/** An applied reschedule: replaced by a new, linked occurrence. */

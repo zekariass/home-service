@@ -41,4 +41,14 @@ final class UnpaidHold {
 				&& occurrence.getStartsAt().isAfter(now.plus(lockWindow));
 	}
 
+	/**
+	 * Whether releasing (or moving) the hold restores a visit it no longer covers: the hold skipped
+	 * it, and it starts after the lock window. One held inside the window stays skipped, so no
+	 * unstaffed visit comes back at the last minute; it counts as a visit the hold took away.
+	 */
+	static boolean restores(OccurrenceEntity occurrence, Instant now, Duration lockWindow) {
+		return occurrence.getStatus() == OccurrenceStatus.SKIPPED && occurrence.isHeldUnpaid()
+				&& occurrence.getStartsAt().isAfter(now.plus(lockWindow));
+	}
+
 }

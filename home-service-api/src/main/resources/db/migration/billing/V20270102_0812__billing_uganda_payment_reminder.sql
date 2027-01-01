@@ -1,5 +1,5 @@
 -- Uganda's texts of the payment reminder before an invoice's due date (Plan P1.R1, Design §6.3), as
--- for Ethiopia (V20270102_0711): notification type billing.payment-reminder, arguments reference,
+-- for Ethiopia (V20270102_0811): notification type billing.payment-reminder, arguments reference,
 -- invoiceNumber, amount, currency, dueDate, dueTime and paymentLink. Uganda's only market language is English.
 
 INSERT INTO notification_templates (id, market_id, notification_type, channel, language_code, template_version,
