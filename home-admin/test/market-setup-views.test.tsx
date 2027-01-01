@@ -9,7 +9,7 @@ import type { GoLiveState } from "@/features/market-setup/load";
 import { MarketPackView } from "@/features/market-setup/MarketPackView";
 import { NewMarketDialog } from "@/features/market-setup/NewMarketDialog";
 import { failedOutcome, IDLE } from "@/features/market-setup/outcome";
-import { PaymentsView } from "@/features/market-setup/PaymentsView";
+import { Credential, PaymentsView } from "@/features/market-setup/PaymentsView";
 import { withoutSecretValues } from "@/features/market-setup/secrets";
 import { VersionView } from "@/features/market-setup/SettingsView";
 import { ProblemBanner } from "@/features/market-setup/ui";
@@ -169,6 +169,22 @@ describe("Secrets are names, never values", () => {
     expect(html).toContain("Present");
     expect(html).toContain("Missing");
     expect(html).toContain("markets/xa/");
+  });
+
+  it("checks a keyed credential against the API's reference at its pointer (name `secretName#keyId`)", () => {
+    const secret = { secretName: "markets/xa/payments/fake/api-key", keyId: "key-2027-01" };
+    const references = [
+      { pointer: "/gateways/0/credentials", kind: "SECRET", name: "markets/xa/payments/fake/api-key#key-2027-01", available: true },
+      { pointer: "/gateways/1/credentials", kind: "SECRET", name: "markets/xa/payments/fake/api-key#key-2026-12", available: false },
+    ] as const;
+    const first = renderToStaticMarkup(<Credential locale="en" secret={secret} pointer="/gateways/0/credentials" references={references} />);
+    expect(first).toContain("Present");
+    expect(first).not.toContain("Not checked");
+    expect(first).toContain("key-2027-01");
+    const second = renderToStaticMarkup(<Credential locale="en" secret={{ ...secret, keyId: "key-2026-12" }} pointer="/gateways/1/credentials" references={references} />);
+    expect(second).toContain("Missing");
+    const unreported = renderToStaticMarkup(<Credential locale="en" secret={secret} pointer="/gateways/2/credentials" references={references} />);
+    expect(unreported).toContain("Not checked");
   });
 
   it("never renders a secret value in a settings version's content or its draft editor", () => {

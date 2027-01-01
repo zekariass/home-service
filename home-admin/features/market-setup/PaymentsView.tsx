@@ -32,11 +32,15 @@ function shown(state: RoutingSectionState): { readonly version: SettingsVersion;
   return null;
 }
 
-/** A credential: its secret's name (and key ID), present or missing. Never any other property. */
-export function Credential({ locale, secret, references }: { locale: Locale; secret: SecretReference | undefined; references: readonly SettingsReference[] }) {
+/**
+ * A credential: its secret's name (and key ID), present or missing. Never any other property.
+ * The API's reference for it is the one at its JSON `pointer` into the content (for example
+ * `/gateways/0/credentials`); its `name` carries `#keyId` for a keyed secret, so names don't join.
+ */
+export function Credential({ locale, secret, pointer, references }: { locale: Locale; secret: SecretReference | undefined; pointer: string; references: readonly SettingsReference[] }) {
   const t = createTranslator(locale, "adminMarketSetup");
   if (secret === undefined) return <span className={`text-body-s ${styles.secondary}`}>{t("payments.noCredentials")}</span>;
-  const reference = references.find((candidate) => candidate.kind === "SECRET" && candidate.name === secret.secretName);
+  const reference = references.find((candidate) => candidate.kind === "SECRET" && candidate.pointer === pointer);
   return (
     <span className={styles.cellStack}>
       <span className={`text-caption ${styles.code}`}>{secret.secretName}</span>
@@ -182,7 +186,7 @@ function PaymentsSection({ locale, content, references, adapters }: { locale: Lo
               </tr>
             </thead>
             <tbody>
-              {content.gateways.map((gateway) => (
+              {content.gateways.map((gateway, index) => (
                 <tr key={gateway.code} className={styles.row}>
                   <th scope="row">
                     <span className={`text-label-m ${styles.cellStack}`}>
@@ -191,10 +195,10 @@ function PaymentsSection({ locale, content, references, adapters }: { locale: Lo
                     </span>
                   </th>
                   <td>
-                    <Credential locale={locale} secret={gateway.credentials} references={references} />
+                    <Credential locale={locale} secret={gateway.credentials} pointer={`/gateways/${index}/credentials`} references={references} />
                   </td>
                   <td>
-                    <Credential locale={locale} secret={gateway.webhookSigningSecret} references={references} />
+                    <Credential locale={locale} secret={gateway.webhookSigningSecret} pointer={`/gateways/${index}/webhookSigningSecret`} references={references} />
                   </td>
                   <td>{enabledChip(locale, gateway.enabled)}</td>
                 </tr>
@@ -212,7 +216,7 @@ function PayoutsSection({ locale, content, references, adapters }: { locale: Loc
   if (content.channels.length === 0) return <p className={`text-body-s ${styles.secondary}`}>{t("settings.none")}</p>;
   return (
     <ul className={styles.lines}>
-      {content.channels.map((channel) => (
+      {content.channels.map((channel, index) => (
         <li key={channel.code} className={styles.line}>
           <span className={styles.cellStack}>
             <span className="text-label-m">{channel.code}</span>
@@ -220,7 +224,7 @@ function PayoutsSection({ locale, content, references, adapters }: { locale: Loc
               {t("payments.payoutKind", { kind: channel.kind })} · {adapterName(adapters, channel.adapter)} · {namesOf(locale, channel.names)}
             </span>
           </span>
-          <Credential locale={locale} secret={channel.credentials} references={references} />
+          <Credential locale={locale} secret={channel.credentials} pointer={`/channels/${index}/credentials`} references={references} />
           {enabledChip(locale, channel.enabled)}
         </li>
       ))}
@@ -242,7 +246,7 @@ function MessagingSection({ locale, content, references, adapters }: { locale: L
               {sender.senderId === undefined ? "" : ` · ${t("payments.senderId", { senderId: sender.senderId })}`}
             </span>
           </span>
-          <Credential locale={locale} secret={sender.credentials} references={references} />
+          <Credential locale={locale} secret={sender.credentials} pointer={`/senders/${index}/credentials`} references={references} />
           {enabledChip(locale, sender.enabled)}
         </li>
       ))}
