@@ -2,6 +2,8 @@ package com.homeservice.api.scheduling.agreement;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
@@ -77,6 +79,9 @@ import com.homeservice.api.shared.statemachine.TransitionResult;
  */
 @Service
 public class AgreementService {
+
+	/** The reason of a visit skipped by an unpaid hold ({@link #setUnpaidHold}), in its history. */
+	static final String UNPAID_HOLD = "unpaid-hold";
 
 	private final AgreementRepository agreements;
 
@@ -407,6 +412,71 @@ public class AgreementService {
 			@Nullable String reason) {
 		AgreementEntity agreement = agreement(agreementId);
 		apply(agreement, event, actor, source, reason);
+		return view(agreement);
+	}
+
+	/**
+	 * Puts a recurring plan's visits on hold for an unpaid cycle, moves the hold, or releases it
+	 * (Design §6.3: "When a cycle stays unpaid past the grace period, visits pause"; Plan P1.R1).
+	 * Billing's entry point, whenever one of the plan's cycle invoices becomes overdue or stops being
+	 * overdue; it passes the first local date of the earliest cycle still overdue, or {@code null}.
+	 * <ul>
+	 * <li>Every open visit from {@code from} on that has not started and can be skipped (scheduled or
+	 * provider confirmed) is SKIPPED through the occurrence table, with the reason
+	 * {@code unpaid-hold}, and gives up its slot. Locks and the lock window do not protect it: they
+	 * guard plan changes, not payment. Assignment ends its assignments as for any skipped visit.</li>
+	 * <li>While the hold lasts, rolling generation makes no visit on or after {@code from}.</li>
+	 * <li>When the hold is released, or moves to a later date, generation runs at once and makes the
+	 * visits whose slots are free again and still ahead, as new scheduled occurrences. A visit whose
+	 * time passed during the hold stays skipped.</li>
+	 * </ul>
+	 * The agreement's status does not change (Design §8.5: an overdue invoice is a badge, and "an
+	 * active plan with an overdue invoice" is a combination the statuses must allow); a customer's
+	 * pause and the hold are independent, and a visit skipped by a pause never comes back.
+	 * <p>
+	 * Locks the agreement's row (pessimistic write) until the caller's transaction ends, after the
+	 * caller's own locks: billing locks the plan's billing schedule first (lock order: billing
+	 * schedule, agreement, occurrences). Setting the hold it already has changes nothing. An ended
+	 * agreement is left as it is.
+	 * <p>
+	 * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/125, open questions
+	 * 1 and 2): which visits pause and what happens to the paid visits lost while a plan was on hold
+	 * are business rules the design leaves to "policy". Placeholder: every visit from the overdue
+	 * cycle's first day on pauses; the visits whose time passed stay skipped, with no credit (a
+	 * credit note would follow the refund policy, D7).
+	 * @param from the first local date on hold, in the service location's time zone; {@code null} to
+	 * release the hold
+	 * @param actor the system (billing) or staff
+	 * @throws AgreementNotFoundException if the current market has no such agreement
+	 * @throws IllegalArgumentException if the agreement is not a recurring plan (a placement's unpaid
+	 * month is Plan P1.P1's)
+	 */
+	@Transactional
+	public AgreementView setUnpaidHold(UUID agreementId, @Nullable LocalDate from, Actor actor, String source) {
+		AgreementEntity agreement = agreement(agreementId);
+		if (agreement.getKind() != AgreementKind.RECURRING_PLAN) {
+			throw new IllegalArgumentException("Only a recurring plan's visits are held for an unpaid cycle");
+		}
+		this.entityManager.refresh(agreement, LockModeType.PESSIMISTIC_WRITE);
+		if (agreement.getStatus().isTerminal() || Objects.equals(from, agreement.getUnpaidHoldFrom())) {
+			return view(agreement);
+		}
+		agreement.holdUnpaidFrom(from);
+		if (from != null) {
+			ZoneId zone = agreement.getTimeZone();
+			for (OccurrenceEntity occurrence : this.occurrences
+				.findByAgreementIdAndStatusInAndStartsAtGreaterThanEqualOrderByStartsAtAscIdAsc(agreementId,
+						List.copyOf(OccurrenceStatus.openStatuses()), this.clock.instant())) {
+				if (UnpaidHold.covers(from, occurrence.getStartsAt(), zone)
+						&& OccurrenceLifecycle.allows(occurrence.getStatus(), OccurrenceEvent.SKIP)) {
+					this.occurrenceTransitions.apply(occurrence, OccurrenceEvent.SKIP, actor, source, UNPAID_HOLD, null);
+					// Free for generation to make again once the hold is released.
+					occurrence.releaseSlot();
+				}
+			}
+		}
+		// Brings back the free slots before the (new) hold, or all of them once released.
+		this.generator.generate(agreement, actor, source, null);
 		return view(agreement);
 	}
 

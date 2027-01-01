@@ -1,0 +1,364 @@
+package com.homeservice.api.billing;
+
+import static com.homeservice.api.billing.BillingFixtures.ADDIS_ABABA;
+import static com.homeservice.api.billing.BillingFixtures.GATEWAY;
+import static com.homeservice.api.billing.BillingFixtures.PAYER;
+import static com.homeservice.api.billing.BillingFixtures.STAFF;
+import static com.homeservice.api.billing.BillingFixtures.inEthiopia;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+import com.homeservice.api.IntegrationTest;
+import com.homeservice.api.communications.DeliveryStatus;
+import com.homeservice.api.communications.NotificationChannel;
+import com.homeservice.api.communications.NotificationService;
+import com.homeservice.api.communications.NotificationView;
+import com.homeservice.api.communications.Recipient;
+import com.homeservice.api.communications.channel.FakeSmsAdapter;
+import com.homeservice.api.communications.channel.OutboundMessage;
+import com.homeservice.api.communications.directory.FakeRecipientDirectory;
+import com.homeservice.api.scheduling.agreement.AgreementService;
+import com.homeservice.api.scheduling.agreement.AgreementStatus;
+import com.homeservice.api.scheduling.agreement.AgreementView;
+import com.homeservice.api.scheduling.agreement.OccurrenceStatus;
+import com.homeservice.api.scheduling.agreement.OccurrenceView;
+import com.homeservice.api.shared.events.ProcessedEvents;
+import com.homeservice.api.shared.id.UuidV7;
+import com.homeservice.api.shared.money.Money;
+import com.homeservice.api.shared.time.TestClock;
+
+/**
+ * Plan P1.R1's "done when": over a simulated 8 weeks, a plan with 4-week cycles issues two cycle
+ * invoices, sends the payment reminders, pauses its visits when one invoice stays unpaid past the
+ * grace period, and resumes them on payment (Design §4.1, §4.3, §6.3, §10.11).
+ * <p>
+ * With the illustrative configuration (application.yaml): 28-day cycles, a cycle invoiced 7 days
+ * before it starts, due 72 hours after it is issued (or at its first visit, if sooner), reminders 48
+ * and 24 hours before the due date, and a grace period of 48 hours. The plan has visits on Monday,
+ * Wednesday and Friday at 09:00 in Addis Ababa, for 8 weeks from Monday 9 July 2029: two cycles of
+ * 12 visits, the second from Monday 6 August. The clock moves from timer to timer, so each step
+ * fires the timers it names and no others.
+ */
+@IntegrationTest
+class RecurringPlanCyclesIntegrationTest {
+
+	/** A Monday morning, a week before the plan starts. */
+	static final Instant NOW = Instant.parse("2029-07-02T06:00:00Z");
+
+	static final LocalDate PLAN_STARTS = LocalDate.of(2029, 7, 9);
+
+	static final LocalDate SECOND_CYCLE = LocalDate.of(2029, 8, 6);
+
+	static final Duration TIMEOUT = Duration.ofSeconds(30);
+
+	@Autowired
+	AgreementService agreements;
+
+	@Autowired
+	BillingService billing;
+
+	@Autowired
+	InvoiceService invoices;
+
+	@Autowired
+	NotificationService notifications;
+
+	@Autowired
+	FakeSmsAdapter sms;
+
+	@Autowired
+	BillingEventRecorder recorder;
+
+	@Autowired
+	ProcessedEvents processed;
+
+	@Autowired
+	JdbcClient jdbc;
+
+	@Autowired
+	TestClock clock;
+
+	BillingFixtures fixtures;
+
+	UUID planId;
+
+	@BeforeEach
+	void setUp() {
+		this.clock.fixAt(NOW);
+		this.fixtures = new BillingFixtures(this.agreements, this.jdbc);
+	}
+
+	@AfterEach
+	void tearDown() {
+		try {
+			this.fixtures.deleteCreated();
+		}
+		finally {
+			deleteReminders();
+			this.clock.useSystemTime();
+		}
+	}
+
+	@Test
+	void overEightWeeksAPlanIsInvoicedPerCycleRemindedPausedWhenUnpaidAndResumedOnPayment() {
+		AgreementView plan = this.fixtures.plan(PLAN_STARTS, 8);
+		this.planId = plan.id();
+		inEthiopia(() -> this.billing.startBilling(plan.id(), "customer-app"));
+
+		// Cycle 1 (9 July to 5 August): invoiced at once, due 72 hours later, reminded twice.
+		InvoiceView first = periodInvoices(plan).getFirst();
+		assertThat(first.total()).isEqualTo(Money.of("15000.00", "ETB"));
+		assertThat(first.dueAt()).isEqualTo(NOW.plus(Duration.ofHours(72)));
+		step(first.dueAt().minus(Duration.ofHours(48)).plusSeconds(1));
+		assertReminded(first, 1, plan);
+		step(first.dueAt().minus(Duration.ofHours(24)).plusSeconds(1));
+		assertReminded(first, 2, plan);
+		pay(first, first.balance());
+		await().atMost(TIMEOUT)
+			.until(() -> inEthiopia(() -> this.agreements.get(plan.id())).status() == AgreementStatus.ACTIVE);
+
+		// An extra charge that stays unpaid past its grace period holds no visit: only a cycle does.
+		step(Instant.parse("2029-07-20T06:00:00Z"));
+		InvoiceView extra = inEthiopia(() -> {
+			InvoiceView draft = this.invoices.createDraft(plan.id(),
+					List.of(NewInvoiceLine.of(InvoiceItem.LATE_CANCELLATION_FEE, Money.of("125.00", "ETB"))), STAFF,
+					"admin-console");
+			return this.invoices.issue(draft.id(), STAFF, "admin-console");
+		});
+		step(extra.overdueAt().plusSeconds(1));
+		awaitStatus(extra, InvoiceStatus.OVERDUE);
+		awaitHoldDecided(extra, InvoiceStatus.OVERDUE);
+		assertThat(hold(plan)).isNull();
+
+		// Cycle 2 (6 August to 2 September): invoiced 7 days before it starts, at midnight in Addis Ababa.
+		step(SECOND_CYCLE.minusDays(7).atStartOfDay(ADDIS_ABABA).toInstant().plusSeconds(1));
+		await().atMost(TIMEOUT).until(() -> periodInvoices(plan).size() == 2);
+		InvoiceView second = periodInvoices(plan).getLast();
+		assertThat(second.periodNumber()).isEqualTo(1);
+		assertThat(second.periodStartsOn()).isEqualTo(SECOND_CYCLE);
+		assertThat(second.total()).isEqualTo(Money.of("15000.00", "ETB"));
+		step(second.dueAt().minus(Duration.ofHours(48)).plusSeconds(1));
+		assertReminded(second, 1, plan);
+		step(second.dueAt().minus(Duration.ofHours(24)).plusSeconds(1));
+		assertReminded(second, 2, plan);
+
+		// Due and unpaid, but within the grace period: the visits go ahead.
+		step(second.dueAt().plusSeconds(1));
+		awaitStatus(second, InvoiceStatus.DUE);
+		assertThat(hold(plan)).isNull();
+		assertThat(openVisitsFrom(plan, SECOND_CYCLE)).isNotEmpty();
+
+		// Unpaid past the grace period: every visit from the unpaid cycle on pauses. (The step before
+		// lets the day's generation run first, so it does not run together with the hold.)
+		step(second.overdueAt().minus(Duration.ofDays(1)).plusSeconds(2));
+		step(second.overdueAt().plusSeconds(1));
+		awaitStatus(second, InvoiceStatus.OVERDUE);
+		await().atMost(TIMEOUT).until(() -> SECOND_CYCLE.equals(hold(plan)));
+		awaitHoldDecided(second, InvoiceStatus.OVERDUE);
+		AgreementView held = inEthiopia(() -> this.agreements.get(plan.id()));
+		assertThat(held.status()).as("an overdue invoice is a badge, not the plan's status (Design §8.5)")
+			.isEqualTo(AgreementStatus.ACTIVE);
+		assertThat(openVisitsFrom(plan, SECOND_CYCLE)).isEmpty();
+		List<OccurrenceView> paused = visitsFrom(plan, SECOND_CYCLE);
+		assertThat(paused).isNotEmpty().allSatisfy(visit -> {
+			assertThat(visit.status()).isEqualTo(OccurrenceStatus.SKIPPED);
+			assertThat(visit.slot()).as("its slot is free again").isNull();
+			assertThat(inEthiopia(() -> this.agreements.occurrenceHistory(visit.id())).getLast().reason())
+				.isEqualTo("unpaid-hold");
+		});
+		// The paid cycle's visits are not touched (nobody staffed or completed them in this test).
+		assertThat(visitsBefore(plan, SECOND_CYCLE)).hasSize(12)
+			.allSatisfy(visit -> assertThat(visit.status()).isEqualTo(OccurrenceStatus.SCHEDULED));
+
+		// Paying another invoice of the plan brings nothing back while the cycle is still unpaid.
+		step(Instant.parse("2029-08-05T06:00:00Z"));
+		pay(extra, extra.balance());
+		awaitStatus(extra, InvoiceStatus.PAID);
+		awaitHoldDecided(extra, InvoiceStatus.PAID);
+		assertThat(hold(plan)).isEqualTo(SECOND_CYCLE);
+		assertThat(openVisitsFrom(plan, SECOND_CYCLE)).isEmpty();
+
+		// Paying the cycle on Wednesday 8 August at 10:00 resumes the visits still ahead; Monday's and
+		// Wednesday's, whose time passed while the plan was on hold, stay skipped.
+		Instant paidAt = LocalDate.of(2029, 8, 8).atTime(LocalTime.of(10, 0)).atZone(ADDIS_ABABA).toInstant();
+		step(paidAt);
+		pay(second, second.balance());
+		await().atMost(TIMEOUT).until(() -> hold(plan) == null);
+		awaitHoldDecided(second, InvoiceStatus.PAID);
+		List<OccurrenceView> resumed = openVisitsFrom(plan, SECOND_CYCLE);
+		// Friday 10 August to Friday 31 August: 10 visits, each a new scheduled occurrence.
+		assertThat(resumed).hasSize(10).allSatisfy(visit -> {
+			assertThat(visit.status()).isEqualTo(OccurrenceStatus.SCHEDULED);
+			assertThat(visit.startsAt()).isAfter(paidAt);
+			assertThat(visit.localStart().toLocalTime()).isEqualTo(LocalTime.of(9, 0));
+		});
+		assertThat(resumed.getFirst().localStart().toLocalDate()).isEqualTo(LocalDate.of(2029, 8, 10));
+		assertThat(resumed.getLast().localStart().toLocalDate()).isEqualTo(LocalDate.of(2029, 8, 31));
+		assertThat(visitsFrom(plan, SECOND_CYCLE)).filteredOn(visit -> visit.startsAt().isBefore(paidAt))
+			.extracting(visit -> visit.localStart().toLocalDate())
+			.containsExactly(LocalDate.of(2029, 8, 6), LocalDate.of(2029, 8, 8));
+		assertThat(visitsFrom(plan, SECOND_CYCLE)).filteredOn(visit -> visit.startsAt().isBefore(paidAt))
+			.allSatisfy(visit -> assertThat(visit.status()).isEqualTo(OccurrenceStatus.SKIPPED));
+
+		// Eight weeks on: two cycle invoices, and the schedule has ended (no third cycle).
+		step(PLAN_STARTS.plusWeeks(8).atStartOfDay(ADDIS_ABABA).toInstant());
+		await().during(Duration.ofSeconds(2)).atMost(TIMEOUT).until(() -> true);
+		assertThat(periodInvoices(plan)).extracting(InvoiceView::periodNumber).containsExactly(0, 1);
+		assertThat(periodInvoices(plan)).allSatisfy(invoice -> assertThat(invoice.status()).isEqualTo(InvoiceStatus.PAID));
+		BillingScheduleView schedule = inEthiopia(() -> this.billing.findSchedule(plan.id())).orElseThrow();
+		assertThat(schedule.endedAt()).isNotNull();
+
+		// A schedule pointed back at a cycle already invoiced (a retried run) does not invoice it again.
+		this.jdbc.sql("UPDATE billing_schedules SET next_period = 1, ended_at = NULL, next_issue_at = NULL WHERE id = :id")
+			.param("id", schedule.id())
+			.update();
+		inEthiopia(() -> this.billing.catchUpAfterConfirmation(plan.id()));
+		assertThat(periodInvoices(plan)).extracting(InvoiceView::periodNumber).containsExactly(0, 1);
+		assertThat(inEthiopia(() -> this.billing.findSchedule(plan.id())).orElseThrow().endedAt()).isNotNull();
+	}
+
+	// --- Helpers ---
+
+	/** Moves the clock on and waits until the plan's timers due by then have fired. */
+	private void step(Instant to) {
+		this.clock.fixAt(to);
+		await().atMost(TIMEOUT).until(() -> this.jdbc.sql("""
+				SELECT count(*) FROM shared_timer WHERE status = 'SCHEDULED' AND next_attempt_at <= :now
+				  AND (target_id = :plan
+				       OR target_id IN (SELECT id FROM billing_schedules WHERE agreement_id = :plan)
+				       OR target_id IN (SELECT id FROM invoices WHERE agreement_id = :plan))
+				""").param("now", java.sql.Timestamp.from(to)).param("plan", this.planId).query(Long.class).single() == 0);
+	}
+
+	private void pay(InvoiceView invoice, Money amount) {
+		inEthiopia(() -> this.invoices.allocatePayment(PaymentToAllocate.toOne(UuidV7.next(), invoice.id(), amount),
+				GATEWAY, "fake-gateway"));
+	}
+
+	/**
+	 * Reminder {@code number} of the invoice was published and sent to the payer by SMS, with what is
+	 * owed, the currency, the plan's reference and the invoice number.
+	 */
+	private void assertReminded(InvoiceView invoice, int number, AgreementView plan) {
+		await().atMost(TIMEOUT)
+			.until(() -> this.recorder.remindersFor(invoice.id()).stream().anyMatch(event -> event.reminder() == number));
+		InvoicePaymentReminderDue reminder = this.recorder.remindersFor(invoice.id())
+			.stream()
+			.filter(event -> event.reminder() == number)
+			.findFirst()
+			.orElseThrow();
+		assertThat(reminder.dueAt()).isEqualTo(invoice.dueAt());
+		Recipient payer = Recipient.customer(PAYER);
+		await().atMost(TIMEOUT)
+			.until(() -> inEthiopia(() -> this.notifications.find(reminder.eventId(), PaymentReminderNotices.TYPE, payer))
+				.map(notification -> notification.deliveries()
+					.stream()
+					.anyMatch(delivery -> delivery.channel() == NotificationChannel.SMS
+							&& delivery.status() == DeliveryStatus.SENT))
+				.orElse(false));
+		NotificationView sent = inEthiopia(
+				() -> this.notifications.find(reminder.eventId(), PaymentReminderNotices.TYPE, payer)).orElseThrow();
+		UUID smsDelivery = sent.deliveries()
+			.stream()
+			.filter(delivery -> delivery.channel() == NotificationChannel.SMS)
+			.findFirst()
+			.orElseThrow()
+			.id();
+		OutboundMessage message = this.sms.callsTo(FakeRecipientDirectory.addressOf(payer, NotificationChannel.SMS))
+			.stream()
+			.filter(call -> call.idempotencyKey().equals(smsDelivery))
+			.findFirst()
+			.orElseThrow();
+		assertThat(message.body()).contains(invoice.balance().amount().setScale(2).toPlainString(), "ETB",
+				plan.reference(), invoice.number());
+	}
+
+	private void awaitStatus(InvoiceView invoice, InvoiceStatus status) {
+		await().atMost(TIMEOUT).until(() -> inEthiopia(() -> this.invoices.get(invoice.id())).status() == status);
+	}
+
+	/** The unpaid-hold listener has handled the invoice's move to {@code status}. */
+	private void awaitHoldDecided(InvoiceView invoice, InvoiceStatus status) {
+		await().atMost(TIMEOUT).until(() -> this.recorder.statusChangesFor(invoice.id())
+			.stream()
+			.filter(change -> change.to() == status)
+			.anyMatch(change -> this.processed.isProcessed(UnpaidPlanHolds.CONSUMER, change.eventId())));
+	}
+
+	private LocalDate hold(AgreementView plan) {
+		return inEthiopia(() -> this.agreements.get(plan.id())).unpaidHoldFrom();
+	}
+
+	private List<InvoiceView> periodInvoices(AgreementView plan) {
+		return inEthiopia(() -> this.invoices.findByAgreement(plan.id()))
+			.stream()
+			.filter(invoice -> invoice.kind() == InvoiceKind.PERIOD)
+			.toList();
+	}
+
+	private List<OccurrenceView> visitsFrom(AgreementView plan, LocalDate from) {
+		return inEthiopia(() -> this.agreements.occurrences(plan.id()))
+			.stream()
+			.filter(visit -> !visit.localStart().toLocalDate().isBefore(from))
+			.toList();
+	}
+
+	private List<OccurrenceView> openVisitsFrom(AgreementView plan, LocalDate from) {
+		return visitsFrom(plan, from).stream().filter(visit -> visit.status().isOpen()).toList();
+	}
+
+	private List<OccurrenceView> visitsBefore(AgreementView plan, LocalDate before) {
+		return inEthiopia(() -> this.agreements.occurrences(plan.id()))
+			.stream()
+			.filter(visit -> visit.localStart().toLocalDate().isBefore(before))
+			.toList();
+	}
+
+	/** The payment reminders of the plan's invoices, once their deliveries are final. */
+	private void deleteReminders() {
+		if (this.planId == null) {
+			return;
+		}
+		List<UUID> events = this.jdbc.sql("SELECT id FROM invoices WHERE agreement_id = :plan")
+			.param("plan", this.planId)
+			.query(UUID.class)
+			.list()
+			.stream()
+			.flatMap(invoice -> this.recorder.remindersFor(invoice).stream())
+			.map(InvoicePaymentReminderDue::eventId)
+			.toList();
+		if (events.isEmpty()) {
+			return;
+		}
+		String ofEvents = "SELECT id FROM notifications WHERE notification_type = :type AND source_event_id IN (:events)";
+		await().atMost(TIMEOUT)
+			.until(() -> this.jdbc.sql("SELECT count(*) FROM notification_deliveries WHERE notification_id IN ("
+					+ ofEvents + ") AND status IN ('PENDING', 'RETRYING')")
+				.param("type", PaymentReminderNotices.TYPE)
+				.param("events", events)
+				.query(Long.class)
+				.single() == 0);
+		this.jdbc.sql("DELETE FROM notification_deliveries WHERE notification_id IN (" + ofEvents + ")")
+			.param("type", PaymentReminderNotices.TYPE)
+			.param("events", events)
+			.update();
+		this.jdbc.sql("DELETE FROM notifications WHERE notification_type = :type AND source_event_id IN (:events)")
+			.param("type", PaymentReminderNotices.TYPE)
+			.param("events", events)
+			.update();
+	}
+
+}

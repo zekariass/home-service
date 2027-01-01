@@ -23,6 +23,10 @@
  * series, and never edited after (the database enforces it); credit notes reduce it; its status
  * moves only through the invoice transition table ({@code InvoiceLifecycle}) with status history;
  * reminders, the due date and the grace period are durable timers, cancelled when it is settled.
+ * Each reminder is sent to the payer through the communications module ({@code PaymentReminderNotices}).
+ * While one of a recurring plan's cycle invoices is overdue (unpaid past the grace period), the
+ * plan's visits from that cycle on are on hold in the scheduling module, and they come back when it
+ * is paid ({@code UnpaidPlanHolds}; Design §6.3, Plan P1.R1).
  * Every value that is a business decision (cycle length, payment terms, grace period, reminder
  * times, numbering format) is configuration, labelled illustrative until the owner decides it.
  * <p>

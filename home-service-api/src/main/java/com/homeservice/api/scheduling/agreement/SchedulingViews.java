@@ -39,7 +39,7 @@ final class SchedulingViews {
 				agreement.getRecipientCustomerId(), agreement.getBusinessAccountId(), agreement.getPolicyKey(),
 				agreement.getTimeZone(), agreement.getHolidayRule(), agreement.getAgreedPrice(), agreement.policies(),
 				schedule(current), (next != null) ? schedule(next) : null, agreement.getGeneratedUntil(),
-				agreement.getVersion());
+				agreement.getUnpaidHoldFrom(), agreement.getVersion());
 	}
 
 	static ScheduleView schedule(ScheduleEntity schedule) {

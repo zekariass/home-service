@@ -296,9 +296,10 @@ public class ChangeRequestService {
 	 * covers the day it would resume on. That holds in whichever order an adjacent pause's start
 	 * and this end run.
 	 * <p>
-	 * P1.R1 (pausing for an unpaid cycle) must tell its own pause apart from a customer's: this end
-	 * resumes an agreement paused for any reason, and a pause continuing an adjacent one cannot
-	 * tell a staff pause from it (see {@link #continuesAppliedPause}).
+	 * This end resumes an agreement paused for any reason, and a pause continuing an adjacent one
+	 * cannot tell a staff pause from it (see {@link #continuesAppliedPause}). An unpaid cycle (Plan
+	 * P1.R1) does not pause the agreement: it holds the visits ({@link AgreementService#setUnpaidHold}),
+	 * and a pause ending leaves that hold as it is.
 	 */
 	@Transactional
 	void endPause(UUID changeRequestId) {

@@ -108,6 +108,9 @@ public class BillingService {
 
 	private static final Actor BILLING = Actor.system("billing-schedule");
 
+	/** Who holds and releases a plan's visits for an unpaid cycle. */
+	private static final Actor UNPAID_HOLD = Actor.system("billing-unpaid-hold");
+
 	private final BillingScheduleRepository schedules;
 
 	private final InvoiceRepository invoices;
@@ -265,6 +268,39 @@ public class BillingService {
 			return;
 		}
 		issueDuePeriods(found.get(), agreement, "system", true);
+	}
+
+	/**
+	 * Holds or releases a recurring plan's visits after one of its invoices became overdue or stopped
+	 * being overdue (Design §6.3; Plan P1.R1; {@code UnpaidPlanHolds}): the plan's visits are on hold
+	 * from the first day of its earliest cycle invoice that is overdue, and not at all when none is
+	 * ({@link AgreementService#setUnpaidHold}). Only cycle invoices count: an overdue additional
+	 * charge (an extension, a late-cancellation fee) holds nothing. Does nothing for an agreement that
+	 * is not a recurring plan, or has no billing schedule.
+	 * <p>
+	 * Decided from the invoices as they are now, not from the event that caused it, so events handled
+	 * in any order, and again, end in the same hold. <b>Lock order</b>: the plan's billing schedule
+	 * first (pessimistic write), which serialises every decision for one plan; then the invoices are
+	 * read, as committed by then; then scheduling locks the agreement and changes its occurrences. The
+	 * issue timer ({@link #issuePeriod}) takes the schedule first too.
+	 * <p>
+	 * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/125, open question
+	 * 3): an invoice written off or voided by credit stops holding the plan's visits, like a paid one.
+	 */
+	@Transactional
+	void holdUnpaidVisits(UUID agreementId) {
+		Optional<BillingScheduleEntity> found = this.schedules.findByAgreementId(agreementId)
+			.flatMap(schedule -> this.schedules.lockById(schedule.id()));
+		if (found.isEmpty() || found.get().getCadence() != BillingCadence.CYCLE) {
+			return;
+		}
+		LocalDate from = this.invoices.findEarliestPeriodStart(agreementId, InvoiceKind.PERIOD, InvoiceStatus.OVERDUE);
+		try {
+			this.agreements.setUnpaidHold(agreementId, from, UNPAID_HOLD, "system");
+		}
+		catch (AgreementNotFoundException gone) {
+			// Nothing left to hold.
+		}
 	}
 
 	/**
