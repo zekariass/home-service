@@ -1,4 +1,4 @@
--- Uganda's first-visit review block and lapse reminder, as for Ethiopia (V20270102_0801): EVERY VALUE
+-- Uganda's first-visit review block and lapse reminder, as for Ethiopia (V20270102_0816): EVERY VALUE
 -- HERE IS ILLUSTRATIVE (Design §5.2). OPEN-QUESTION (P1.S0-C, Q7): 48 hours after a review's due
 -- time, an unreviewed first visit blocks the provider's visits with the household. Owner decision
 -- 2027-01-01: the provider is reminded 30 days before a safeguarding check lapses by time.
