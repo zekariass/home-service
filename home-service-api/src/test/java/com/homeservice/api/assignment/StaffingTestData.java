@@ -18,6 +18,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import com.homeservice.api.administration.versioning.ConfigAction;
+import com.homeservice.api.billing.ListenerCompletion;
 import com.homeservice.api.administration.versioning.ConfigContent;
 import com.homeservice.api.administration.versioning.ConfigType;
 import com.homeservice.api.administration.versioning.ConfigVersion;
@@ -188,8 +189,22 @@ final class StaffingTestData {
 	}
 
 	void deleteAll() {
+		// A lead's acceptance or release moves the occurrence (the lead rows), and fulfilment opens or
+		// touches its visit record from that event: wait for it, then remove the visit as well.
+		List<UUID> occurrences = List.copyOf(this.occurrenceIds);
+		ListenerCompletion.thenCleanUp(() -> ListenerCompletion.awaitFinished(this.jdbc, Duration.ofSeconds(30),
+				() -> occurrences, () -> true), this::deleteRows);
+	}
+
+	private void deleteRows() {
 		if (!this.occurrenceIds.isEmpty()) {
 			Map<String, Object> ids = Map.of("ids", this.occurrenceIds);
+			String visits = "(SELECT id FROM fulfilment_visits WHERE occurrence_id IN (:ids))";
+			this.jdbc.sql("DELETE FROM shared_timer WHERE target_id IN (:ids)").params(ids).update();
+			for (String table : List.of("fulfilment_visit_alerts", "fulfilment_visit_notes")) {
+				this.jdbc.sql("DELETE FROM " + table + " WHERE visit_id IN " + visits).params(ids).update();
+			}
+			this.jdbc.sql("DELETE FROM fulfilment_visits WHERE occurrence_id IN (:ids)").params(ids).update();
 			this.jdbc.sql("""
 					DELETE FROM shared_timer WHERE target_id IN (SELECT id FROM assignments WHERE occurrence_id IN (:ids))
 					""").params(ids).update();

@@ -1,5 +1,6 @@
 package com.homeservice.api.assignment;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -156,6 +157,8 @@ public class AssignmentService {
 
 	private final ApplicationEventPublisher events;
 
+	private final LeadStatus lead;
+
 	private final TransactionTemplate transaction;
 
 	private final TransactionTemplate readOnly;
@@ -163,7 +166,7 @@ public class AssignmentService {
 	AssignmentService(StaffingQueries staffing, AssignmentQueries assignments, TimeBlockQueries blocks, ProviderTime time,
 			CandidateSearch search, AgreementService agreements, ProviderDirectory providers, MarketSettings markets,
 			AssignmentPay pay, AutomaticRunCoverage automaticRuns, AssignmentIdempotency idempotency, Timers timers,
-			StatusHistory history, AuditLog audit, ApplicationEventPublisher events,
+			StatusHistory history, AuditLog audit, ApplicationEventPublisher events, LeadStatus lead,
 			PlatformTransactionManager transactionManager) {
 		this.staffing = staffing;
 		this.assignments = assignments;
@@ -180,6 +183,7 @@ public class AssignmentService {
 		this.history = history;
 		this.audit = audit;
 		this.events = events;
+		this.lead = lead;
 		this.transaction = new TransactionTemplate(transactionManager);
 		this.readOnly = new TransactionTemplate(transactionManager);
 		this.readOnly.setReadOnly(true);
@@ -565,6 +569,7 @@ public class AssignmentService {
 		}
 		if (status == AssignmentStatus.ACCEPTED) {
 			this.agreements.markAssigned(occurrenceId, true);
+			this.lead.changed(occurrence, role, staff, SOURCE, null);
 		}
 		this.idempotency.complete(run, 201, assignmentId);
 		scheduleTimers(row, hold);
@@ -812,7 +817,8 @@ public class AssignmentService {
 		}
 		// Lock-order step 5: the occurrence's status, under its lock, decides, and its ASSIGNED lock is
 		// written there, before the history and the AuditLog.
-		boolean allows = occurrenceAllows(lockOccurrence(occurrence), role, now);
+		OccurrenceView underLock = lockOccurrence(occurrence);
+		boolean allows = occurrenceAllows(underLock, role, now);
 		AssignmentLifecycle.Context context = new AssignmentLifecycle.Context(held, approvalSettled(row.override()),
 				false, beforeRespondBy(actor, row.offer(), now), allows);
 		AssignmentEvent event = (status == AssignmentStatus.CANDIDATE_IDENTIFIED) ? AssignmentEvent.RECORD_ACCEPTANCE
@@ -824,6 +830,7 @@ public class AssignmentService {
 		}
 		this.agreements.markAssigned(row.occurrenceId(), true);
 		AssignmentRow updated = change(answered.withCommitment(commitmentId), event, actor, context, source, null);
+		this.lead.changed(underLock, role, actor, source, null);
 		teamChanged(row.occurrenceId());
 		return updated;
 	}
@@ -912,8 +919,11 @@ public class AssignmentService {
 	 * The provider withdraws from an accepted job ({@code withdrawFromMyJob}): RELEASED with reason
 	 * PROVIDER_WITHDREW, only while the occurrence is SCHEDULED or PROVIDER_CONFIRMED and before
 	 * {@code startsAt} (the table's {@code withdrawable} guard, decided under the occurrence's lock).
-	 * A pending replacement of it stays the slot's pending offer. The transition is applied from the
-	 * status read under the row's lock, so one that changed after the unlocked read is refused.
+	 * For the LEAD the occurrence goes back to SCHEDULED (release-lead). Within
+	 * {@code lateWithdrawalHoursBefore} of the start it is a late withdrawal: flagged, counted in the
+	 * provider's reliability record, and escalated at once. A pending replacement of it stays the
+	 * slot's pending offer. The transition is applied from the status read under the row's lock, so
+	 * one that changed after the unlocked read is refused.
 	 * @throws AssignmentNotFoundException if it is not this provider's ACCEPTED assignment, as read under
 	 * its lock
 	 * @throws AssignmentStateConflictException if it is too late to withdraw in the app
@@ -946,8 +956,15 @@ public class AssignmentService {
 			if (!stillAssigned) {
 				this.agreements.markAssigned(row.occurrenceId(), false);
 			}
-			change(row.withEnd(new End(now, AssignmentEndReason.PROVIDER_WITHDREW.name(), null, reasonCode.name(), null)),
+			boolean late = lateWithdrawal(occurrence, now);
+			change(row.withEnd(
+					new End(now, AssignmentEndReason.PROVIDER_WITHDREW.name(), null, reasonCode.name(), null, late)),
 					AssignmentEvent.WITHDRAW, provider, context, PROVIDER_SOURCE, reasonCode.name());
+			this.lead.changed(occurrence, AssignmentRole.valueOf(row.role()), provider, PROVIDER_SOURCE,
+					AssignmentEndReason.PROVIDER_WITHDREW.name());
+			if (late) {
+				withdrewLate(row, now);
+			}
 			this.idempotency.complete(run, 204, assignmentId);
 			teamChanged(row.occurrenceId());
 			return new Done();
@@ -961,6 +978,27 @@ public class AssignmentService {
 	static boolean withdrawable(OccurrenceView occurrence, Instant now) {
 		return (occurrence.status() == OccurrenceStatus.SCHEDULED
 				|| occurrence.status() == OccurrenceStatus.PROVIDER_CONFIRMED) && now.isBefore(occurrence.startsAt());
+	}
+
+	/**
+	 * Whether a withdrawal now is late (PROVIDER WITHDRAWAL; decided, register C0-C Q13): at or after
+	 * {@code startsAt} minus the market's {@code lateWithdrawalHoursBefore} (ILLUSTRATIVE).
+	 */
+	private boolean lateWithdrawal(OccurrenceView occurrence, Instant now) {
+		Duration before = this.markets.current().settings().jobs().lateWithdrawalBefore();
+		return !now.isBefore(occurrence.startsAt().minus(before));
+	}
+
+	/**
+	 * A late withdrawal, under the staffing record's lock: the record is escalated at once, and the
+	 * escalation and the provider's reliability record are published.
+	 */
+	private void withdrewLate(AssignmentRow row, Instant now) {
+		this.staffing.escalate(row.occurrenceId(), now);
+		UUID marketId = MarketScope.require();
+		this.events.publishEvent(
+				new ProviderWithdrewLate(UuidV7.next(), marketId, row.providerId(), row.id(), row.occurrenceId()));
+		this.events.publishEvent(new OccurrenceStaffingEscalated(UuidV7.next(), marketId, row.occurrenceId()));
 	}
 
 	/** An offer the app showed this provider; anything else is answered as not found (404). */
@@ -1094,10 +1132,17 @@ public class AssignmentService {
 		if (!stillAssigned) {
 			this.agreements.markAssigned(row.occurrenceId(), false);
 		}
+		// The provider asked operations to release them: a withdrawal, late within the window (Q13).
+		boolean late = ending.reasonCode() == StaffEndReasonCode.PROVIDER_CANNOT_ATTEND
+				&& lateWithdrawal(occurrence, now);
 		AssignmentRow updated = change(row.withNote(noteOf(row, ending.note()))
 			.withEnd(new End(now, AssignmentEndReason.RELEASED_BY_STAFF.name(), ending.reasonCode().name(), null,
-					staffUserId)),
+					staffUserId, late)),
 				AssignmentEvent.RELEASE, staff, context, SOURCE, ending.reasonCode().name());
+		this.lead.changed(occurrence, AssignmentRole.valueOf(row.role()), staff, SOURCE, ending.reasonCode().name());
+		if (late) {
+			withdrewLate(row, now);
+		}
 		appendAudit(staff, "assignment.release", updated, details(updated));
 		teamChanged(row.occurrenceId());
 		return new Done();
@@ -1508,7 +1553,7 @@ public class AssignmentService {
 		AssignmentView.End endView = (end != null)
 				? new AssignmentView.End(end.at(), AssignmentEndReason.valueOf(end.reason()),
 						(end.staffReasonCode() != null) ? StaffEndReasonCode.valueOf(end.staffReasonCode()) : null,
-						end.withdrawalReasonCode(), end.endedBy())
+						end.withdrawalReasonCode(), end.endedBy(), end.lateWithdrawal())
 				: null;
 		List<AssignmentView.HistoryEntry> entries = this.history
 			.timeline(MarketScope.require(), AssignmentLifecycle.RECORD_TYPE, row.id())

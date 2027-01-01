@@ -377,7 +377,8 @@ home-service:
           max-team-size: 10
         # What an accepted provider sees of their jobs, and when (Q8, Q13; ILLUSTRATIVE): the details
         # from 24 hours before the start, kept by the app until 2 hours after the end; a withdrawal
-        # within 24 hours of the start is escalated; a run of 7 or more digits in the customer's
+        # within 24 hours of the start is late (the rule decided in Q13: counted in the provider's
+        # reliability record, and escalated); a run of 7 or more digits in the customer's
         # notes is masked as a phone number, and so is every email address; a device time up to
         # 2 minutes ahead of the server's is accepted.
         jobs:

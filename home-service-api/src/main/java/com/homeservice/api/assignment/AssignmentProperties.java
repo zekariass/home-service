@@ -206,10 +206,14 @@ record AssignmentProperties(Set<String> meetAndGreetExemptRiskTierCodes, int max
 	 * What a provider sees of their accepted jobs, and when (assignment.yaml, CUSTOMER DATA IN OFFERS
 	 * AND JOBS, PROVIDER WITHDRAWAL).
 	 * <p>
-	 * OPEN-QUESTION (P1.C0-C, Q8, Q13; https://github.com/zekariass/home-service/pull/50): when the
-	 * job details are released, how long the app may keep them, how late a withdrawal is escalated,
+	 * Decided (owner, 2026-12-31, register C0-C Q13): a provider may withdraw until
+	 * {@code lateWithdrawalBefore} before the start; a later withdrawal counts in their reliability
+	 * record and is escalated at once. The value stays ILLUSTRATIVE, per market.
+	 * <p>
+	 * OPEN-QUESTION (P1.C0-C, Q8; https://github.com/zekariass/home-service/pull/50): when the
+	 * job details are released, how long the app may keep them,
 	 * what in a customer's notes counts as contact details, and how far a phone's clock may run ahead
-	 * of the server's are privacy and fair-work rules the design does not settle. Placeholder: the
+	 * of the server's are privacy rules the design does not settle. Placeholder: the
 	 * contract's ILLUSTRATIVE values; in the notes, every email address is masked, and so is every run
 	 * of at least {@code notesPhoneMinDigits} digits (any script's decimal digits, with an optional
 	 * leading plus and, between them, spaces of any kind, dots, commas, underscores, slashes,
@@ -222,8 +226,8 @@ record AssignmentProperties(Set<String> meetAndGreetExemptRiskTierCodes, int max
 	 * ({@code jobDetailsReleaseHoursBefore})
 	 * @param detailsRetainAfterVisit how long after the end the app may keep them
 	 * ({@code jobDetailsRetainAfterVisitHours})
-	 * @param lateWithdrawalBefore a withdrawal this close to the start is escalated at once
-	 * ({@code lateWithdrawalHoursBefore}; the escalation comes with P1.C1b-2c)
+	 * @param lateWithdrawalBefore a withdrawal this close to the start, or closer, is late: counted in
+	 * the provider's reliability record and escalated at once ({@code lateWithdrawalHoursBefore})
 	 * @param notesPhoneMinDigits the fewest digits of a run in the customer's notes that is masked as
 	 * a phone number
 	 * @param recordedAtMaxClockSkew how far a provider's device time ({@code recordedAt}) may be ahead

@@ -95,11 +95,13 @@ class AssignmentReactions {
 
 	private final ApplicationEventPublisher events;
 
+	private final LeadStatus lead;
+
 	private final TransactionTemplate transaction;
 
 	AssignmentReactions(AssignmentService service, AssignmentQueries assignments, StaffingQueries staffing,
 			TimeBlockQueries blocks, ProviderTime time, ProviderStandings standings, AgreementService agreements,
-			Timers timers, LockWaits lockWaits, ApplicationEventPublisher events,
+			Timers timers, LockWaits lockWaits, ApplicationEventPublisher events, LeadStatus lead,
 			PlatformTransactionManager transactionManager) {
 		this.service = service;
 		this.assignments = assignments;
@@ -111,6 +113,7 @@ class AssignmentReactions {
 		this.timers = timers;
 		this.lockWaits = lockWaits;
 		this.events = events;
+		this.lead = lead;
 		this.transaction = new TransactionTemplate(transactionManager);
 	}
 
@@ -136,10 +139,9 @@ class AssignmentReactions {
 	 * that have not begun (SCHEDULED or PROVIDER_CONFIRMED, before {@code startsAt}) is RELEASED
 	 * [system, PROVIDER_OFFBOARDED].
 	 * <p>
-	 * OPEN-QUESTION (P1.C0-C, Q7; https://github.com/zekariass/home-service/pull/50): the design does
-	 * not settle what happens to committed work when a provider's check lapses, they are suspended or
-	 * offboarded. Placeholder, the conservative one of the contract: pending work cancelled, accepted
-	 * work flagged (escalation with P1.C1b-2c), released only at offboarding.
+	 * Decided (owner, 2026-12-31, register C0-C Q7): pending work cancelled, accepted work flagged,
+	 * released only at offboarding (the lead rows of the occurrence applied). The escalation of
+	 * flagged work comes with the escalation timer and the queue.
 	 */
 	void providerChanged(UUID providerId) {
 		inBoundedTransaction(() -> {
@@ -178,6 +180,43 @@ class AssignmentReactions {
 	}
 
 	// ---- Occurrence and agreement changes ----
+
+	/**
+	 * The occurrence went back from EN_ROUTE to PROVIDER_CONFIRMED (a departure undone, or its lead
+	 * replaced en route): it has not begun again, so its ACCEPTED providers are re-checked as
+	 * {@link #providerChanged} does for an occurrence that has not begun. An OFFBOARDED one is
+	 * RELEASED [system, PROVIDER_OFFBOARDED] before {@code startsAt}, with the lead rows; a SUSPENDED
+	 * or ineligible one stays, and its slot shows the cause again, derived when it is read. Pending
+	 * work of such a provider was cancelled when their standing changed, whatever the occurrence's
+	 * status, so only ACCEPTED work is left to decide.
+	 */
+	void occurrenceNotBegun(UUID occurrenceId) {
+		inBoundedTransaction(() -> {
+			// Only occurrences with work of this module are read from scheduling.
+			List<AssignmentRow> accepted = this.assignments.forOccurrence(occurrenceId)
+				.stream()
+				.filter(row -> AssignmentStatus.valueOf(row.status()) == AssignmentStatus.ACCEPTED)
+				.toList();
+			if (accepted.isEmpty()) {
+				return;
+			}
+			Instant now = this.time.now();
+			OccurrenceView occurrence = this.agreements.occurrence(occurrenceId);
+			if (!AssignmentService.withdrawable(occurrence, now)) {
+				return;
+			}
+			Optional<AgreedServiceView> service = this.agreements.agreedService(occurrence.agreementId());
+			List<Ending> endings = new ArrayList<>();
+			for (AssignmentRow row : accepted) {
+				Standing standing = service.isEmpty() ? Standing.NOT_ELIGIBLE
+						: this.standings.of(row.providerId(), service.get().serviceCode());
+				if (standing == Standing.OFFBOARDED) {
+					endings.add(new Ending(row, AssignmentEvent.RELEASE, AssignmentEndReason.PROVIDER_OFFBOARDED));
+				}
+			}
+			end(endings, now);
+		});
+	}
 
 	/**
 	 * Occurrences were skipped, rescheduled or cancelled ({@code ended}), or a plan change moved
@@ -324,13 +363,21 @@ class AssignmentReactions {
 			this.service.transition(row.withEnd(new End(now, ending.reason().name(), null, null, null)),
 					ending.event(), ProviderTime.SYSTEM, context, SOURCE, ending.reason().name());
 		}
-		for (UUID occurrenceId : decided.keySet()) {
+		for (UUID occurrenceId : new TreeSet<>(decided.keySet())) {
 			boolean stillAssigned = this.assignments.forOccurrence(occurrenceId)
 				.stream()
 				.anyMatch(other -> other.status().equals(AssignmentStatus.ACCEPTED.name()));
 			if (!stillAssigned) {
 				this.agreements.markAssigned(occurrenceId, false);
 			}
+			// The lead rows, for a released LEAD (release-lead).
+			locked.stream()
+				.filter(ending -> ending.event() == AssignmentEvent.RELEASE
+						&& ending.seen().occurrenceId().equals(occurrenceId)
+						&& ending.seen().role().equals(AssignmentRole.LEAD.name()))
+				.findFirst()
+				.ifPresent(ending -> this.lead.changed(Objects.requireNonNull(decided.get(occurrenceId)),
+						AssignmentRole.LEAD, ProviderTime.SYSTEM, SOURCE, ending.reason().name()));
 		}
 		UUID marketId = MarketScope.require();
 		new TreeSet<>(locked.stream()

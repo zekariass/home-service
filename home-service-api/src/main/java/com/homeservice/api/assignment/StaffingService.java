@@ -54,7 +54,7 @@ import com.homeservice.api.shared.statemachine.Actor;
  * OCCURRENCE_RETIMED), the ACCEPTED provider's standing for the service now, for an occurrence that
  * has not begun (PROVIDER_SUSPENDED, PROVIDER_NOT_ELIGIBLE), and the agreement (AGREEMENT_NOT_ACTIVE,
  * AGREEMENT_ENDED). The codes of booking holds, overrides awaiting approval, leave and availability,
- * extensions and automatic runs come with those parts (P1.C1b-2c, P1.C3).
+ * extensions and automatic runs come with those parts (later P1.C1 parts, P1.C3).
  */
 @Service
 public class StaffingService {
@@ -304,11 +304,16 @@ public class StaffingService {
 			List<AssignmentRow> theirs = rows.stream().filter(row -> row.slotId().equals(slot.id())).toList();
 			slotViews.add(slot(slot, theirs, named, occurrence, agreement, standings));
 		}
+		Instant escalatedAt = record.map(RecordRow::escalatedAt).orElse(null);
+		boolean escalated = escalatedAt != null && slotViews.stream()
+			.anyMatch(slot -> slot.status() != StaffingSlotStatus.ENDED
+					&& (slot.status() != StaffingSlotStatus.FILLED || !slot.attention().isEmpty()));
 		return new StaffingView(occurrenceId, occurrence.agreementId(), agreement.reference(), agreement.kind(),
 				agreement.status(), agreed.serviceCode(), agreed.variantCode(), agreed.riskTierCode(),
 				occurrence.status(), occurrence.startsAt(), occurrence.endsAt(), occurrence.timeZone(),
 				location.map(ServiceLocationView::coverageZoneId).orElse(null),
-				location.map(ServiceLocationView::pin).orElse(null), slotViews, record.map(RecordRow::version).orElse(0L));
+				location.map(ServiceLocationView::pin).orElse(null), slotViews, escalatedAt, escalated,
+				record.map(RecordRow::version).orElse(0L));
 	}
 
 	/** The ACCEPTED provider's standing for the service now, fail-closed. */
