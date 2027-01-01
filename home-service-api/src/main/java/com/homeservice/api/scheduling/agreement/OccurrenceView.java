@@ -28,10 +28,13 @@ import org.jspecify.annotations.Nullable;
  * @param lockedNow whether a plan change would leave it alone now: a lock, a start within the
  * lock window, or a status other than scheduled
  * @param replacesOccurrenceId the occurrence a reschedule replaced with this one, if any
+ * @param heldUnpaid whether a recurring plan's unpaid hold skipped it and has not restored it
+ * ({@link AgreementService#setUnpaidHold})
  */
 public record OccurrenceView(UUID id, UUID agreementId, UUID scheduleId, OccurrenceStatus status,
 		@Nullable LocalDateTime slot, Instant startsAt, Instant endsAt, ZoneId timeZone, boolean onPublicHoliday,
-		Duration extension, Set<LockReason> locks, boolean lockedNow, @Nullable UUID replacesOccurrenceId) {
+		Duration extension, Set<LockReason> locks, boolean lockedNow, @Nullable UUID replacesOccurrenceId,
+		boolean heldUnpaid) {
 
 	public OccurrenceView {
 		locks = Set.copyOf(locks);

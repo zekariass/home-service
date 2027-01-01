@@ -193,18 +193,24 @@ class SchedulingTransitionTablesIntegrationTest {
 			.forTable(OccurrenceLifecycle.TABLE,
 					new TransitionTableTestFactory.Fixtures<OccurrenceStatus, OccurrenceEvent, OccurrenceLifecycle.Context>() {
 
-						/** The visit-day guards read the facts fulfilment passes: all of them hold. */
+						/**
+						 * The visit-day guards read the facts fulfilment passes, and the restore row the
+						 * visit's hold mark: all of them hold.
+						 */
 						@Override
 						public OccurrenceLifecycle.Context passingContext(
 								Transition<OccurrenceStatus, OccurrenceEvent, OccurrenceLifecycle.Context> row) {
-							return new OccurrenceLifecycle.Context(new VisitDayFacts(true, true, true));
+							return new OccurrenceLifecycle.Context(new VisitDayFacts(true, true, true), true);
 						}
 
 						/** The guard's own fact fails, the other one holds. */
 						@Override
 						public Optional<OccurrenceLifecycle.Context> failingContext(
 								Transition<OccurrenceStatus, OccurrenceEvent, OccurrenceLifecycle.Context> row) {
-							return Optional.of(new OccurrenceLifecycle.Context(switch (row.guard().name()) {
+							if (row.guard().name().equals("held-unpaid")) {
+								return Optional.of(new OccurrenceLifecycle.Context(new VisitDayFacts(true, true, true), false));
+							}
+							return Optional.of(OccurrenceLifecycle.Context.visitDay(switch (row.guard().name()) {
 								case "en-route-window-open", "missed-window-open" -> new VisitDayFacts(false, true, true);
 								case "completion-evidence-accepted" -> new VisitDayFacts(true, false, true);
 								case "no-access-report-pending" -> new VisitDayFacts(true, true, false);

@@ -1,15 +1,18 @@
 package com.homeservice.api.scheduling.agreement;
 
 /**
- * The events of the occurrence transition table: this module's own rows (skip, reschedule,
- * cancel), the visit-day rows fulfilment drives through {@link OccurrenceVisitDay}
+ * The events of the occurrence transition table: this module's own rows (skip, restore,
+ * reschedule, cancel), the visit-day rows fulfilment drives through {@link OccurrenceVisitDay}
  * ({@link VisitDayEvent}) and the lead rows assignment drives through {@link OccurrenceLeads}
  * ({@link LeadEvent}).
  */
 enum OccurrenceEvent {
 
-	/** An applied skip or pause. */
+	/** An applied skip or pause, or a recurring plan's unpaid hold. */
 	SKIP,
+
+	/** A recurring plan's unpaid hold was released: a visit it skipped, starting after the lock window, is back. */
+	RESTORE,
 
 	/** An applied reschedule: replaced by a new, linked occurrence. */
 	RESCHEDULE,

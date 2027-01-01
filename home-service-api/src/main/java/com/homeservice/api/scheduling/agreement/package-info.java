@@ -51,6 +51,14 @@
  * invoiced). A plan change takes effect only after the lock window and regenerates only unlocked
  * future occurrences; locked ones are left alone and reported for operations.
  * <p>
+ * <b>Unpaid cycles.</b> When a recurring plan's cycle invoice stays unpaid past its grace period,
+ * billing puts the plan's visits from that cycle's first day on hold with
+ * {@link com.homeservice.api.scheduling.agreement.AgreementService#setUnpaidHold}: the ones not yet
+ * provider-confirmed and outside the lock window are skipped (the others go ahead and are
+ * reported), no new ones are generated, and once the invoice is paid the skipped ones starting
+ * after the lock window are restored (Design §6.3, Plan P1.R1).
+ * The agreement keeps its status.
+ * <p>
  * <b>Holidays.</b> A recurring slot on one of the market's public holidays (markets
  * {@code BusinessCalendarService}) is kept, skipped or moved, by the agreement's
  * {@link com.homeservice.api.scheduling.agreement.HolidayRule}.

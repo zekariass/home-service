@@ -72,7 +72,7 @@ public class OccurrenceVisitDay {
 			String source, @Nullable String reason) {
 		OccurrenceEntity occurrence = this.agreements.occurrenceEntity(occurrenceId);
 		this.entityManager.refresh(occurrence, LockModeType.PESSIMISTIC_WRITE);
-		this.transitions.apply(occurrence, event.event(), new OccurrenceLifecycle.Context(facts), actor, source,
+		this.transitions.apply(occurrence, event.event(), OccurrenceLifecycle.Context.visitDay(facts), actor, source,
 				reason, null);
 		return SchedulingViews.occurrence(occurrence, this.clock.instant(), this.properties.lockWindow());
 	}

@@ -55,7 +55,9 @@ import com.homeservice.api.shared.timers.Timers;
  * and gives up its slot, and one whose times changed is retimed;</li>
  * <li>a <b>locked</b> one (see {@link OccurrenceEntity#isLockedAt}) is left exactly as it is, and
  * reported in {@link OccurrencesGenerated#keptLocked()} for operations;</li>
- * <li>past occurrences are never touched.</li>
+ * <li>past occurrences are never touched;</li>
+ * <li>a recurring plan's slot on hold for an unpaid cycle ({@link AgreementService#setUnpaidHold})
+ * gets no occurrence while the hold lasts.</li>
  * </ul>
  * Each run counts itself on the agreement (which also makes two concurrent runs conflict on its
  * version) and names its timer with that number, so a timer that a later run superseded does
@@ -340,7 +342,12 @@ class OccurrenceGenerator {
 		}
 
 		List<UUID> created = new ArrayList<>();
+		LocalDate unpaidHoldFrom = agreement.getUnpaidHoldFrom();
 		for (OccurrencePlanner.Planned planned : toCreate) {
+			if (UnpaidHold.covers(unpaidHoldFrom, planned.startsAt(), zone)) {
+				// On hold for an unpaid cycle: made by the run that releases the hold, if still ahead.
+				continue;
+			}
 			OccurrenceEntity occurrence = this.occurrences.save(new OccurrenceEntity(agreement.id(), planned.scheduleId(),
 					planned.slot(), planned.startsAt(), planned.endsAt(), zone, planned.onPublicHoliday(), null));
 			this.transitions.recordCreated(occurrence, "GENERATE", actor, source, null);

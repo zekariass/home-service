@@ -4,6 +4,7 @@ import static com.homeservice.api.shared.statemachine.ActorType.PROVIDER;
 import static com.homeservice.api.shared.statemachine.ActorType.STAFF;
 import static com.homeservice.api.shared.statemachine.ActorType.SYSTEM;
 
+import com.homeservice.api.scheduling.persistence.OccurrenceEntity;
 import com.homeservice.api.shared.statemachine.Guard;
 import com.homeservice.api.shared.statemachine.TransitionTable;
 
@@ -12,12 +13,15 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  * <pre>
  * | From                          | Event      | Guard | To          | Side effects | Actors        |
  * | SCHEDULED, PROVIDER_CONFIRMED | SKIP       |       | SKIPPED     |              | STAFF, SYSTEM |
+ * | SKIPPED                       | RESTORE    | held-unpaid | SCHEDULED |            | SYSTEM        |
  * | SCHEDULED, PROVIDER_CONFIRMED | RESCHEDULE |       | RESCHEDULED |              | STAFF, SYSTEM |
  * | SCHEDULED, PROVIDER_CONFIRMED | CANCEL     |       | CANCELLED   |              | STAFF, SYSTEM |
  * </pre>
  * Every event comes from an applied change request (decided by operations, or by the system once
  * automatic approval exists), a plan change or a cancelled agreement, so the actor is staff or
- * the system.
+ * the system. Only the system restores a skipped visit: when a recurring plan's unpaid hold is
+ * released, the visits the hold skipped that start after the lock window come back
+ * ({@link AgreementService#setUnpaidHold}); a visit skipped for any other reason never does.
  * <p>
  * The lead rows (assignment.yaml STATUS DOMAINS; Plan P1.C1), which only the assignment module
  * applies, through {@link OccurrenceLeads}, from its ACCEPTED lead:
@@ -50,12 +54,28 @@ import com.homeservice.api.shared.statemachine.TransitionTable;
  */
 final class OccurrenceLifecycle {
 
-	/** What the visit-day guards read: the facts fulfilment passes; {@link #NONE} for every other row. */
-	record Context(VisitDayFacts facts) {
+	/**
+	 * What the guards read: the facts fulfilment passes to the visit-day rows, and whether the
+	 * visit is held for an unpaid cycle (the restore row); {@link #NONE} for every other row.
+	 */
+	record Context(VisitDayFacts facts, boolean heldUnpaid) {
 
-		static final Context NONE = new Context(VisitDayFacts.NONE);
+		static final Context NONE = new Context(VisitDayFacts.NONE, false);
+
+		/** The visit-day rows' context. */
+		static Context visitDay(VisitDayFacts facts) {
+			return new Context(facts, false);
+		}
+
+		/** The restore row's context, from the visit's own hold mark. */
+		static Context restoring(OccurrenceEntity occurrence) {
+			return new Context(VisitDayFacts.NONE, occurrence.isHeldUnpaid());
+		}
 
 	}
+
+	/** Only a visit the unpaid hold skipped comes back, never one skipped for another reason. */
+	static final Guard<Context> HELD_UNPAID = Guard.of("held-unpaid", Context::heldUnpaid);
 
 	static final Guard<Context> EN_ROUTE_WINDOW_OPEN = Guard.of("en-route-window-open",
 			context -> context.facts().windowOpen());
@@ -80,6 +100,10 @@ final class OccurrenceLifecycle {
 		.add()
 		.transition(OccurrenceStatus.PROVIDER_CONFIRMED, OccurrenceEvent.SKIP, OccurrenceStatus.SKIPPED)
 		.allowedActors(STAFF, SYSTEM)
+		.add()
+		.transition(OccurrenceStatus.SKIPPED, OccurrenceEvent.RESTORE, OccurrenceStatus.SCHEDULED)
+		.allowedActors(SYSTEM)
+		.guard(HELD_UNPAID)
 		.add()
 		.transition(OccurrenceStatus.SCHEDULED, OccurrenceEvent.RESCHEDULE, OccurrenceStatus.RESCHEDULED)
 		.allowedActors(STAFF, SYSTEM)

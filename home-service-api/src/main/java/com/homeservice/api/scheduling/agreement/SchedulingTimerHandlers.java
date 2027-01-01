@@ -41,8 +41,8 @@ class SchedulingTimerHandlers {
 	}
 
 	/**
-	 * A pause ends: see {@link ChangeRequestService#endPause}. (Pausing for an unpaid cycle, Plan
-	 * P1.R1, will need to tell its own pause apart from this one.)
+	 * A pause ends: see {@link ChangeRequestService#endPause}. (An unpaid cycle, Plan P1.R1, holds
+	 * visits without pausing the agreement, so this never ends it.)
 	 */
 	@Bean
 	TimerHandler pauseEndTimerHandler(ChangeRequestService service) {

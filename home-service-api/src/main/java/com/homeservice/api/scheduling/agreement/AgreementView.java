@@ -1,6 +1,7 @@
 package com.homeservice.api.scheduling.agreement;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Map;
 import java.util.UUID;
@@ -34,13 +35,16 @@ import com.homeservice.api.shared.money.Money;
  * @param nextSchedule the version that takes over later (an applied scope change, after the lock
  * window), if any
  * @param generatedUntil occurrences have been generated for slots starting before this instant
+ * @param unpaidHoldFrom a recurring plan's visits from this local date on are on hold because a
+ * cycle invoice stayed unpaid past its grace period ({@link AgreementService#setUnpaidHold});
+ * {@code null} when nothing is on hold. Not a status: the plan stays in its own status (Design §8.5)
  * @param version the optimistic-lock version
  */
 public record AgreementView(UUID id, String reference, AgreementKind kind, AgreementStatus status, UUID offerId,
 		int offerVersion, UUID payerCustomerId, UUID recipientCustomerId, @Nullable UUID businessAccountId,
 		String policyKey, ZoneId timeZone, HolidayRule holidayRule, Money agreedPrice,
 		Map<PolicyKind, PolicyVersion> policies, ScheduleView schedule, @Nullable ScheduleView nextSchedule,
-		@Nullable Instant generatedUntil, long version) {
+		@Nullable Instant generatedUntil, @Nullable LocalDate unpaidHoldFrom, long version) {
 
 	public AgreementView {
 		policies = Map.copyOf(policies);
