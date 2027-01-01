@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
-import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -307,12 +306,7 @@ class NoAccessIntegrationTest {
 	void aLeadWhoIsNoLongerTheLeadHasTheirReportWithdrawn() {
 		at(START.plus(Duration.ofMinutes(20)));
 		report(key());
-		this.data.jdbc()
-			.sql("UPDATE assignments SET status = 'RELEASED', ended_at = :at, end_reason = 'RELEASED_BY_STAFF' "
-					+ "WHERE id = :id")
-			.param("at", Timestamp.from(this.clock.instant()))
-			.param("id", this.team.leadAssignmentId())
-			.update();
+		this.data.release(this.team.leadAssignmentId(), "RELEASED_BY_STAFF", this.clock.instant());
 		publish(new OccurrenceTeamChanged(UuidV7.next(), ETHIOPIA, this.occurrence, null));
 		await().atMost(Duration.ofSeconds(30)).until(() -> reports().equals(List.of("WITHDRAWN")));
 		assertThat(outcome("NO_ACCESS_REPORTED")).isEqualTo("NO_ACCESS_WITHDRAWN");

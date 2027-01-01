@@ -330,6 +330,25 @@ public final class FulfilmentTestData {
 		return id;
 	}
 
+	/**
+	 * Ends the ACCEPTED assignment as RELEASED for {@code endReason} at {@code endedAt}, its history
+	 * continued as assignment's release does (a listener of assignment's refuses an assignment
+	 * without history).
+	 */
+	public void release(UUID assignmentId, String endReason, Instant endedAt) {
+		int updated = this.jdbc.sql("""
+				UPDATE assignments SET status = 'RELEASED', end_reason = :reason, ended_at = :endedAt
+				WHERE id = :id AND status = 'ACCEPTED'""")
+			.param("reason", endReason)
+			.param("endedAt", Timestamp.from(endedAt))
+			.param("id", assignmentId)
+			.update();
+		if (updated != 1) {
+			throw new IllegalStateException("no ACCEPTED assignment " + assignmentId);
+		}
+		assignmentHistory(assignmentId, "ACCEPTED", "RELEASED", endedAt);
+	}
+
 	/** Records the assignments as present at the visit (as a check-in listing them does). */
 	public void present(UUID occurrenceId, UUID... assignmentIds) {
 		for (UUID assignmentId : assignmentIds) {
