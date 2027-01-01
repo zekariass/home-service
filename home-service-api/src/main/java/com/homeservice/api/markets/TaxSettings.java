@@ -6,9 +6,10 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The {@code tax} section (markets.yaml TaxSettingsContent; OPEN-QUESTION P1.Y0-C Q6, D6). Modelled
- * so versions read back as the contract says; writes are refused until its validation is built
- * (P1.Y1-2b).
+ * The {@code tax} section (markets.yaml TaxSettingsContent). Modelled so versions read back as the
+ * contract says; writes are refused until its validation is built (P1.Y1-2b).
+ * <p>
+ * OPEN-QUESTION: P1.Y0-C Q6 and decision D6 (tax), https://github.com/zekariass/home-service/pull/109.
  */
 public record TaxSettings(String section, Boolean illustrative, TaxSeller seller, List<MarketTax> taxes)
 		implements MarketSettingsContent {

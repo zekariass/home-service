@@ -3,9 +3,11 @@ package com.homeservice.api.markets;
 import java.util.List;
 
 /**
- * The {@code invoice-numbering} section (markets.yaml InvoiceNumberingSettingsContent;
- * OPEN-QUESTION P1.Y0-C Q7, D6). Modelled so versions read back as the contract says; writes are
- * refused until its validation is built (P1.Y1-2b).
+ * The {@code invoice-numbering} section (markets.yaml InvoiceNumberingSettingsContent). Modelled so
+ * versions read back as the contract says; writes are refused until its validation is built
+ * (P1.Y1-2b).
+ * <p>
+ * OPEN-QUESTION: P1.Y0-C Q7 and decision D6 (invoice numbers), https://github.com/zekariass/home-service/pull/109.
  */
 public record InvoiceNumberingSettings(String section, Boolean illustrative, List<NumberSeries> series)
 		implements MarketSettingsContent {

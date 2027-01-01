@@ -74,6 +74,12 @@ public class MarketSettingsService {
 
 	private static final String INVALID = "The settings are not acceptable.";
 
+	/**
+	 * ILLUSTRATIVE: the most errors one 422 lists, so a very long content cannot make a very long
+	 * answer. Fixing the content's first errors shows the next ones.
+	 */
+	static final int MAX_ERRORS = 100;
+
 	private final MarketRepository markets;
 
 	private final MarketSettingsTypes types;
@@ -236,7 +242,9 @@ public class MarketSettingsService {
 					}
 					requireAcceptable(context.section(), version, context.market());
 					requireEffectiveTime(context.type(), effectiveFrom, "/effectiveFrom");
-					return () -> this.versions.publish(context.type(), versionId, effectiveFrom, context.action());
+					return () -> notInThePast(
+							() -> this.versions.publish(context.type(), versionId, effectiveFrom, context.action()), effectiveFrom,
+							this.clock);
 				});
 	}
 
@@ -258,7 +266,9 @@ public class MarketSettingsService {
 						requireEffectiveTime(context.type(), effectiveFrom, "/effectiveFrom");
 					}
 					ConfigAction action = (note != null) ? context.action().because(note) : context.action();
-					return () -> this.versions.submitForApproval(context.type(), versionId, effectiveFrom, action);
+					return () -> notInThePast(
+							() -> this.versions.submitForApproval(context.type(), versionId, effectiveFrom, action),
+							effectiveFrom, this.clock);
 				});
 	}
 
@@ -410,6 +420,25 @@ public class MarketSettingsService {
 		}
 	}
 
+	/**
+	 * P0.20 checks the effective time again with its own reading of the clock, taken after this
+	 * module's check. A time that passed in between is answered like this module's check (422
+	 * {@code in_past}), not as a server error.
+	 */
+	static ConfigVersion notInThePast(Supplier<ConfigVersion> call, @Nullable Instant requested,
+			java.time.Clock clock) {
+		try {
+			return call.get();
+		}
+		catch (IllegalArgumentException ex) {
+			if (requested != null
+					&& requested.truncatedTo(java.time.temporal.ChronoUnit.MICROS).isBefore(clock.instant())) {
+				throw MarketSetupException.invalid(INVALID, "/effectiveFrom", "in_past");
+			}
+			throw ex;
+		}
+	}
+
 	// --- checks ---
 
 	private static MarketSettingsSection section(String code) {
@@ -451,7 +480,7 @@ public class MarketSettingsService {
 		}
 		List<InputError> problems = this.rules.problems(content, rulesMarket(market));
 		if (!problems.isEmpty()) {
-			throw MarketSetupException.invalid(INVALID, problems);
+			throw MarketSetupException.invalid(INVALID, problems.subList(0, Math.min(problems.size(), MAX_ERRORS)));
 		}
 	}
 
@@ -518,15 +547,18 @@ public class MarketSettingsService {
 	 * submitted say how many there were.
 	 */
 	static long lockVersion(ConfigVersion version) {
-		boolean submitted = version.submittedAt() != null;
-		int changes = switch (version.status()) {
+		return version.revision() + statusChanges(version.status(), version.submittedAt() != null);
+	}
+
+	/** The status changes a version in this status has had since it was created. */
+	static int statusChanges(Status status, boolean submitted) {
+		return switch (status) {
 			case DRAFT -> 0;
 			case PENDING_APPROVAL, DISCARDED -> 1;
 			case PUBLISHED -> submitted ? 2 : 1;
 			case REJECTED -> 2;
 			case ARCHIVED -> submitted ? 3 : 2;
 		};
-		return version.revision() + changes;
 	}
 
 	private static MarketSettingsView.Version view(ConfigVersion version, MarketSettingsSection section,

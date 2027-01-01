@@ -1820,6 +1820,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/MarketSetupConflict'
+        '422':
+          $ref: '#/components/responses/MarketSetupInvalidInput'
   /api/v1/admin/markets/{code}/settings/{section}/versions/{versionId}/cancellation:
     parameters:
       - $ref: '#/components/parameters/MarketCode'
@@ -1874,6 +1876,8 @@ paths:
           $ref: './shared.yaml#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/MarketSetupConflict'
+        '422':
+          $ref: '#/components/responses/MarketSetupInvalidInput'
   /api/v1/admin/markets/{code}/cities:
     parameters:
       - $ref: '#/components/parameters/MarketCode'
@@ -4285,9 +4289,9 @@ components:
         available:
           type: boolean
           description: >-
-            PROVISIONAL (P1.Y1-2a, OPEN-QUESTION): false for every reference until the cell's
-            secrets-manager port and adapter registry can answer (fail closed: nothing is reported
-            present that was not checked).
+            PROVISIONAL (P1.Y1-2a). OPEN-QUESTION: https://github.com/zekariass/home-service/pull/124.
+            False for every reference until the cell's secrets-manager port and adapter registry can
+            answer (fail closed: nothing is reported present that was not checked).
     AdminMarketSettingsVersionSummary:
       type: object
       description: >-

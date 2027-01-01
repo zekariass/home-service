@@ -76,8 +76,9 @@ class MarketSettingsRules {
 
 	/**
 	 * {@link GeneralSettingsRules}, and the fields the market's record holds. Q3 (decided): on a LIVE
-	 * market the currency never changes ({@code fixed_when_live}). OPEN-QUESTION (P1.Y1-2a,
-	 * Follow-ups): the market's record (name, currency, languages, default language, time zone),
+	 * market the currency never changes ({@code fixed_when_live}).
+	 * <p>
+	 * OPEN-QUESTION: P1.Y1-2a, general and the market's record, https://github.com/zekariass/home-service/pull/124. The market's record (name, currency, languages, default language, time zone),
 	 * which the public operations and other modules read, does not yet follow the {@code general}
 	 * version in effect, so a version that differs from it there is refused with
 	 * {@code not_supported} (fail closed) rather than taking effect only in part.

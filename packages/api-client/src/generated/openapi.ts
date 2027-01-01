@@ -21144,7 +21144,7 @@ export interface components {
             kind: "ADAPTER" | "SECRET";
             /** @description The adapter's code, or the secret's name (and `#keyId` when one is given). */
             name: string;
-            /** @description PROVISIONAL (P1.Y1-2a, OPEN-QUESTION): false for every reference until the cell's secrets-manager port and adapter registry can answer (fail closed: nothing is reported present that was not checked). */
+            /** @description PROVISIONAL (P1.Y1-2a). OPEN-QUESTION: https://github.com/zekariass/home-service/pull/124. False for every reference until the cell's secrets-manager port and adapter registry can answer (fail closed: nothing is reported present that was not checked). */
             available: boolean;
         };
         /** @description One version of a settings section (AdminMarketSettingsVersionSummary) with its content and the availability of every adapter and secret it names. */
@@ -43241,6 +43241,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
         };
     };
     cancelAdminMarketSettingsVersion: {
@@ -43303,6 +43304,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["MarketSetupConflict"];
+            422: components["responses"]["MarketSetupInvalidInput"];
         };
     };
     listAdminCities: {

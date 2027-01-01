@@ -249,12 +249,46 @@ class MarketSettingsIntegrationTest {
 		nullElement.put("numberingRegions", java.util.Arrays.asList("ET", null));
 		create(code, "phone", nullElement, 400);
 		create(code, "phone", body("section", "phone", "numberingRegions", "ET"), 400);
-		// Nothing was stored.
-		this.api.call(HttpMethod.GET, versions(code, "phone"), VERSIONS, null, this.superAdmin, 200);
-		assertThat(this.jdbc.sql("select count(*) from config_versions where market_id = :m and config_type = 'markets.phone'")
-			.param("m", this.fixtures.marketId(code))
-			.query(Long.class)
-			.single()).isZero();
+		assertThat(storedVersions(code, "phone")).isZero();
+	}
+
+	/** Nested objects are read as strictly as the content itself. */
+	@Test
+	void nestedUnknownMissingAndWronglyTypedPropertiesAreABadRequest() {
+		String code = newMarket();
+		Map<String, Object> unknown = addressField("street", "TEXT", 120);
+		unknown.put("secret", "value");
+		create(code, "address", address(unknown), 400);
+		Map<String, Object> missing = addressField("street", "TEXT", 120);
+		missing.remove("required");
+		create(code, "address", address(missing), 400);
+		Map<String, Object> text = addressField("street", "TEXT", 120);
+		text.put("required", "true");
+		create(code, "address", address(text), 400);
+		assertThat(storedVersions(code, "address")).isZero();
+
+		Map<String, Object> credentials = body("secretName", "markets/" + code + "/example-gateway");
+		Map<String, Object> gateway = body("code", "EXAMPLE_GATEWAY", "adapter", "example-adapter", "enabled", true,
+				"credentials", credentials);
+		Map<String, Object> payments = body("section", "payments", "feeTreatment", "ABSORBED", "gateways", List.of(gateway),
+				"methods", List.of());
+		// Read as written, the section is refused because its validation is not built yet (422) ...
+		assertErrors(create(code, "payments", payments, 422), "/content/section", "not_supported");
+		// ... but a value next to the secret's name is not even read.
+		credentials.put("value", "not-a-real-secret");
+		create(code, "payments", payments, 400);
+		assertThat(storedVersions(code, "payments")).isZero();
+	}
+
+	/** One 422 lists at most 100 errors (MarketSettingsService.MAX_ERRORS, illustrative). */
+	@Test
+	@SuppressWarnings("unchecked")
+	void a422ListsAtMostAHundredErrors() {
+		String code = newMarket();
+		String[] regions = new String[150];
+		java.util.Arrays.fill(regions, "XX");
+		Map<String, Object> problem = create(code, "phone", phone(regions), 422);
+		assertThat((List<Object>) problem.get("errors")).hasSize(100);
 	}
 
 	/**
@@ -328,6 +362,21 @@ class MarketSettingsIntegrationTest {
 		// The version in effect cannot be cancelled: publish a new one instead.
 		String general = inEffectId(code, "general");
 		assertProblem(this.api.idempotent(HttpMethod.POST, version(code, "general", general) + "/cancellation",
+				VERSION + "/cancellation", body("lockVersion", 1, "reason", "Example"), this.superAdmin, 409).json(),
+				"config-version-state-conflict");
+	}
+
+	/** A version superseded by a later one has taken effect: it cannot be cancelled. */
+	@Test
+	void aSupersededVersionCannotBeCancelled() {
+		String code = newMarket();
+		String first = create(code, "phone", phone("ET"), 201).get("versionId").toString();
+		publish(code, "phone", first, 0, null, this.superAdmin, 200);
+		this.clock.fixAt(NOW.plusSeconds(60));
+		String second = create(code, "phone", phone("ET", "KE"), 201).get("versionId").toString();
+		publish(code, "phone", second, 0, null, this.superAdmin, 200);
+		assertThat(inEffectId(code, "phone")).isEqualTo(second);
+		assertProblem(this.api.idempotent(HttpMethod.POST, version(code, "phone", first) + "/cancellation",
 				VERSION + "/cancellation", body("lockVersion", 1, "reason", "Example"), this.superAdmin, 409).json(),
 				"config-version-state-conflict");
 	}
@@ -531,6 +580,14 @@ class MarketSettingsIntegrationTest {
 	private List<StatusHistoryEntry> timeline(UUID marketId, String versionId) {
 		return MarketScope.call(marketId,
 				() -> this.history.timeline(marketId, ConfigVersionLifecycle.RECORD_TYPE, UUID.fromString(versionId)));
+	}
+
+	private long storedVersions(String code, String section) {
+		return this.jdbc.sql("select count(*) from config_versions where market_id = :m and config_type = :type")
+			.param("m", this.fixtures.marketId(code))
+			.param("type", "markets." + section)
+			.query(Long.class)
+			.single();
 	}
 
 	private String token(List<String> markets, String... permissions) {

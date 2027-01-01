@@ -9,7 +9,7 @@ import org.jspecify.annotations.Nullable;
  * The adapters and secrets a section's content names (markets.yaml AdminSettingsReference), with
  * their JSON pointers into the content. Never a secret's value: the content holds only names.
  * <p>
- * OPEN-QUESTION (P1.Y1-2a, markets.yaml SECRETS): the cell has no secrets-manager port and no
+ * OPEN-QUESTION: P1.Y1-2a, references[].available, https://github.com/zekariass/home-service/pull/124 (markets.yaml SECRETS). The cell has no secrets-manager port and no
  * adapter registry the markets module can ask yet, so every reference is reported as not available
  * (fail closed): nothing is shown as present that was not checked. The Market Pack items that need
  * them (PAYMENT_METHODS_ROUTED, PAYOUT_CHANNELS_ROUTED, MESSAGING_SENDERS_CONFIGURED) fail closed
