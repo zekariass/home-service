@@ -425,11 +425,12 @@ public class AgreementService {
 	 * overdue; it passes the first local date of the earliest cycle still overdue, or {@code null}.
 	 * <ul>
 	 * <li>A visit from {@code from} on that has not started, is still scheduled (no provider has
-	 * confirmed it), has no lock but its invoice's, and starts after the lock window is SKIPPED
-	 * through the occurrence table, with the reason {@value #UNPAID_HOLD}. It keeps its row and its
-	 * slot, marked as held. A rescheduled visit (no slot) is held the same way.</li>
-	 * <li>Any other open visit from {@code from} on (provider confirmed, assigned, the customer told,
-	 * or inside the lock window) is left as it is and reported for operations in
+	 * confirmed it) and starts after the lock window is SKIPPED through the occurrence table, with
+	 * the reason {@value #UNPAID_HOLD}, whatever its locks. It keeps its row and its slot, marked as
+	 * held. A rescheduled visit (no slot) is held the same way. Assignment ends the work of a
+	 * skipped visit and tells its provider.</li>
+	 * <li>A provider-confirmed open visit from {@code from} on, or one inside the lock window, goes
+	 * ahead: it is left as it is and reported for operations in
 	 * {@link OccurrencesGenerated#keptLocked()}, as a pause does. The held ones are in
 	 * {@link OccurrencesGenerated#cancelled()}.</li>
 	 * <li>While the hold lasts, rolling generation makes no visit on or after {@code from}, and a
@@ -439,8 +440,7 @@ public class AgreementService {
 	 * slots that are really free (never generated while the hold lasted). A held visit whose time
 	 * passed stays skipped. A visit that a customer or a pause skipped is never restored.</li>
 	 * </ul>
-	 * The invoice lock does not protect a visit from the hold: the unpaid invoice is the reason for
-	 * the hold. The agreement's status does not change (Design §8.5: an overdue invoice is a badge,
+	 * The agreement's status does not change (Design §8.5: an overdue invoice is a badge,
 	 * and "an active plan with an overdue invoice" is a combination the statuses must allow); a
 	 * customer's pause and the hold are independent.
 	 * <p>
@@ -452,13 +452,15 @@ public class AgreementService {
 	 * billing locks the plan's billing schedule. Setting the hold the plan already has changes
 	 * nothing. An ended agreement is left as it is.
 	 * <p>
-	 * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/128, open questions
-	 * 1 and 2): the design leaves "which visits pause" to "policy". Placeholder: every visit from the
-	 * overdue cycle's first day on pauses, except provider confirmed, assigned, customer-notified
-	 * visits and visits inside the lock window, which go ahead and are reported. Still open: what the
-	 * provider of a paused visit is paid, how the provider is told ("The provider is told", Design
-	 * §6.3; follow-up), and what happens to paid visits whose time passed while the plan was on hold
-	 * (now no credit; a credit note would follow the refund policy, D7).
+	 * Which visits pause: decided by the owner, 2027-01-01 (PR #128, open question 1): every visit
+	 * from the overdue cycle's first day on, except those already inside the lock window or provider
+	 * confirmed. No provider compensation: free cancellation ends 24 hours before a visit (D7).
+	 * <p>
+	 * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/128, open question
+	 * 2): decided by the owner, 2027-01-01: when the hold ends, the customer gets service credit at
+	 * the plan's per-visit price for each paid visit whose date passed during the hold. Not built
+	 * yet: promotions' published grant accepts only guarantee credit, so the credit needs its own
+	 * source in promotions first (a follow-up). Until then such a visit stays skipped, marked held.
 	 * @param from the first local date on hold, in the service location's time zone; {@code null} to
 	 * release the hold
 	 * @param actor the system (billing is the only caller)

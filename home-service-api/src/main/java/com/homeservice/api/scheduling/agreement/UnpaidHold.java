@@ -4,7 +4,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.Set;
 
 import org.jspecify.annotations.Nullable;
 
@@ -33,13 +32,12 @@ final class UnpaidHold {
 
 	/**
 	 * Whether the hold skips a visit it covers: it is still scheduled (no provider has confirmed
-	 * it), its only lock, if any, is its invoice's (the unpaid invoice is the reason for the hold),
-	 * and it starts after the lock window. Any other covered visit goes ahead and is reported, as a
-	 * pause leaves a locked visit.
+	 * it) and starts after the lock window, whatever its locks (an assigned provider is told that
+	 * the visit was removed from their work). A provider-confirmed visit, or one inside the lock
+	 * window, goes ahead and is reported (decided by the owner, 2027-01-01, PR #128 open question 1).
 	 */
 	static boolean holds(OccurrenceEntity occurrence, Instant now, Duration lockWindow) {
 		return occurrence.getStatus() == OccurrenceStatus.SCHEDULED
-				&& Set.of(LockReason.INVOICED).containsAll(occurrence.getLocks())
 				&& occurrence.getStartsAt().isAfter(now.plus(lockWindow));
 	}
 

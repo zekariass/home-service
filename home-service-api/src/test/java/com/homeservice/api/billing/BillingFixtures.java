@@ -166,6 +166,16 @@ public final class BillingFixtures {
 					   OR target_id IN (SELECT id FROM invoices WHERE agreement_id = :agreement)
 					   OR target_id IN (SELECT id FROM change_requests WHERE agreement_id = :agreement)
 					""").params(ids).update();
+			// The payment reminders' links (PaymentReminderNotices), with their expiry timers.
+			// (Not a link a payment attempt went through: PaymentFixtures removes those with their attempts.)
+			String links = "SELECT id FROM payment_links WHERE invoice_id IN (SELECT id FROM invoices WHERE agreement_id = :agreement)"
+					+ " AND origin = 'PAYMENT_REMINDER'"
+					+ " AND id NOT IN (SELECT payment_link_id FROM payment_attempts WHERE payment_link_id IS NOT NULL)";
+			this.jdbc.sql("DELETE FROM shared_timer WHERE target_id IN (" + links + ")").params(ids).update();
+			this.jdbc.sql("DELETE FROM payment_idempotency_keys WHERE payment_link_id IN (" + links + ")")
+				.params(ids)
+				.update();
+			this.jdbc.sql("DELETE FROM payment_links WHERE id IN (" + links + ")").params(ids).update();
 			this.jdbc.sql("UPDATE billing_schedules SET next_issue_at = NULL, ended_at = now() "
 					+ "WHERE agreement_id = :agreement AND ended_at IS NULL").params(ids).update();
 			this.jdbc.sql("DELETE FROM change_requests WHERE agreement_id = :agreement").params(ids).update();

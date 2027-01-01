@@ -12,8 +12,10 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * Settings of billing, {@code home-service.billing.*} in {@code application.yaml}. There are no
  * defaults in code: every value is configuration, and the API refuses to start without it.
  * <p>
- * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open questions 1 to 3): every
- * value configured today is illustrative. The design asks for "configurable reminders before each
+ * OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open questions 1 to 3): the
+ * plan cycle, the issue lead time and the payment terms configured today are illustrative. The
+ * grace period (48 hours) and the reminder offsets (48 and 24 hours before the due time) are
+ * owner-accepted defaults (decided by the owner, 2027-01-01, PR #128 open question 5). The design asks for "configurable reminders before each
  * cycle's payment is due" and a grace period (§6.3), and gives four-week cycles only as an example
  * (§4.1); it sets no values, and none for payment terms or how early a period is invoiced. They
  * are per platform for now; per market or per service once the owner decides them.

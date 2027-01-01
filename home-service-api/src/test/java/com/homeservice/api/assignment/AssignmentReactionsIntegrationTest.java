@@ -2,6 +2,7 @@ package com.homeservice.api.assignment;
 
 import static com.homeservice.api.assignment.AssignmentTestData.ETHIOPIA;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import java.sql.Date;
 import java.sql.Timestamp;
@@ -331,6 +332,19 @@ class AssignmentReactionsIntegrationTest {
 		assertThat(released.ended().reason()).isEqualTo(AssignmentEndReason.OCCURRENCE_ENDED);
 		assertThat(commitmentActive(accepted.id())).isFalse();
 		assertThat(slot(acceptedOn).status()).isEqualTo(StaffingSlotStatus.ENDED);
+		// The provider is told that each visit was removed from their work (PR #128, open question 1).
+		await().atMost(LISTENERS).until(() -> visitRemovedNotices() == 2);
+	}
+
+	/** The provider's notifications that a visit was removed from their work. */
+	private long visitRemovedNotices() {
+		return this.jdbc.sql("""
+				SELECT count(*) FROM notifications
+				WHERE notification_type = :type AND recipient_type = 'PROVIDER' AND recipient_id = :provider""")
+			.param("type", VisitRemovedNotices.TYPE)
+			.param("provider", this.provider)
+			.query(Long.class)
+			.single();
 	}
 
 	@Test

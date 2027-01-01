@@ -142,11 +142,12 @@ class UnpaidHoldIntegrationTest {
 	}
 
 	/**
-	 * A visit inside the lock window or with a lock other than its invoice's goes ahead, and is
-	 * reported for operations; a hold moved later restores the visits before its new date.
+	 * A provider-confirmed visit or one inside the lock window goes ahead and is reported for
+	 * operations; every other visit from the hold's date is held, whatever its locks (decided by the
+	 * owner, 2027-01-01). A hold moved later restores the visits before its new date.
 	 */
 	@Test
-	void lockedVisitsAndVisitsInsideTheLockWindowGoAheadAndAreReported() {
+	void confirmedVisitsAndVisitsInsideTheLockWindowGoAheadAndAreReported() {
 		AgreementView plan = plan();
 		// Saturday 2 September, 15:00 in Addis Ababa: Monday's 09:00 visit is inside the 48-hour window.
 		Instant saturday = Instant.parse("2028-09-02T12:00:00Z");
@@ -167,15 +168,15 @@ class UnpaidHoldIntegrationTest {
 		inEthiopia(() -> this.agreements.setUnpaidHold(plan.id(), LocalDate.of(2028, 9, 4), BILLING, "system"));
 
 		assertThat(occurrence(monday4.id()).status()).as("inside the lock window").isEqualTo(OccurrenceStatus.SCHEDULED);
-		assertThat(occurrence(monday18.id()).status()).as("assigned").isEqualTo(OccurrenceStatus.SCHEDULED);
+		assertThat(occurrence(monday18.id()).status()).as("assigned, not confirmed").isEqualTo(OccurrenceStatus.SKIPPED);
 		assertThat(occurrence(wednesday20.id()).status()).as("provider confirmed")
 			.isEqualTo(OccurrenceStatus.PROVIDER_CONFIRMED);
 		assertThat(occurrence(wednesday6.id()).status()).isEqualTo(OccurrenceStatus.SKIPPED);
-		assertThat(occurrence(friday8.id()).status()).as("only its invoice's lock").isEqualTo(OccurrenceStatus.SKIPPED);
+		assertThat(occurrence(friday8.id()).status()).as("invoiced").isEqualTo(OccurrenceStatus.SKIPPED);
 		assertThat(this.events.stream(OccurrencesGenerated.class).filter(report -> report.agreementId().equals(plan.id())))
 			.anySatisfy(report -> {
-				assertThat(report.keptLocked()).containsExactlyInAnyOrder(monday4.id(), monday18.id(), wednesday20.id());
-				assertThat(report.cancelled()).contains(wednesday6.id(), friday8.id());
+				assertThat(report.keptLocked()).containsExactlyInAnyOrder(monday4.id(), wednesday20.id());
+				assertThat(report.cancelled()).contains(wednesday6.id(), friday8.id(), monday18.id());
 			});
 
 		// The hold moves to the 11th (an earlier cycle was paid): the visits before it come back.
@@ -183,7 +184,7 @@ class UnpaidHoldIntegrationTest {
 		assertThat(occurrence(wednesday6.id()).status()).isEqualTo(OccurrenceStatus.SCHEDULED);
 		assertThat(occurrence(friday8.id()).status()).isEqualTo(OccurrenceStatus.SCHEDULED);
 		assertThat(occurrence(visitOn(plan, 13).id()).status()).isEqualTo(OccurrenceStatus.SKIPPED);
-		assertThat(occurrence(monday18.id()).status()).isEqualTo(OccurrenceStatus.SCHEDULED);
+		assertThat(occurrence(monday18.id()).status()).as("still held").isEqualTo(OccurrenceStatus.SKIPPED);
 		assertThat(openVisits(plan)).extracting(visit -> visit.localStart().toLocalDate()).doesNotHaveDuplicates();
 	}
 

@@ -273,11 +273,11 @@ class RecurringPlanCyclesIntegrationTest {
 	}
 
 	/**
-	 * Two cycles overdue: the hold starts with the earlier one, and paying it moves the hold to the
-	 * later one.
+	 * No cycle is invoiced while the plan is on hold; releasing the hold invoices the current one
+	 * (decided by the owner, 2027-01-01, PR #128 open question 6).
 	 */
 	@Test
-	void withTwoCyclesOverdueTheHoldStartsAtTheEarlierAndMovesOnWhenItIsPaid() {
+	void noCycleIsInvoicedWhileThePlanIsOnHoldAndTheCurrentOneIsOnRelease() {
 		// Twelve weeks: cycles from 9 July, 6 August and 3 September.
 		AgreementView plan = this.fixtures.plan(PLAN_STARTS, 12);
 		this.planId = plan.id();
@@ -296,21 +296,20 @@ class RecurringPlanCyclesIntegrationTest {
 		awaitHoldDecided(second, InvoiceStatus.OVERDUE);
 		assertThat(hold(plan)).isEqualTo(SECOND_CYCLE);
 
+		// The third cycle's issue time passes while the plan is on hold: nothing is invoiced.
 		LocalDate thirdCycle = SECOND_CYCLE.plusDays(28);
 		step(thirdCycle.minusDays(7).atStartOfDay(ADDIS_ABABA).toInstant().plusSeconds(1));
-		await().atMost(TIMEOUT).until(() -> periodInvoices(plan).size() == 3);
-		InvoiceView third = periodInvoices(plan).getLast();
-		step(third.overdueAt().minus(Duration.ofDays(1)).plusSeconds(2));
-		step(third.overdueAt().plusSeconds(1));
-		awaitStatus(third, InvoiceStatus.OVERDUE);
-		awaitHoldDecided(third, InvoiceStatus.OVERDUE);
-		assertThat(hold(plan)).as("the earlier cycle still overdue").isEqualTo(SECOND_CYCLE);
+		await().during(Duration.ofSeconds(2)).atMost(TIMEOUT).until(() -> periodInvoices(plan).size() == 2);
 
 		pay(second, second.balance());
 		awaitStatus(second, InvoiceStatus.PAID);
 		awaitHoldDecided(second, InvoiceStatus.PAID);
-		assertThat(hold(plan)).as("the later cycle, still overdue").isEqualTo(thirdCycle);
-		assertThat(openVisitsFrom(plan, thirdCycle)).isEmpty();
+		assertThat(hold(plan)).isNull();
+		await().atMost(TIMEOUT).until(() -> periodInvoices(plan).size() == 3);
+		InvoiceView third = periodInvoices(plan).getLast();
+		assertThat(third.periodNumber()).isEqualTo(2);
+		assertThat(third.periodStartsOn()).isEqualTo(thirdCycle);
+		assertThat(third.status()).isEqualTo(InvoiceStatus.ISSUED);
 	}
 
 	// --- Helpers ---
@@ -366,7 +365,14 @@ class RecurringPlanCyclesIntegrationTest {
 			.findFirst()
 			.orElseThrow();
 		assertThat(message.body()).contains(invoice.balance().amount().setScale(2).toPlainString(), "ETB",
-				plan.reference(), invoice.number());
+				plan.reference(), invoice.number(), "https://www.example.test/pay/");
+		// A signed link for this invoice only, expiring when its grace period ends (PR #128, question 4).
+		assertThat(this.jdbc.sql("""
+				SELECT expires_at FROM payment_links
+				WHERE invoice_id = :invoice AND origin = 'PAYMENT_REMINDER' ORDER BY created_at""")
+			.param("invoice", invoice.id())
+			.query(java.sql.Timestamp.class)
+			.list()).hasSize(number).allSatisfy(expiresAt -> assertThat(expiresAt.toInstant()).isEqualTo(invoice.overdueAt()));
 	}
 
 	private void awaitStatus(InvoiceView invoice, InvoiceStatus status) {

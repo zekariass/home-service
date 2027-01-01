@@ -1,10 +1,13 @@
 package com.homeservice.api.billing;
 
 import java.math.RoundingMode;
+import java.net.URI;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.stereotype.Component;
@@ -15,6 +18,7 @@ import com.homeservice.api.communications.Recipient;
 import com.homeservice.api.communications.TemplateArgument;
 import com.homeservice.api.scheduling.agreement.AgreementService;
 import com.homeservice.api.scheduling.agreement.AgreementView;
+import com.homeservice.api.shared.events.ProcessedEvents;
 import com.homeservice.api.shared.money.CurrencyDefinitions;
 import com.homeservice.api.shared.money.Money;
 
@@ -31,16 +35,23 @@ import com.homeservice.api.shared.money.Money;
  * due or overdue already, or whose due time has passed. The texts
  * are each market's notification templates (seeded by billing's market migrations).
  * <p>
- * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/128, open question
- * 4): the design's "direct link to checkout" is not in the reminder yet. A payment link's URL carries
- * its token ({@code PaymentLinkService.createReminderLink}), and dispatch stores the rendered text
- * until it is sent, so the link waits for a way to pass the URL to the channel at send time only.
- * The customer pays in the app or on the website meanwhile.
+ * Each reminder carries a direct link to checkout ({@code paymentLink}): a signed, single-invoice
+ * payment link ({@link PaymentLinkService#createReminderLink(UUID, Instant)}) that expires when the
+ * invoice's grace period ends (decided by the owner, 2027-01-01, PR #128 open question 4). Its URL
+ * holds the link's token: it goes into the notification's arguments only, never into an event or
+ * a log. The rendered text, with the URL, is kept on the delivery record until the delivery is sent
+ * or fails, and then erased (communications' {@code NotificationDeliveryEntity}). The link and the
+ * dispatch happen once per reminder event ({@link ProcessedEvents}), so a redelivered event makes
+ * no second link. No reminder goes out while a combined payment holds the invoice: the customer is
+ * paying it.
  */
 @Component
 class PaymentReminderNotices {
 
 	static final String TYPE = "billing.payment-reminder";
+
+	/** The consumer name of this listener in {@link ProcessedEvents}. */
+	static final String CONSUMER = "billing.payment-reminder-notice";
 
 	private final InvoiceService invoices;
 
@@ -52,8 +63,14 @@ class PaymentReminderNotices {
 
 	private final Clock clock;
 
+	private final PaymentLinkService links;
+
+	private final ProcessedEvents processed;
+
 	PaymentReminderNotices(InvoiceService invoices, AgreementService agreements, NotificationService notifications,
-			CurrencyDefinitions currencies, Clock clock) {
+			CurrencyDefinitions currencies, Clock clock, PaymentLinkService links, ProcessedEvents processed) {
+		this.links = links;
+		this.processed = processed;
 		this.invoices = invoices;
 		this.agreements = agreements;
 		this.notifications = notifications;
@@ -63,11 +80,23 @@ class PaymentReminderNotices {
 
 	@ApplicationModuleListener
 	void on(InvoicePaymentReminderDue event) {
+		this.processed.processOnce(CONSUMER, event, () -> remind(event));
+	}
+
+	private void remind(InvoicePaymentReminderDue event) {
 		InvoiceView invoice = this.invoices.get(event.invoiceId());
 		// As InvoiceService.remind decides it: before the due date only, so a late or resubmitted
 		// event never sends "due on" a date that has passed.
 		boolean beforeDue = invoice.status() == InvoiceStatus.ISSUED || invoice.status() == InvoiceStatus.PARTLY_PAID;
 		if (!beforeDue || !invoice.balance().isPositive() || !event.dueAt().isAfter(this.clock.instant())) {
+			return;
+		}
+		URI link;
+		try {
+			link = this.links.createReminderLink(invoice.id(), Objects.requireNonNull(invoice.overdueAt(), "overdueAt"))
+				.url();
+		}
+		catch (PaymentCheckoutConflictException paying) {
 			return;
 		}
 		AgreementView agreement = this.agreements.get(invoice.agreementId());
@@ -80,7 +109,8 @@ class PaymentReminderNotices {
 						TemplateArgument.text(Objects.requireNonNull(invoice.number(), "number")), "amount",
 						TemplateArgument.text(owed.amount().setScale(decimals, RoundingMode.UNNECESSARY).toPlainString()),
 						"currency", TemplateArgument.text(owed.currency()), "dueDate",
-						TemplateArgument.date(due.toLocalDate()), "dueTime", TemplateArgument.time(due.toLocalTime()))));
+						TemplateArgument.date(due.toLocalDate()), "dueTime", TemplateArgument.time(due.toLocalTime()),
+						"paymentLink", TemplateArgument.text(Objects.requireNonNull(link, "url").toString()))));
 	}
 
 }

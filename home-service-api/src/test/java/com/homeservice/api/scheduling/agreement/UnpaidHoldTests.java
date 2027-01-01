@@ -81,21 +81,16 @@ class UnpaidHoldTests {
 	}
 
 	@Test
-	void theHoldSkipsOnlyScheduledVisitsAfterTheLockWindowWithNoLockButTheirInvoices() {
+	void theHoldSkipsScheduledVisitsAfterTheLockWindowWhateverTheirLocks() {
 		Instant now = Instant.parse("2029-08-04T06:00:00Z");
 		Duration window = Duration.ofHours(48);
 		assertThat(UnpaidHold.holds(visit(now.plus(window).plusSeconds(1)), now, window)).isTrue();
 		assertThat(UnpaidHold.holds(visit(now.plus(window)), now, window)).as("inside the lock window").isFalse();
-		OccurrenceEntity invoiced = visit(now.plus(Duration.ofDays(3)));
-		invoiced.lock(LockReason.INVOICED);
-		assertThat(UnpaidHold.holds(invoiced, now, window)).as("the unpaid invoice's own lock").isTrue();
-		OccurrenceEntity assigned = visit(now.plus(Duration.ofDays(3)));
-		assigned.lock(LockReason.INVOICED);
-		assigned.lock(LockReason.ASSIGNED);
-		assertThat(UnpaidHold.holds(assigned, now, window)).isFalse();
-		OccurrenceEntity notified = visit(now.plus(Duration.ofDays(3)));
-		notified.lock(LockReason.CUSTOMER_NOTIFIED);
-		assertThat(UnpaidHold.holds(notified, now, window)).isFalse();
+		OccurrenceEntity locked = visit(now.plus(Duration.ofDays(3)));
+		locked.lock(LockReason.INVOICED);
+		locked.lock(LockReason.ASSIGNED);
+		locked.lock(LockReason.CUSTOMER_NOTIFIED);
+		assertThat(UnpaidHold.holds(locked, now, window)).as("assigned, not confirmed").isTrue();
 		OccurrenceEntity confirmed = visit(now.plus(Duration.ofDays(3)));
 		confirmed.moveTo(OccurrenceStatus.PROVIDER_CONFIRMED);
 		assertThat(UnpaidHold.holds(confirmed, now, window)).as("provider confirmed").isFalse();

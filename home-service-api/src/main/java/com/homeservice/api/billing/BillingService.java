@@ -289,13 +289,12 @@ public class BillingService {
 	 * concurrent change of the agreement wins, this transaction fails at commit, the listener
 	 * ({@code UnpaidPlanHolds}) is retried, and it decides again from the invoices.
 	 * <p>
-	 * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/128, open question
-	 * 3): an invoice written off or voided by credit stops holding the plan's visits, like a paid one.
+	 * An invoice written off or voided by credit stops holding the plan's visits, like a paid one
+	 * (decided by the owner, 2027-01-01, PR #128 open question 3).
 	 * <p>
-	 * OPEN-QUESTION (Plan P1.R1-1, https://github.com/zekariass/home-service/pull/128, open question
-	 * 6): while a plan is on hold, its later cycles are still invoiced on the normal schedule (and
-	 * their visits held with the rest). Whether a held plan's next cycle should be invoiced, or
-	 * deferred until the plan is paid up, is not decided.
+	 * While the plan is on hold, no new cycle is invoiced ({@link #issueDuePeriods}); when the hold
+	 * is released, the cycles catch up as after a confirmation: the current one is invoiced, one that
+	 * ended meanwhile is not (decided by the owner, 2027-01-01, PR #128 open question 6).
 	 */
 	@Transactional
 	void holdUnpaidVisits(UUID agreementId) {
@@ -306,11 +305,21 @@ public class BillingService {
 		}
 		LocalDate from = this.invoices.findEarliestLaterPeriodStart(agreementId, InvoiceKind.PERIOD,
 				InvoiceStatus.OVERDUE);
+		AgreementView agreement;
+		LocalDate before;
 		try {
-			this.agreements.setUnpaidHold(agreementId, from, UNPAID_HOLD, "system");
+			before = this.agreements.get(agreementId).unpaidHoldFrom();
+			agreement = this.agreements.setUnpaidHold(agreementId, from, UNPAID_HOLD, "system");
 		}
 		catch (AgreementNotFoundException gone) {
 			// Nothing left to hold.
+			return;
+		}
+		if (before != null && agreement.unpaidHoldFrom() == null && found.get().getEndedAt() == null
+				&& agreement.status() != AgreementStatus.AWAITING_PAYMENT) {
+			// Released: the cycles not invoiced while on hold catch up (the current one is invoiced,
+			// one that ended meanwhile is not).
+			issueDuePeriods(found.get(), agreement, "system", true);
 		}
 	}
 
@@ -343,6 +352,12 @@ public class BillingService {
 				// Not before the agreement is confirmed: catchUpAfterConfirmation issues it then.
 				if (issueAt.isAfter(now) || agreement.status() == AgreementStatus.AWAITING_PAYMENT) {
 					waitFor(schedule, number, issueAt);
+					return;
+				}
+				// Decided by the owner, 2027-01-01 (PR #128, open question 6): no new cycle invoice while
+				// the plan's visits are on hold for an unpaid cycle; releasing the hold catches up
+				// (holdUnpaidVisits), as a confirmation does.
+				if (agreement.unpaidHoldFrom() != null) {
 					return;
 				}
 				// OPEN-QUESTION (https://github.com/zekariass/home-service/pull/39, open question 15):
