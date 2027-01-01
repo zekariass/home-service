@@ -49,6 +49,8 @@ public final class SafeguardingTestData {
 
 	private final List<UUID> records = new ArrayList<>();
 
+	private final List<UUID> signOffs = new ArrayList<>();
+
 	private @Nullable UUID createdModule;
 
 	public SafeguardingTestData(ApplicationContext context) {
@@ -59,25 +61,46 @@ public final class SafeguardingTestData {
 		this.clock = context.getBean(TestClock.class);
 	}
 
-	/** Records the provider's COMPLETED completion of the safeguarding module, at {@code at}. */
+	/**
+	 * Records the provider's COMPLETED completion of the safeguarding module, at {@code at}, resting on
+	 * a COMPETENT practical sign-off of the module's first version (each with its history).
+	 */
 	public void completeTraining(UUID providerId, Instant at) {
 		UUID module = module(at);
+		UUID signOff = UuidV7.next();
 		UUID id = UuidV7.next();
 		inTransaction(() -> {
 			this.jdbc.sql("""
-					insert into training_completions (id, market_id, provider_id, module_id, status, completed_at,
-					    version, created_at, updated_at)
-					values (:id, :market, :provider, :module, 'COMPLETED', :at, 0, :at, :at)""")
+					insert into training_practical_sign_offs (id, market_id, provider_id, module_id, module_version,
+					    outcome, assessed_on, trainer_staff_id, recorded_at, status, version, created_at, updated_at)
+					values (:id, :market, :provider, :module, 1, 'COMPETENT', :day, :trainer, :at, 'RECORDED', 0, :at,
+					    :at)""")
+				.param("id", signOff)
+				.param("market", ETHIOPIA)
+				.param("provider", providerId)
+				.param("module", module)
+				.param("day", java.sql.Date.valueOf(at.atZone(java.time.ZoneOffset.UTC).toLocalDate()))
+				.param("trainer", UuidV7.next())
+				.param("at", Timestamp.from(at))
+				.update();
+			this.history.recordTransition(new StatusChange("training.practical-sign-off", signOff, ETHIOPIA, null,
+					"RECORDED", "RECORD", SYSTEM, "test", null, at));
+			this.jdbc.sql("""
+					insert into training_completions (id, market_id, provider_id, module_id, status, sign_off_id,
+					    completed_at, version, created_at, updated_at)
+					values (:id, :market, :provider, :module, 'COMPLETED', :signOff, :at, 0, :at, :at)""")
 				.param("id", id)
 				.param("market", ETHIOPIA)
 				.param("provider", providerId)
 				.param("module", module)
+				.param("signOff", signOff)
 				.param("at", Timestamp.from(at))
 				.update();
 			this.history.recordTransition(new StatusChange("training.completion", id, ETHIOPIA, null, "COMPLETED",
 					"COMPLETE", SYSTEM, "test", null, at));
 		});
 		this.completions.add(id);
+		this.signOffs.add(signOff);
 	}
 
 	/**
@@ -143,8 +166,20 @@ public final class SafeguardingTestData {
 				.update();
 			this.completions.clear();
 		}
+		if (!this.signOffs.isEmpty()) {
+			this.jdbc.sql("delete from training_practical_sign_offs where id in (:ids)")
+				.param("ids", this.signOffs)
+				.update();
+			this.signOffs.clear();
+		}
 		if (this.createdModule != null) {
 			this.jdbc.sql("delete from training_completions where module_id = :id")
+				.param("id", this.createdModule)
+				.update();
+			this.jdbc.sql("delete from training_practical_sign_offs where module_id = :id")
+				.param("id", this.createdModule)
+				.update();
+			this.jdbc.sql("delete from training_module_versions where module_id = :id")
 				.param("id", this.createdModule)
 				.update();
 			this.jdbc.sql("delete from training_modules where id = :id").param("id", this.createdModule).update();
@@ -152,7 +187,7 @@ public final class SafeguardingTestData {
 		}
 	}
 
-	/** The safeguarding module of the market, created as a DRAFT (with its history) when missing. */
+	/** The safeguarding module of the market, created as a DRAFT (with its history) and a first version when missing. */
 	private UUID module(Instant at) {
 		List<UUID> found = this.jdbc.sql("select id from training_modules where market_id = :market and code = :code")
 			.param("market", ETHIOPIA)
@@ -176,6 +211,16 @@ public final class SafeguardingTestData {
 				.update();
 			this.history.recordTransition(
 					new StatusChange("training.module", id, ETHIOPIA, null, "DRAFT", "CREATE", SYSTEM, "test", null, at));
+			this.jdbc.sql("""
+					insert into training_module_versions (id, market_id, module_id, version_number, content,
+					    published_at, published_by_staff_id, version, created_at, updated_at)
+					values (:version, :market, :id, 1, '{}', :at, :staff, 0, :at, :at)""")
+				.param("version", UuidV7.next())
+				.param("market", ETHIOPIA)
+				.param("id", id)
+				.param("staff", UuidV7.next())
+				.param("at", Timestamp.from(at))
+				.update();
 		});
 		this.createdModule = id;
 		return id;
