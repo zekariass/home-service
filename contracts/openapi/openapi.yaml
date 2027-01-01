@@ -59,6 +59,8 @@ tags:
     description: Safeguarding requirements and clearances, meet-and-greets, first-visit reviews, the safeguarding queue and the access log of sensitive household details (reviews, support and safety module)
   - name: promotions
     description: Promotion codes and their maker-checker approval, discounts at checkout, the referral programme and service credits (promotions module)
+  - name: ledger
+    description: Provider earnings with their states and dispute window, holds, reversals with a second approver, balances and pay statements (ledger and payouts module)
 paths:
   /api/v1/markets:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1markets'
@@ -904,6 +906,32 @@ paths:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1go-live-requests~1%7BrequestId%7D~1withdrawal'
   /api/v1/admin/markets/{code}/go-live-requests/{requestId}/decision:
     $ref: './modules/markets.yaml#/paths/~1api~1v1~1admin~1markets~1%7Bcode%7D~1go-live-requests~1%7BrequestId%7D~1decision'
+  /api/v1/provider/earnings:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1provider~1earnings'
+  /api/v1/provider/earnings/{earningId}:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1provider~1earnings~1%7BearningId%7D'
+  /api/v1/provider/earning-balances:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1provider~1earning-balances'
+  /api/v1/provider/pay-statements:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1provider~1pay-statements'
+  /api/v1/provider/pay-statements/{periodStart}:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1provider~1pay-statements~1%7BperiodStart%7D'
+  /api/v1/admin/earnings:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1earnings'
+  /api/v1/admin/earnings/{earningId}:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1earnings~1%7BearningId%7D'
+  /api/v1/admin/earnings/{earningId}/hold:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1earnings~1%7BearningId%7D~1hold'
+  /api/v1/admin/earnings/{earningId}/hold/release:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1earnings~1%7BearningId%7D~1hold~1release'
+  /api/v1/admin/earnings/{earningId}/reversal:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1earnings~1%7BearningId%7D~1reversal'
+  /api/v1/admin/earnings/{earningId}/reversal/decision:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1earnings~1%7BearningId%7D~1reversal~1decision'
+  /api/v1/admin/providers/{providerId}/pay-statements:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1providers~1%7BproviderId%7D~1pay-statements'
+  /api/v1/admin/providers/{providerId}/pay-statements/{periodStart}:
+    $ref: './modules/ledger.yaml#/paths/~1api~1v1~1admin~1providers~1%7BproviderId%7D~1pay-statements~1%7BperiodStart%7D'
 # Security schemes must be declared in the root document. Owned by the identity module.
 components:
   securitySchemes:
