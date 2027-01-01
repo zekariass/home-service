@@ -143,7 +143,10 @@ class MarketsReferenceDataIntegrationTest {
 
 	@Test
 	void seededIdsAreUuidV7AndEveryTimeZoneIsAValidIanaZone() {
-		List<UUID> ids = jdbc.sql("select id from markets union all select id from cities").query(UUID.class).list();
+		// Only the seeded markets: market set-up tests create markets, which cannot be deleted.
+		String seeded = "(select id from markets where code in ('ET', 'UG'))";
+		List<UUID> ids = jdbc.sql("select id from markets where id in " + seeded
+				+ " union all select id from cities where market_id in " + seeded).query(UUID.class).list();
 		List<String> zones = jdbc.sql("select time_zone from markets union all select time_zone from cities")
 			.query(String.class)
 			.list();

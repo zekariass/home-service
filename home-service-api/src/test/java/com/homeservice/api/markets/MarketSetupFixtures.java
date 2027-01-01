@@ -25,6 +25,9 @@ public final class MarketSetupFixtures {
 
 	private final JdbcClient jdbc;
 
+	/** The zones and cities {@link #activeZone} inserted, zone first, for {@link #removeZones}. */
+	private final List<UUID[]> zones = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+
 	public MarketSetupFixtures(JdbcClient jdbc) {
 		this.jdbc = jdbc;
 	}
@@ -98,7 +101,20 @@ public final class MarketSetupFixtures {
 			.param("city", city)
 			.param("at", time)
 			.update();
+		this.zones.add(new UUID[] { zone, city });
 		return zone;
+	}
+
+	/**
+	 * Deletes the zones and cities {@link #activeZone} inserted. Other tests count the seeded zones
+	 * and cities and restore the seeded ones by deleting every other city.
+	 */
+	public void removeZones() {
+		for (UUID[] row : this.zones) {
+			this.jdbc.sql("delete from coverage_zones where id = :id").param("id", row[0]).update();
+			this.jdbc.sql("delete from cities where id = :id").param("id", row[1]).update();
+		}
+		this.zones.clear();
 	}
 
 	/** Takes a market a test took live back to DRAFT, so only Ethiopia stays live. */

@@ -117,6 +117,7 @@ class GoLiveIntegrationTest {
 	@AfterEach
 	void tearDown() {
 		this.created.forEach(this.fixtures::backToDraft);
+		this.fixtures.removeZones();
 		this.identity.reset();
 		this.clock.useSystemTime();
 	}
