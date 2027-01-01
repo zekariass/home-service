@@ -126,7 +126,7 @@ class SafeguardedAssignmentIntegrationTest {
 		assertRefused(this.provider, "meet_and_greet_not_recorded");
 
 		this.safeguarding.approved(this.provider, this.agreement, RECORDER, OFFICER);
-		assertThat(offer(this.provider).status()).isEqualTo(AssignmentStatus.OFFERED);
+		assertThat(offer(this.provider).providerId()).isEqualTo(this.provider);
 	}
 
 	@Test

@@ -18230,44 +18230,27 @@ export interface components {
          * @example police-clearance
          */
         SafeguardingRequirementCode: string;
+        /**
+         * @description PROVIDER_CHECK: a provider-module check (`providerStage`) satisfied, optionally recorded within `reverifyAfterMonths`. TRAINING_MODULE: a COMPLETED completion of `trainingModuleCode`, optionally within `reverifyAfterMonths`. MEET_AND_GREET: an APPROVED, in-date meet-and-greet with the household in the service's category. FIRST_VISIT_REVIEW: the first visits get a supervisor review (not a condition for assignment).
+         * @enum {string}
+         */
+        SafeguardingRequirementKind: "PROVIDER_CHECK" | "TRAINING_MODULE" | "MEET_AND_GREET" | "FIRST_VISIT_REVIEW";
         /** @description Re-verification interval (Q3): the item is met only when what it rests on was recorded (the check's outcome, the completion, the approval) within this many months. Absent: no interval here (a check still lapses when the provider module says so). */
         ReverifyAfterMonths: number;
-        ProviderCheckRequirement: {
+        /** @description One requirement item (file header, SAFEGUARDING REQUIREMENTS). The kind is a mechanism the module checks; what it checks (a stage, a training module) is configuration. Which of the optional properties an item has follows from its kind: PROVIDER_CHECK has `providerStage`, TRAINING_MODULE has `trainingModuleCode`, FIRST_VISIT_REVIEW has `reviewedVisitCount` and `reviewDueHoursAfterVisit`; PROVIDER_CHECK, TRAINING_MODULE and MEET_AND_GREET may have `reverifyAfterMonths`. (One schema rather than one per kind, so that the implemented API can be compared with it; P1.S1-1.) */
+        SafeguardingRequirement: {
             code: components["schemas"]["SafeguardingRequirementCode"];
-            /** @constant */
-            kind: "PROVIDER_CHECK";
-            providerStage: components["schemas"]["RecordableStage"];
+            kind: components["schemas"]["SafeguardingRequirementKind"];
+            /** @description PROVIDER_CHECK: the provider-module check that must be satisfied, a RecordableStage (provider.yaml), for example POLICE_CLEARANCE or HEALTH_CHECK. */
+            providerStage?: string;
+            trainingModuleCode?: components["schemas"]["TrainingModuleCode"];
             reverifyAfterMonths?: components["schemas"]["ReverifyAfterMonths"];
+            /** @description FIRST_VISIT_REVIEW: how many first visits of a provider with a household in the category get a review (Q7). */
+            reviewedVisitCount?: number;
+            /** @description FIRST_VISIT_REVIEW: hours after the visit's end by which the review is due (Q7). */
+            reviewDueHoursAfterVisit?: number;
             illustrative: boolean;
         };
-        TrainingModuleRequirement: {
-            code: components["schemas"]["SafeguardingRequirementCode"];
-            /** @constant */
-            kind: "TRAINING_MODULE";
-            /** @description The training module that must be completed (training.yaml TrainingModuleCode). The safeguarding module of Design §3.2 and §12.4 (Q4). */
-            trainingModuleCode: components["schemas"]["TrainingModuleCode"];
-            reverifyAfterMonths?: components["schemas"]["ReverifyAfterMonths"];
-            illustrative: boolean;
-        };
-        MeetAndGreetRequirement: {
-            code: components["schemas"]["SafeguardingRequirementCode"];
-            /** @constant */
-            kind: "MEET_AND_GREET";
-            reverifyAfterMonths?: components["schemas"]["ReverifyAfterMonths"];
-            illustrative: boolean;
-        };
-        FirstVisitReviewRequirement: {
-            code: components["schemas"]["SafeguardingRequirementCode"];
-            /** @constant */
-            kind: "FIRST_VISIT_REVIEW";
-            /** @description How many first visits of a provider with a household in the category get a review (Q7). */
-            reviewedVisitCount: number;
-            /** @description Hours after the visit's end by which the review is due (Q7). */
-            reviewDueHoursAfterVisit: number;
-            illustrative: boolean;
-        };
-        /** @description One requirement item (file header, SAFEGUARDING REQUIREMENTS). The kind is a mechanism the module checks; what it checks (a stage, a training module) is configuration. */
-        SafeguardingRequirement: components["schemas"]["ProviderCheckRequirement"] | components["schemas"]["TrainingModuleRequirement"] | components["schemas"]["MeetAndGreetRequirement"] | components["schemas"]["FirstVisitReviewRequirement"];
         /** @description The requirement items of a set; each `code` once. */
         SafeguardingRequirementList: components["schemas"]["SafeguardingRequirement"][];
         /** @description The safeguarding requirement set of one risk tier in the market (Q2). */
@@ -18294,13 +18277,8 @@ export interface components {
             /** @description True while the retention is a placeholder, not confirmed for the market. */
             accessLogRetentionIllustrative: boolean;
             /** @description The service categories whose FIRST meet-and-greet of a provider with a household for a PLACEMENT must be in person (owner decision on Q6, 2026-12-31; ILLUSTRATIVE, seeded [childcare]); video counts for every later one and for every other category. "First" means the provider has no APPROVED or EXPIRED meet-and-greet with the household in the category, so one after a revocation is in person too. Added by P1.S1. */
-            inPersonFirstPlacementCategoryCodes?: components["schemas"]["Code"][];
+            inPersonFirstPlacementCategoryCodes: components["schemas"]["Code"][];
         };
-        /**
-         * @description PROVIDER_CHECK: a provider-module check (`providerStage`) satisfied, optionally recorded within `reverifyAfterMonths`. TRAINING_MODULE: a COMPLETED completion of `trainingModuleCode`, optionally within `reverifyAfterMonths`. MEET_AND_GREET: an APPROVED, in-date meet-and-greet with the household in the service's category. FIRST_VISIT_REVIEW: the first visits get a supervisor review (not a condition for assignment).
-         * @enum {string}
-         */
-        SafeguardingRequirementKind: "PROVIDER_CHECK" | "TRAINING_MODULE" | "MEET_AND_GREET" | "FIRST_VISIT_REVIEW";
         /**
          * @description MET; NOT_MET (with `reason`); NOT_EVALUATED: a MEET_AND_GREET item without a household given (HOUSEHOLD_NOT_GIVEN), which never counts as met.
          * @enum {string}
@@ -18445,7 +18423,7 @@ export interface components {
             requestId?: string;
             /** Format: uuid */
             agreementId?: string;
-        } & (unknown | unknown);
+        };
         /** @description Internal, never shown to the provider or the household. Kept as an erasable safeguarding staff note of the record, never in its history, the AuditLog or the access log, which record only that a note was given. Never logged. Never health details, ID numbers or contact details; keep it to what the record needs. */
         SafeguardingNoteInput: string;
         MeetAndGreetScheduleInput: {
@@ -18483,10 +18461,10 @@ export interface components {
             conductedBy: string;
             recorded: components["schemas"]["SafeguardingStaffAction"];
         };
-        /** @description The safeguarding officer's latest decision on the record. */
-        SafeguardingDecision: {
+        /** @description The safeguarding officer's decision on a meet-and-greet. */
+        MeetAndGreetDecision: {
             /** @enum {string} */
-            decision: "APPROVE" | "REJECT" | "RETURN" | "ESCALATE";
+            decision: "APPROVE" | "REJECT";
             decided: components["schemas"]["SafeguardingStaffAction"];
         };
         /**
@@ -18515,11 +18493,6 @@ export interface components {
             reasonCode: components["schemas"]["MeetAndGreetRevocationReason"];
             revoked: components["schemas"]["SafeguardingStaffAction"];
         };
-        /**
-         * @description Why the system cancelled a PENDING review. OCCURRENCE_ENDED: the occurrence ended without the visit (CANCELLED, SKIPPED, RESCHEDULED, MISSED, NO_ACCESS). ASSIGNMENT_ENDED: the provider's assignment was cancelled or released before the visit started.
-         * @enum {string}
-         */
-        FirstVisitReviewCancellationReason: "OCCURRENCE_ENDED" | "ASSIGNMENT_ENDED";
         /** @description One row of the record's StatusHistory, as staff see it (codes only, never free text). */
         SafeguardingStatusChange: {
             /** @description The previous status (a MeetAndGreetStatus or FirstVisitReviewStatus); absent for the creation. */
@@ -18530,10 +18503,8 @@ export interface components {
             actorType: "STAFF" | "SYSTEM";
             /** Format: uuid */
             staffId?: string;
-            /** @description The transition's reason code, never free text: a MeetAndGreetCancellationReason or a MeetAndGreetRevocationReason (meet-and-greets), or a FirstVisitReviewCancellationReason (first-visit reviews). Absent on every other transition (creation, rescheduling, outcomes, findings and decisions carry no reason code). */
-            reasonCode?: components["schemas"]["MeetAndGreetCancellationReason"] | components["schemas"]["MeetAndGreetRevocationReason"] | components["schemas"]["FirstVisitReviewCancellationReason"];
-            /** @description Whether a staff note was given with it (the note itself is in `notes`). */
-            noteRecorded?: boolean;
+            /** @description The transition's reason code, never free text: a MeetAndGreetCancellationReason or a MeetAndGreetRevocationReason (meet-and-greets), or a FirstVisitReviewCancellationReason (first-visit reviews). Absent on every other transition (creation, rescheduling, outcomes, findings and decisions carry no reason code). Whether a staff note was given with a change shows in `notes` (its `kind`), for callers who may see them. */
+            reasonCode?: string;
             /** Format: date-time */
             at: string;
         };
@@ -18575,7 +18546,7 @@ export interface components {
             scheduledEnd: string;
             scheduled: components["schemas"]["SafeguardingStaffAction"];
             outcome?: components["schemas"]["MeetAndGreetOutcome"];
-            decision?: components["schemas"]["SafeguardingDecision"];
+            decision?: components["schemas"]["MeetAndGreetDecision"];
             cancellation?: components["schemas"]["MeetAndGreetCancellation"];
             revocation?: components["schemas"]["MeetAndGreetRevocation"];
             /**
@@ -18697,6 +18668,12 @@ export interface components {
              */
             performedBy: string;
             recorded: components["schemas"]["SafeguardingStaffAction"];
+        };
+        /** @description The safeguarding officer's latest decision on the record. */
+        SafeguardingDecision: {
+            /** @enum {string} */
+            decision: "APPROVE" | "REJECT" | "RETURN" | "ESCALATE";
+            decided: components["schemas"]["SafeguardingStaffAction"];
         };
         /** @description A first-visit review as staff see it. `notes` only from `getAdminFirstVisitReview`, for staff with `support.view-safeguarding-notes` (each such response is in the access log); other responses leave it out, and `getAdminFirstVisitReview` then lists SAFEGUARDING_NOTES in `withheld`. `finding` is the latest one; a returned review keeps earlier findings in its history. */
         AdminFirstVisitReview: {

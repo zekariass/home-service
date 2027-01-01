@@ -9,7 +9,17 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 
 import org.jspecify.annotations.Nullable;
 
+import com.homeservice.api.shared.access.SensitiveDetailsAccess;
+import com.homeservice.api.support.MeetAndGreetCancellationReason;
+import com.homeservice.api.support.MeetAndGreetMode;
+import com.homeservice.api.support.MeetAndGreetResult;
+import com.homeservice.api.support.MeetAndGreetRevocationReason;
+import com.homeservice.api.support.MeetAndGreetStatus;
 import com.homeservice.api.support.MeetAndGreetView;
+import com.homeservice.api.support.SafeguardingClearanceReason;
+import com.homeservice.api.support.SafeguardingDecision;
+import com.homeservice.api.support.SafeguardingItemStatus;
+import com.homeservice.api.support.SafeguardingStaffNoteKind;
 import com.homeservice.api.support.SafeguardingClearanceView;
 import com.homeservice.api.support.SafeguardingRequirementKind;
 import com.homeservice.api.support.SafeguardingRequirementsView;
@@ -18,11 +28,32 @@ import com.homeservice.api.support.SensitiveDetailsAccessView;
 /** The response bodies of support.yaml's safeguarding operations, mapped by hand from the views. */
 final class SafeguardingResponses {
 
-	static final String VETTING_DETAILS = "VETTING_DETAILS";
-
-	static final String SAFEGUARDING_NOTES = "SAFEGUARDING_NOTES";
-
 	private SafeguardingResponses() {
+	}
+
+	/** A section a response leaves out for the caller (SafeguardingWithheldSection). */
+	enum Withheld {
+
+		VETTING_DETAILS, SAFEGUARDING_NOTES
+
+	}
+
+	/** Who made a status change, as staff see it. */
+	enum ChangeActorType {
+
+		STAFF, SYSTEM;
+
+		static ChangeActorType of(String actorType) {
+			return "STAFF".equals(actorType) ? STAFF : SYSTEM;
+		}
+
+	}
+
+	/** The classification of the details an access-log entry is about. */
+	enum Classification {
+
+		CHILD_OR_ELDERLY
+
 	}
 
 	// Requirements
@@ -77,24 +108,25 @@ final class SafeguardingResponses {
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record ClearanceResponse(UUID providerId, String serviceCode, String riskTierCode, @Nullable UUID customerId,
 			int requirementsVersion, boolean requirementsConfigured, boolean met, List<ClearanceItemResponse> items,
-			Instant checkedAt, @Nullable List<String> withheld) {
+			Instant checkedAt, @Nullable List<Withheld> withheld) {
 
 		/** Without {@code vetting}, the PROVIDER_CHECK items are left out but still count (provider Q25). */
 		static ClearanceResponse from(SafeguardingClearanceView view, boolean vetting) {
 			List<ClearanceItemResponse> items = view.items().stream()
 				.filter(item -> vetting || item.kind() != SafeguardingRequirementKind.PROVIDER_CHECK)
-				.map(item -> new ClearanceItemResponse(item.code(), item.kind().name(), item.status().name(),
-						(item.reason() == null) ? null : item.reason().name(), item.validUntil(), item.meetAndGreetId()))
+				.map(item -> new ClearanceItemResponse(item.code(), item.kind(), item.status(), item.reason(),
+						item.validUntil(), item.meetAndGreetId()))
 				.toList();
 			return new ClearanceResponse(view.providerId(), view.serviceCode(), view.riskTierCode(), view.customerId(),
 					view.requirementsVersion(), view.requirementsConfigured(), view.met(), items, view.checkedAt(),
-					vetting ? null : List.of(VETTING_DETAILS));
+					vetting ? null : List.of(Withheld.VETTING_DETAILS));
 		}
 
 	}
 
 	@JsonInclude(JsonInclude.Include.NON_NULL)
-	record ClearanceItemResponse(String code, String kind, String status, @Nullable String reason,
+	record ClearanceItemResponse(String code, SafeguardingRequirementKind kind, SafeguardingItemStatus status,
+			@Nullable SafeguardingClearanceReason reason,
 			@Nullable LocalDate validUntil, @Nullable UUID meetAndGreetId) {
 	}
 
@@ -113,25 +145,27 @@ final class SafeguardingResponses {
 
 	}
 
-	record OutcomeResponse(String result, Instant heldAt, String mode, UUID conductedBy, StaffActionResponse recorded) {
+	record OutcomeResponse(MeetAndGreetResult result, Instant heldAt, MeetAndGreetMode mode, UUID conductedBy,
+			StaffActionResponse recorded) {
 	}
 
-	record DecisionResponse(String decision, StaffActionResponse decided) {
-	}
-
-	@JsonInclude(JsonInclude.Include.NON_NULL)
-	record CancellationResponse(String reasonCode, Instant cancelledAt, @Nullable UUID staffId, @Nullable UUID noteId) {
-	}
-
-	record RevocationResponse(String reasonCode, StaffActionResponse revoked) {
+	record DecisionResponse(SafeguardingDecision decision, StaffActionResponse decided) {
 	}
 
 	@JsonInclude(JsonInclude.Include.NON_NULL)
-	record StatusChangeResponse(@Nullable String from, String to, String actorType, @Nullable UUID staffId,
+	record CancellationResponse(MeetAndGreetCancellationReason reasonCode, Instant cancelledAt, @Nullable UUID staffId,
+			@Nullable UUID noteId) {
+	}
+
+	record RevocationResponse(MeetAndGreetRevocationReason reasonCode, StaffActionResponse revoked) {
+	}
+
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record StatusChangeResponse(@Nullable String from, String to, ChangeActorType actorType, @Nullable UUID staffId,
 			@Nullable String reasonCode, Instant at) {
 	}
 
-	record StaffNoteResponse(UUID id, String kind, String text, UUID staffId, Instant writtenAt) {
+	record StaffNoteResponse(UUID id, SafeguardingStaffNoteKind kind, String text, UUID staffId, Instant writtenAt) {
 
 		@Override
 		public String toString() {
@@ -141,12 +175,14 @@ final class SafeguardingResponses {
 	}
 
 	@JsonInclude(JsonInclude.Include.NON_NULL)
-	record MeetAndGreetResponse(UUID id, String status, UUID providerId, UUID customerId, String serviceCode,
-			String categoryCode, ContextResponse context, String mode, Instant scheduledStart, Instant scheduledEnd,
-			StaffActionResponse scheduled, @Nullable OutcomeResponse outcome, @Nullable DecisionResponse decision,
+	record MeetAndGreetResponse(UUID id, MeetAndGreetStatus status, UUID providerId, UUID customerId,
+			String serviceCode, String categoryCode, ContextResponse context, MeetAndGreetMode mode,
+			Instant scheduledStart, Instant scheduledEnd, StaffActionResponse scheduled,
+			@Nullable OutcomeResponse outcome, @Nullable DecisionResponse decision,
 			@Nullable CancellationResponse cancellation, @Nullable RevocationResponse revocation,
-			List<StatusChangeResponse> history, @Nullable List<StaffNoteResponse> notes,
-			@Nullable List<String> withheld, Instant createdAt, Instant updatedAt, long lockVersion) {
+			@Nullable LocalDate validUntil, List<StatusChangeResponse> history,
+			@Nullable List<StaffNoteResponse> notes, @Nullable List<Withheld> withheld, Instant createdAt,
+			Instant updatedAt, long lockVersion) {
 
 		/** With {@code notesWithheld}, SAFEGUARDING_NOTES is listed in {@code withheld} ({@code getAdminMeetAndGreet}). */
 		static MeetAndGreetResponse from(MeetAndGreetView view, boolean notesWithheld) {
@@ -155,49 +191,52 @@ final class SafeguardingResponses {
 			MeetAndGreetView.Cancellation cancellation = view.cancellation();
 			MeetAndGreetView.Revocation revocation = view.revocation();
 			List<MeetAndGreetView.StaffNote> notes = view.notes();
-			return new MeetAndGreetResponse(view.id(), view.status().name(), view.providerId(), view.customerId(),
+			return new MeetAndGreetResponse(view.id(), view.status(), view.providerId(), view.customerId(),
 					view.serviceCode(), view.categoryCode(), new ContextResponse(view.requestId(), view.agreementId()),
-					view.mode().name(), view.scheduledStart(), view.scheduledEnd(),
+					view.mode(), view.scheduledStart(), view.scheduledEnd(),
 					java.util.Objects.requireNonNull(StaffActionResponse.from(view.scheduled())),
 					(outcome == null) ? null
-							: new OutcomeResponse(outcome.result().name(), outcome.heldAt(), outcome.mode().name(),
+							: new OutcomeResponse(outcome.result(), outcome.heldAt(), outcome.mode(),
 									outcome.conductedBy(),
 									java.util.Objects.requireNonNull(StaffActionResponse.from(outcome.recorded()))),
 					(decision == null) ? null
-							: new DecisionResponse(decision.decision().name(),
+							: new DecisionResponse(decision.decision(),
 									java.util.Objects.requireNonNull(StaffActionResponse.from(decision.decided()))),
 					(cancellation == null) ? null
-							: new CancellationResponse(cancellation.reasonCode().name(), cancellation.cancelledAt(),
+							: new CancellationResponse(cancellation.reasonCode(), cancellation.cancelledAt(),
 									cancellation.staffId(), cancellation.noteId()),
 					(revocation == null) ? null
-							: new RevocationResponse(revocation.reasonCode().name(),
+							: new RevocationResponse(revocation.reasonCode(),
 									java.util.Objects.requireNonNull(StaffActionResponse.from(revocation.revoked()))),
+					// A meet-and-greet does not expire in any market yet (Q3: no reverifyAfterMonths).
+					null,
 					view.history().stream()
-						.map(change -> new StatusChangeResponse(change.from(), change.to(), change.actorType(),
+						.map(change -> new StatusChangeResponse(change.from(), change.to(),
+								ChangeActorType.of(change.actorType()),
 								change.staffId(), change.reasonCode(), change.at()))
 						.toList(),
 					(notes == null) ? null
 							: notes.stream()
-								.map(note -> new StaffNoteResponse(note.id(), note.kind().name(), note.text(),
+								.map(note -> new StaffNoteResponse(note.id(), note.kind(), note.text(),
 										note.staffId(), note.writtenAt()))
 								.toList(),
-					notesWithheld ? List.of(SAFEGUARDING_NOTES) : null, view.createdAt(), view.updatedAt(),
+					notesWithheld ? List.of(Withheld.SAFEGUARDING_NOTES) : null, view.createdAt(), view.updatedAt(),
 					view.lockVersion());
 		}
 
 	}
 
 	@JsonInclude(JsonInclude.Include.NON_NULL)
-	record MeetAndGreetSummaryResponse(UUID id, String status, UUID providerId, UUID customerId, String serviceCode,
-			String categoryCode, String mode, Instant scheduledStart, Instant scheduledEnd, @Nullable String result,
+	record MeetAndGreetSummaryResponse(UUID id, MeetAndGreetStatus status, UUID providerId, UUID customerId,
+			String serviceCode, String categoryCode, MeetAndGreetMode mode, Instant scheduledStart,
+			Instant scheduledEnd, @Nullable MeetAndGreetResult result, @Nullable LocalDate validUntil,
 			long lockVersion) {
 
 		static MeetAndGreetSummaryResponse from(MeetAndGreetView view) {
 			MeetAndGreetView.Outcome outcome = view.outcome();
-			return new MeetAndGreetSummaryResponse(view.id(), view.status().name(), view.providerId(),
-					view.customerId(), view.serviceCode(), view.categoryCode(), view.mode().name(),
-					view.scheduledStart(), view.scheduledEnd(), (outcome == null) ? null : outcome.result().name(),
-					view.lockVersion());
+			return new MeetAndGreetSummaryResponse(view.id(), view.status(), view.providerId(), view.customerId(),
+					view.serviceCode(), view.categoryCode(), view.mode(), view.scheduledStart(), view.scheduledEnd(),
+					(outcome == null) ? null : outcome.result(), null, view.lockVersion());
 		}
 
 	}
@@ -214,23 +253,26 @@ final class SafeguardingResponses {
 
 	// Access log
 
-	record AccessorResponse(String type, UUID id) {
+	record AccessorResponse(SensitiveDetailsAccess.AccessorType type, UUID id) {
 	}
 
 	@JsonInclude(JsonInclude.Include.NON_NULL)
-	record BasisResponse(String kind, @Nullable String permission, @Nullable UUID assignmentId) {
+	record BasisResponse(SensitiveDetailsAccess.BasisKind kind, @Nullable String permission,
+			@Nullable UUID assignmentId) {
 	}
 
 	record AccessEntryResponse(UUID id, Instant occurredAt, AccessorResponse accessor, BasisResponse basis,
-			UUID customerId, String recordType, UUID recordId, List<String> sections, String classification,
-			String purpose, String operationId, String outcome, String correlationId) {
+			UUID customerId, String recordType, UUID recordId, List<String> sections, Classification classification,
+			String purpose, String operationId, SensitiveDetailsAccess.Outcome outcome, String correlationId) {
 
 		static AccessEntryResponse from(SensitiveDetailsAccessView view) {
 			return new AccessEntryResponse(view.id(), view.occurredAt(),
-					new AccessorResponse(view.accessorType(), view.accessorId()),
-					new BasisResponse(view.basisKind(), view.basisPermission(), view.basisAssignmentId()),
-					view.customerId(), view.recordType(), view.recordId(), view.sections(), view.classification(),
-					view.purpose(), view.operationId(), view.outcome(), view.correlationId());
+					new AccessorResponse(SensitiveDetailsAccess.AccessorType.valueOf(view.accessorType()), view.accessorId()),
+					new BasisResponse(SensitiveDetailsAccess.BasisKind.valueOf(view.basisKind()), view.basisPermission(),
+							view.basisAssignmentId()),
+					view.customerId(), view.recordType(), view.recordId(), view.sections(),
+					Classification.valueOf(view.classification()), view.purpose(), view.operationId(),
+					SensitiveDetailsAccess.Outcome.valueOf(view.outcome()), view.correlationId());
 		}
 
 	}

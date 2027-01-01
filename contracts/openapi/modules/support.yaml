@@ -35,6 +35,12 @@
 # - Not checked yet: `customer_unknown` and `staff_unknown` (no published customer or staff
 #   lookup). SOURCE_UNAVAILABLE is not produced: the provider and training modules are in the same
 #   process, and a failure there fails the request (fail closed).
+# - Schemas simplified so that the implemented API can be compared with them (ApiContractIntegrationTest):
+#   a requirement item is one object whose optional properties follow from its `kind`, not one
+#   schema per kind; the context of a meet-and-greet names exactly one record in words, not with
+#   `oneOf`; a status change's `reasonCode` is a code string, and its `noteRecorded` is dropped
+#   (the notes show their `kind`); a meet-and-greet's decision is APPROVE or REJECT only. A
+#   meet-and-greet's `validUntil` is not sent: no market sets `reverifyAfterMonths` on it (Q3).
 #
 # MODULE OWNERSHIP (proposed by P1.S0-C, for the owner to confirm in review)
 # - The support module owns: the market's SAFEGUARDING REQUIREMENTS (seeded configuration, below),
@@ -1961,7 +1967,7 @@ components:
         Seeded configuration (AGENTS.md, seed data), read-only. A service with an override uses
         the override's set instead of its tier's; a service whose tier has no set and no override
         is never cleared (fail closed).
-      required: [version, riskTiers, serviceOverrides, accessLogRetentionIllustrative]
+      required: [version, riskTiers, serviceOverrides, accessLogRetentionIllustrative, inPersonFirstPlacementCategoryCodes]
       additionalProperties: false
       properties:
         version:
@@ -2028,14 +2034,43 @@ components:
       items:
         $ref: '#/components/schemas/SafeguardingRequirement'
     SafeguardingRequirement:
+      type: object
       description: >-
         One requirement item (file header, SAFEGUARDING REQUIREMENTS). The kind is a mechanism the
-        module checks; what it checks (a stage, a training module) is configuration.
-      oneOf:
-        - $ref: '#/components/schemas/ProviderCheckRequirement'
-        - $ref: '#/components/schemas/TrainingModuleRequirement'
-        - $ref: '#/components/schemas/MeetAndGreetRequirement'
-        - $ref: '#/components/schemas/FirstVisitReviewRequirement'
+        module checks; what it checks (a stage, a training module) is configuration. Which of the
+        optional properties an item has follows from its kind: PROVIDER_CHECK has `providerStage`,
+        TRAINING_MODULE has `trainingModuleCode`, FIRST_VISIT_REVIEW has `reviewedVisitCount` and
+        `reviewDueHoursAfterVisit`; PROVIDER_CHECK, TRAINING_MODULE and MEET_AND_GREET may have
+        `reverifyAfterMonths`. (One schema rather than one per kind, so that the implemented API
+        can be compared with it; P1.S1-1.)
+      required: [code, kind, illustrative]
+      additionalProperties: false
+      properties:
+        code:
+          $ref: '#/components/schemas/SafeguardingRequirementCode'
+        kind:
+          $ref: '#/components/schemas/SafeguardingRequirementKind'
+        providerStage:
+          type: string
+          description: >-
+            PROVIDER_CHECK: the provider-module check that must be satisfied, a RecordableStage
+            (provider.yaml), for example POLICE_CLEARANCE or HEALTH_CHECK.
+          pattern: '^[A-Z][A-Z_]*$'
+          maxLength: 40
+        trainingModuleCode:
+          $ref: './training.yaml#/components/schemas/TrainingModuleCode'
+        reverifyAfterMonths:
+          $ref: '#/components/schemas/ReverifyAfterMonths'
+        reviewedVisitCount:
+          type: integer
+          minimum: 1
+          description: 'FIRST_VISIT_REVIEW: how many first visits of a provider with a household in the category get a review (Q7).'
+        reviewDueHoursAfterVisit:
+          type: integer
+          minimum: 1
+          description: 'FIRST_VISIT_REVIEW: hours after the visit''s end by which the review is due (Q7).'
+        illustrative:
+          type: boolean
     SafeguardingRequirementCode:
       type: string
       description: >-
@@ -2060,76 +2095,6 @@ components:
         Re-verification interval (Q3): the item is met only when what it rests on was recorded
         (the check's outcome, the completion, the approval) within this many months. Absent: no
         interval here (a check still lapses when the provider module says so).
-    ProviderCheckRequirement:
-      type: object
-      required: [code, kind, providerStage, illustrative]
-      additionalProperties: false
-      properties:
-        code:
-          $ref: '#/components/schemas/SafeguardingRequirementCode'
-        kind:
-          type: string
-          const: PROVIDER_CHECK
-        providerStage:
-          $ref: './provider.yaml#/components/schemas/RecordableStage'
-        reverifyAfterMonths:
-          $ref: '#/components/schemas/ReverifyAfterMonths'
-        illustrative:
-          type: boolean
-    TrainingModuleRequirement:
-      type: object
-      required: [code, kind, trainingModuleCode, illustrative]
-      additionalProperties: false
-      properties:
-        code:
-          $ref: '#/components/schemas/SafeguardingRequirementCode'
-        kind:
-          type: string
-          const: TRAINING_MODULE
-        trainingModuleCode:
-          description: >-
-            The training module that must be completed (training.yaml TrainingModuleCode). The
-            safeguarding module of Design §3.2 and §12.4 (Q4).
-          allOf:
-            - $ref: './training.yaml#/components/schemas/TrainingModuleCode'
-        reverifyAfterMonths:
-          $ref: '#/components/schemas/ReverifyAfterMonths'
-        illustrative:
-          type: boolean
-    MeetAndGreetRequirement:
-      type: object
-      required: [code, kind, illustrative]
-      additionalProperties: false
-      properties:
-        code:
-          $ref: '#/components/schemas/SafeguardingRequirementCode'
-        kind:
-          type: string
-          const: MEET_AND_GREET
-        reverifyAfterMonths:
-          $ref: '#/components/schemas/ReverifyAfterMonths'
-        illustrative:
-          type: boolean
-    FirstVisitReviewRequirement:
-      type: object
-      required: [code, kind, reviewedVisitCount, reviewDueHoursAfterVisit, illustrative]
-      additionalProperties: false
-      properties:
-        code:
-          $ref: '#/components/schemas/SafeguardingRequirementCode'
-        kind:
-          type: string
-          const: FIRST_VISIT_REVIEW
-        reviewedVisitCount:
-          type: integer
-          minimum: 1
-          description: How many first visits of a provider with a household in the category get a review (Q7).
-        reviewDueHoursAfterVisit:
-          type: integer
-          minimum: 1
-          description: Hours after the visit's end by which the review is due (Q7).
-        illustrative:
-          type: boolean
     SafeguardingClearance:
       type: object
       description: >-
@@ -2324,9 +2289,6 @@ components:
         agreementId:
           type: string
           format: uuid
-      oneOf:
-        - required: [requestId]
-        - required: [agreementId]
     SafeguardingNoteInput:
       type: string
       minLength: 1
@@ -2417,9 +2379,8 @@ components:
         lockVersion:
           $ref: './booking.yaml#/components/schemas/LockVersion'
         reasonCode:
+          $ref: '#/components/schemas/MeetAndGreetCancellationReason'
           description: Any code but SYSTEM_CONTEXT_ENDED (422 `invalid` at `/reasonCode`).
-          allOf:
-            - $ref: '#/components/schemas/MeetAndGreetCancellationReason'
         note:
           $ref: '#/components/schemas/SafeguardingNoteInput'
     MeetAndGreetRevocationInput:
@@ -2502,14 +2463,11 @@ components:
             The transition's reason code, never free text: a MeetAndGreetCancellationReason or a
             MeetAndGreetRevocationReason (meet-and-greets), or a FirstVisitReviewCancellationReason
             (first-visit reviews). Absent on every other transition (creation, rescheduling,
-            outcomes, findings and decisions carry no reason code).
-          anyOf:
-            - $ref: '#/components/schemas/MeetAndGreetCancellationReason'
-            - $ref: '#/components/schemas/MeetAndGreetRevocationReason'
-            - $ref: '#/components/schemas/FirstVisitReviewCancellationReason'
-        noteRecorded:
-          type: boolean
-          description: Whether a staff note was given with it (the note itself is in `notes`).
+            outcomes, findings and decisions carry no reason code). Whether a staff note was given
+            with a change shows in `notes` (its `kind`), for callers who may see them.
+          type: string
+          pattern: '^[A-Z][A-Z_]*$'
+          maxLength: 40
         at:
           type: string
           format: date-time
@@ -2603,7 +2561,7 @@ components:
         outcome:
           $ref: '#/components/schemas/MeetAndGreetOutcome'
         decision:
-          $ref: '#/components/schemas/SafeguardingDecision'
+          $ref: '#/components/schemas/MeetAndGreetDecision'
         cancellation:
           $ref: '#/components/schemas/MeetAndGreetCancellation'
         revocation:
@@ -2648,6 +2606,17 @@ components:
           format: uuid
           description: The staff user who conducted it; never the officer who decides it.
         recorded:
+          $ref: '#/components/schemas/SafeguardingStaffAction'
+    MeetAndGreetDecision:
+      type: object
+      description: The safeguarding officer's decision on a meet-and-greet.
+      required: [decision, decided]
+      additionalProperties: false
+      properties:
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        decided:
           $ref: '#/components/schemas/SafeguardingStaffAction'
     SafeguardingDecision:
       type: object
@@ -3686,7 +3655,6 @@ components:
           - to: SCHEDULED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: false
             at: '2027-01-10T08:00:00Z'
         createdAt: '2027-01-10T08:00:00Z'
         updatedAt: '2027-01-10T08:00:00Z'
@@ -3721,13 +3689,11 @@ components:
           - to: SCHEDULED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: false
             at: '2027-01-10T08:00:00Z'
           - from: SCHEDULED
             to: AWAITING_APPROVAL
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: true
             at: '2027-01-14T07:40:00Z'
         notes:
           - id: 01942a00-0000-7000-8000-000000007001
@@ -3768,13 +3734,11 @@ components:
           - to: SCHEDULED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: false
             at: '2027-01-10T08:00:00Z'
           - from: SCHEDULED
             to: AWAITING_APPROVAL
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: true
             at: '2027-01-14T07:40:00Z'
         withheld: [SAFEGUARDING_NOTES]
         createdAt: '2027-01-10T08:00:00Z'
@@ -3815,19 +3779,16 @@ components:
           - to: SCHEDULED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: false
             at: '2027-01-10T08:00:00Z'
           - from: SCHEDULED
             to: AWAITING_APPROVAL
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: true
             at: '2027-01-14T07:40:00Z'
           - from: AWAITING_APPROVAL
             to: APPROVED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005002
-            noteRecorded: false
             at: '2027-01-14T09:00:00Z'
         createdAt: '2027-01-10T08:00:00Z'
         updatedAt: '2027-01-14T09:00:00Z'
@@ -3857,14 +3818,12 @@ components:
           - to: SCHEDULED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: false
             at: '2027-01-10T08:00:00Z'
           - from: SCHEDULED
             to: CANCELLED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
             reasonCode: HOUSEHOLD_UNAVAILABLE
-            noteRecorded: false
             at: '2027-01-13T12:00:00Z'
         createdAt: '2027-01-10T08:00:00Z'
         updatedAt: '2027-01-13T12:00:00Z'
@@ -3908,26 +3867,22 @@ components:
           - to: SCHEDULED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: false
             at: '2027-01-03T08:00:00Z'
           - from: SCHEDULED
             to: AWAITING_APPROVAL
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005001
-            noteRecorded: false
             at: '2027-01-05T11:00:00Z'
           - from: AWAITING_APPROVAL
             to: APPROVED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005002
-            noteRecorded: false
             at: '2027-01-05T13:00:00Z'
           - from: APPROVED
             to: REVOKED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005002
             reasonCode: SAFEGUARDING_CONCERN
-            noteRecorded: false
             at: '2027-01-20T10:00:00Z'
         createdAt: '2027-01-03T08:00:00Z'
         updatedAt: '2027-01-20T10:00:00Z'
@@ -3996,7 +3951,6 @@ components:
             to: AWAITING_APPROVAL
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005003
-            noteRecorded: true
             at: '2027-01-08T13:45:00Z'
         notes:
           - id: 01942a00-0000-7000-8000-000000007002
@@ -4039,7 +3993,6 @@ components:
             to: AWAITING_APPROVAL
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005003
-            noteRecorded: false
             at: '2027-01-08T13:45:00Z'
         createdAt: '2027-01-06T10:00:00Z'
         updatedAt: '2027-01-08T13:45:00Z'
@@ -4081,13 +4034,11 @@ components:
             to: AWAITING_APPROVAL
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005003
-            noteRecorded: false
             at: '2027-01-08T13:45:00Z'
           - from: AWAITING_APPROVAL
             to: APPROVED
             actorType: STAFF
             staffId: 01942a00-0000-7000-8000-000000005002
-            noteRecorded: false
             at: '2027-01-09T08:00:00Z'
         createdAt: '2027-01-06T10:00:00Z'
         updatedAt: '2027-01-09T08:00:00Z'

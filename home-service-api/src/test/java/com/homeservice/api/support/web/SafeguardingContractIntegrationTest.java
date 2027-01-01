@@ -234,7 +234,9 @@ class SafeguardingContractIntegrationTest {
 			.containsExactly("Example decision note");
 		assertThat(this.safeguarding.accesses(approvedView.id())).isEqualTo(1);
 
-		// The access log: only with its permission (Q12), and the read is itself audited.
+		// The access log: only with its permission (Q12), and the read is itself audited. Its range ends
+		// before now (exclusive), so the clock moves on a second first.
+		this.clock.fixAt(this.clock.instant().plusSeconds(1));
 		String log = BASE + "/access-log?recordType=support.meet-and-greet&recordId=" + approvedView.id();
 		call(HttpMethod.GET, log, BASE + "/access-log", null, token(this.managerId), 403);
 		Map<String, Object> page = call(HttpMethod.GET, log, BASE + "/access-log", null, token(user(ACCESS_LOG)),

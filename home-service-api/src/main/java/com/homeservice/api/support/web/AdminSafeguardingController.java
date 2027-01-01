@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.homeservice.api.shared.access.SensitiveDetailsAccess;
 import com.homeservice.api.shared.statemachine.Actor;
 import com.homeservice.api.support.SafeguardingClearances;
 import com.homeservice.api.support.SafeguardingNotFoundException;
@@ -55,15 +56,15 @@ class AdminSafeguardingController {
 	}
 
 	@GetMapping("/requirements")
-	RequirementsResponse getAdminSafeguardingRequirements() {
+	RequirementsResponse getAdminSafeguardingRequirements(HttpServletResponse response) {
 		this.callers.staff(SafeguardingPermissions.VIEW);
-		return RequirementsResponse
-			.from(this.requirements.current().orElseThrow(SafeguardingNotFoundException::new));
+		return SafeguardingCallers.noStore(response, RequirementsResponse
+			.from(this.requirements.current().orElseThrow(SafeguardingNotFoundException::new)));
 	}
 
 	@GetMapping("/providers/{providerId}/clearance")
 	ClearanceResponse getAdminProviderSafeguardingClearance(@PathVariable UUID providerId,
-			@RequestParam @Size(max = 60) @Pattern(regexp = CODE) String serviceCode,
+			@RequestParam @Pattern(regexp = CODE) String serviceCode,
 			@RequestParam(required = false) @Nullable UUID customerId, HttpServletResponse response) {
 		this.callers.staff(SafeguardingPermissions.VIEW);
 		boolean vetting = this.callers.has(SafeguardingPermissions.VIEW_VETTING_DETAILS);
@@ -77,13 +78,13 @@ class AdminSafeguardingController {
 			@RequestParam(required = false) @Size(max = 60) @Pattern(regexp = "^[a-z]+\\.[a-z]+(-[a-z]+)*$") @Nullable String recordType,
 			@RequestParam(required = false) @Nullable UUID recordId,
 			@RequestParam(required = false) @Size(max = 60) @Pattern(regexp = "^[a-z]+(-[a-z]+)*$") @Nullable String purpose,
-			@RequestParam(required = false) @Pattern(regexp = "^(GRANTED|DENIED)$") @Nullable String outcome,
+			@RequestParam(required = false) SensitiveDetailsAccess.@Nullable Outcome outcome,
 			@RequestParam(required = false) @Nullable Instant from, @RequestParam(required = false) @Nullable Instant to,
 			@RequestParam(required = false) @Min(1) @Max(100) @Nullable Integer limit,
 			@RequestParam(required = false) @Size(max = 200) @Nullable String cursor, HttpServletResponse response) {
 		Actor staff = this.callers.staff(SafeguardingPermissions.VIEW_ACCESS_LOG);
 		SensitiveDetailsAccessView.Filter filter = new SensitiveDetailsAccessView.Filter(customerId, accessorId,
-				recordType, recordId, purpose, outcome, from, to);
+				recordType, recordId, purpose, (outcome == null) ? null : outcome.name(), from, to);
 		return SafeguardingCallers.noStore(response,
 				AccessPageResponse.from(this.accessLog.list(staff, filter, cursor, SafeguardingCallers.limit(limit))));
 	}
